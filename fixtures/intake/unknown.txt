@@ -1,0 +1,2 @@
+Synthetic opaque payload Q7-R9.
+No structural format markers are present.

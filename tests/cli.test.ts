@@ -1,44 +1,13 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ArtifactOutputSchema, hashBytes } from "@context-overflow/core";
+import { assertCliFailure as assertFailure, runCli as run, temporaryDirectory } from "./cli-helpers.ts";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
-const executable = fileURLToPath(new URL("../apps/cli/bin/context-overflow.js", import.meta.url));
 const fixture = fileURLToPath(new URL("../fixtures/foundation/build.log", import.meta.url));
 const golden = new URL("../fixtures/foundation/build.expected.json", import.meta.url);
-
-function run(args: string[], cwd = root) {
-  const result = spawnSync(process.execPath, [executable, ...args], {
-    cwd,
-    encoding: "utf8",
-    timeout: 15_000,
-    maxBuffer: 4 * 1024 * 1024,
-  });
-  if (result.error) {
-    throw result.error;
-  }
-  assert.equal(result.signal, null, "CLI must finish without a terminating signal.");
-  return result;
-}
-
-async function temporaryDirectory(context: TestContext): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "context-overflow-foundation-"));
-  context.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
-}
-
-function assertFailure(args: string[], pattern: RegExp, cwd = root): void {
-  const result = run(args, cwd);
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, "", "A failure must not emit a success-shaped or partial artifact.");
-  assert.match(result.stderr, pattern);
-}
 
 test("the executable CLI matches the committed golden fixture deterministically", async () => {
   const expected = ArtifactOutputSchema.parse(JSON.parse(await readFile(golden, "utf8")));
@@ -99,7 +68,7 @@ test("CLI rejects invalid arguments with actionable errors and no artifact outpu
   assertFailure(["artifact", "--source-id", "bad id", fixture], /ASCII letters/);
   assertFailure(["artifact", "--source-id", "demo"], /exactly one local file/);
   assertFailure(["artifact", "--source-id", "demo", fixture, fixture], /exactly one local file/);
-  assertFailure(["artifact", "--source-id", "demo", "-"], /Stdin and multiple inputs are not implemented/);
+  assertFailure(["artifact", "--source-id", "demo", "-"], /Use ingest for stdin/);
   assertFailure(["artifact", "--source-id", "demo", "--mystery", fixture], /Unknown option/);
   assertFailure(["artifact", "--source-id"], /argument.*missing|requires a value/i);
   assertFailure(["artifact", "--source-id", "a", "--source-id", "b", fixture], /only once/);
@@ -132,5 +101,6 @@ test("CLI help is successful and honest about unavailable pipeline features", ()
   const result = run(["--help"]);
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
-  assert.match(result.stdout, /No classification, extraction, reduction, approval, model call, or agent handoff runs/);
+  assert.match(result.stdout, /No extraction, reduction, approval, model call, or agent handoff runs/);
+  assert.match(result.stdout, /artifact preserves the legacy one-file, unclassified ArtifactOutput JSON contract/);
 });

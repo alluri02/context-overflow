@@ -1,0 +1,2 @@
+[09:00] Example User: The synthetic run stopped at the parser.
+[09:01] Example Helper: Keep the original output for comparison.

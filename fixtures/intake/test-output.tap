@@ -1,0 +1,7 @@
+TAP version 13
+not ok 1 - synthetic parser rejects an empty key
+ok 2 - synthetic parser accepts a named key
+1..2
+# tests 2
+# pass 1
+# fail 1
