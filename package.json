@@ -13,21 +13,25 @@
   "workspaces": [
     "packages/core",
     "packages/classifiers",
+    "packages/intake",
     "packages/evidence",
     "packages/retrieval",
     "packages/reducer",
     "packages/review",
     "apps/preview",
-    "apps/cli"
+    "apps/cli",
+    "apps/plugin"
   ],
   "scripts": {
-    "build": "tsc -b && npm run build:client --workspace=@context-overflow/preview",
+    "build": "tsc -b && npm run build:client --workspace=@context-overflow/preview && npm run bundle",
+    "bundle": "node scripts/bundle.mjs",
     "typecheck": "tsc -b && tsc -p tests/tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.ts",
     "cli": "node apps/cli/bin/context-overflow.js"
   },
   "devDependencies": {
     "@types/node": "24.13.3",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2"
   }
 }

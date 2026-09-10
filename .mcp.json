@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "context-overflow": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/runtime/mcp.mjs"],
+      "tools": [
+        "context_sources",
+        "context_prepare",
+        "context_open_review",
+        "context_receipt",
+        "context_inspect",
+        "context_retrieve",
+        "context_restore",
+        "context_reprepare",
+        "context_revoke",
+        "context_handoff"
+      ]
+    }
+  }
+}
