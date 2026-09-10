@@ -99,6 +99,8 @@ export const SourceReferenceSchema = z.strictObject({
   range: SourceRangeSchema,
 });
 
+export type SourceReference = z.infer<typeof SourceReferenceSchema>;
+
 export const EvidenceSpanSchema = z.strictObject({
   id: EvidenceIdSchema,
   artifactId: IdentifierSchema,
@@ -153,7 +155,7 @@ export function validateEvidenceSpan(source: Artifact, input: unknown): Evidence
   return span;
 }
 
-export const RetrievalHandleSchema = z.string().regex(
+export const RetrievalHandleSchema = z.string().length(76).regex(
   /^blob:sha256:[0-9a-f]{64}$/,
   "Expected an opaque blob:sha256:<64 lowercase hexadecimal digits> handle, not a filesystem path.",
 );
@@ -182,6 +184,8 @@ export const RetrievalEntrySchema = z.strictObject({
     }
   });
 });
+
+export type RetrievalEntry = z.infer<typeof RetrievalEntrySchema>;
 
 const transformationFields = {
   id: IdentifierSchema,
@@ -224,6 +228,9 @@ export const ReadinessSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("blocked"), reasons: z.array(DescriptionSchema).min(1) }),
   z.strictObject({ status: z.literal("ready") }),
 ]);
+
+export type ContextWarning = z.infer<typeof ContextWarningSchema>;
+export type Readiness = z.infer<typeof ReadinessSchema>;
 
 function checkUnique(values: string[], path: string, context: z.RefinementCtx): void {
   const seen = new Set<string>();

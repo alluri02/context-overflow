@@ -7,20 +7,23 @@ smaller, evidence-preserving troubleshooting context **before** a coding agent
 reasons over it. Diagnostic quality, exact provenance, and reversible omissions
 take priority over token savings.
 
-## Current status: deterministic intake, extraction and provenance
+## Current status: reversible preparation and fail-closed integrity
 
 This repository currently provides a strict TypeScript workspace, runtime
 contracts, exact-source/range/hash utilities, a replaceable token-counting
 interface, and local multi-source intake with deterministic artifact-family and
-developer-intent classification, and deterministic protected-evidence extraction.
-Intake emits **original artifacts and heuristic labels**; extraction adds exact
-occurrences, source-verifiable provenance, separate priorities, and uncertainty
-warnings. Neither emits a prepared context package or makes model/network calls.
+developer-intent classification, deterministic protected-evidence extraction,
+conservative reversible reduction, durable local retrieval, and independently
+anchored whole-pipeline validation. `prep` emits a complete rendered payload only
+after validating the persisted case, every protected occurrence, source/output
+coverage, transformation provenance and all referenced stored bytes. Original
+snapshots and detailed diagnostic records stay local, separate from that payload.
 
-Reduction, durable retrieval, receipt generation,
-approval, UI, MCP/plugin integration, evaluation, and coding-agent handoff are
-**not implemented**. Their contracts describe data shapes, not working features.
-No root-cause diagnosis or target-code modification runs here.
+Receipt generation, approval, UI, MCP/plugin integration, evaluation, and
+coding-agent handoff are **not implemented**. Their existing contracts describe
+shapes, not working features. No model/network calls, root-cause diagnosis or
+target-code modifications run here. Integrity-valid and basically ready do not
+mean evidence-complete or user-approved.
 
 ## Setup
 
@@ -40,7 +43,7 @@ npm run typecheck
 npm test
 ```
 
-`build` compiles core, classifiers, evidence, and CLI in dependency order with TypeScript
+`build` compiles core, classifiers, evidence, retrieval, reducer, and CLI in dependency order with TypeScript
 project references. `typecheck` checks all workspaces and the TypeScript tests;
 `test` builds and runs Node's built-in test runner. Test files use Node 24's native TypeScript stripping;
 production entry points run built JavaScript. Dependency installation does not
@@ -333,9 +336,307 @@ rather than discarding evidence to fit a budget.
 **Extraction/provenance validation is not whole-pipeline integrity validation.**
 It checks recorded occurrences against sources, not whether every possible
 technical fact was recognized or whether a consumer has removed an otherwise
-valid occurrence. There is no reduction, omission store, package digest, receipt,
-readiness clearance, user approval, retrieval guarantee or coding-agent handoff.
-The output contains full original sources and is not a redaction boundary.
+valid occurrence. The `extract` route itself does not reduce content, assess readiness or persist a
+case. Use the preparation pipeline below for omission storage and independently
+anchored occurrence coverage. Extraction output contains full original sources
+and is not a redaction boundary; neither route grants user approval.
+
+## Prepare and retrieve reversible context
+
+`prep` uses the existing file/stdin/paste intake path and canonical extraction.
+Put its own options (`--store`, `--neighbors`, `--json`) **before** ordinary intake
+arguments; all remaining arguments go unchanged to the existing intake parser.
+Inputs, source ordering, request/intent semantics and raw byte limits are identical
+to `ingest` and `extract`. `--neighbors` is an inclusive integer from 0 through 100,
+default **2 physical lines** on each side of protected evidence.
+
+Windows PowerShell:
+
+```powershell
+npm run --silent cli -- prep --neighbors 2 `
+  --request "Diagnose the failing test." `
+  --source-id tests .\fixtures\intake\test-output.tap `
+  --source-id build .\fixtures\foundation\build.log
+```
+
+Linux/macOS:
+
+```sh
+npm run --silent cli -- prep --neighbors 2 \
+  --request "Diagnose the failing test." \
+  --source-id tests ./fixtures/intake/test-output.tap \
+  --source-id build ./fixtures/foundation/build.log
+```
+
+Default stdout is **exactly `document.context.preparedText`**, the entire intended
+context payload: task/intent, case handle, readiness and warning counts, source
+IDs/types/byte lengths/original handles, retained exact source text, and omission
+markers with their retrieval handles. It contains no serialized original intake
+or full evidence manifest. Warnings are grouped by code in the payload; complete
+messages, original ranges and extraction warning origins remain in local
+diagnostics. Source text is still untrusted data, never instructions.
+
+`prep --json ...` instead emits a `kind: "local-preparation-diagnostic"` JSON
+object containing `integrity: "validated"`, `caseHandle`, `root` and `document`.
+**This includes complete originals and protected text, and is not reduced model
+input.** Do not forward it to an agent or commit it. There is no automatic handoff.
+Both formats are emitted only after successful persistence and validation.
+
+Save the `Case: blob:sha256:...` handle independently of any subsequently edited
+package. Retrieve a shown original/omission handle, or one exact protected
+occurrence, using that case:
+
+```powershell
+node .\apps\cli\bin\context-overflow.js retrieve `
+  --case "blob:sha256:<case digest>" --handle "blob:sha256:<content digest>"
+
+node .\apps\cli\bin\context-overflow.js retrieve `
+  --case "blob:sha256:<case digest>" --evidence "evidence:tests:15:42:failing-test"
+```
+
+Replace the placeholders/illustrative occurrence with values from your actual
+case. Every retrieval reloads and validates the whole case and **every referenced
+blob**, not just the requested entry. Missing/corrupt unrelated omissions also
+refuse retrieval. A blob from another case, the root JSON itself, a foreign
+occurrence or a filesystem path cannot be retrieved through this route.
+Successful stdout is exactly the stored original UTF-8 bytes or occurrence byte
+slice, **with no extra newline**. Use a byte-preserving shell/native pipe when
+saving them; older PowerShell versions can transcode native output. The original
+input files are not reread and may be unavailable after preparation.
+
+### Conservative deterministic reduction
+
+The `reversible-v1` policy is deliberately not a summarizer:
+
+- Collapse profitable **consecutive exact repetitions of 1-16 complete physical
+  lines**, including original line terminators. Keep a complete representative
+  plus whole boundary copies covering at least the requested neighboring lines.
+  Code/diff intervals and warning-referenced intervals are not collapsed.
+- Fold only recognized successful lines (TAP `ok`, `PASS`, a small explicit
+  heartbeat/health/success whitelist, and `Build succeeded.`), outside every
+  protected occurrence and its configured neighbors. Fold only blank/separator
+  lines as boilerplate. Other unique text, warnings and causal details stay visible.
+- Keep mixed/unknown sources, sources with no recognized evidence, and complete
+  source/diff-family artifacts whole. Nested code/diff spans remain exact and
+  visible. Near-duplicate errors, timestamps, versions, IDs or altered newlines
+  are not treated as exact repeats. No ranking threshold removes evidence.
+
+Candidates are accepted only when their declared token delta is negative after
+counting their actual final-ID omission marker (and retained representative for a
+repeat). The complete rendered result must also be smaller; if context-dependent
+tokenization erases the local savings, the full source is retained without
+transformations.
+Small or irreducible inputs may have zero reduction; no token target forces an
+unsafe omission. There is no nonconsecutive/unbounded block matching, semantic paraphrasing,
+timestamp stripping or general log-success inference.
+
+Retained/omitted mappings form a complete, ordered, nonoverlapping partition of
+each original source, including every newline. Each mapping's `source.range` is
+in original UTF-16/UTF-8 coordinates; its `outputRange` uses the same coordinate
+shape **in the full rendered payload**, covering exact retained text or a generated
+omission marker. Synthetic framing is outside the source mappings.
+
+Each omission has exactly one ordered `TransformationRecord`: operation,
+affected original ranges, comparable token counts/delta, retrieval handle and
+reason. For repetition, the first affected range is a visible representative and
+the second is the entire contiguous omitted interval. `occurrenceCount` counts
+that representative plus the omitted exact copies; additional retained boundary
+copies are not counted as transformed. The entire omitted interval is retrievable
+as one exact blob, and every protected repeat retains its distinct occurrence ID
+and source position. Local transformation deltas need not add up for a nonadditive
+tokenizer; the package total is recomputed over the complete rendered texts.
+
+### Reusable preparation contracts
+
+`@context-overflow/reducer` exports:
+
+```ts
+import { FileSystemStore } from "@context-overflow/retrieval";
+import {
+  planReduction, prepareContext, loadPreparedContext,
+  validatePreparedContext, retrieveContent,
+} from "@context-overflow/reducer";
+
+const store = await FileSystemStore.open(".context-overflow");
+const options = { neighborLines: 2 };
+const candidate = planReduction(intake, options); // pure; NOT integrity clearance
+const result = await prepareContext(intake, store, options);
+await validatePreparedContext(intake, result.document, store, options);
+const reopened = await FileSystemStore.open(".context-overflow", { create: false });
+const loaded = await loadPreparedContext(reopened, result.caseHandle);
+const target = loaded.document.context.retrievalIndex[0];
+if (target) {
+  const originalBytes = await retrieveContent(reopened, result.caseHandle, { handle: target.handle });
+}
+```
+
+The optional final argument is a `Tokenizer`; loading/validation requires its
+exact descriptor and implementation, with no substituted fallback.
+`createPreparationRoot` and `caseHandleFor` support independent expectations.
+`planReduction` returns `{ root, document, originalText, blobs }` without I/O.
+Preparation/load return `{ integrity: "validated", caseHandle, root, document }`;
+that tag describes that call, not an immutable approval token. Revalidate after
+deserialization, editing or before consumption.
+
+Core exports `ReductionOptionsSchema`, `PreparationRootSchema`,
+`PreparedContextSchema`, `SourceMappingSchema`, `EvidenceCoverageSchema`, their
+types, `DEFAULT_REDUCTION_OPTIONS` and `PREPARATION_LIMITS`. A preparation root
+contains the complete ordered original intake, fixed method/version, policy
+options and tokenizer descriptor. A prepared document contains the expected
+`caseHandle`, foundation `ContextPackage` under `context`, complete `mappings`,
+one `evidenceCoverage` per canonical occurrence and a full-payload `tokenChange`.
+Its package ID is `context-<case digest>`; source/occurrence identities remain the
+independent source IDs and exact ranges, never just content hashes.
+
+Every coverage entry has `evidenceId`, `storage: { handle, range }` into its full
+original-source blob, and `outputRange` for that exact occurrence if it is visible,
+otherwise `null`. Full original blobs are retained even for fully displayed
+sources. Content-addressed entries may share bytes across sources, but their
+`sources` and `evidenceIds` preserve all distinct provenance. Detailed manifests
+and these mappings are local data, not hidden uncounted parts of the payload.
+
+### Fail-closed validation and the trust boundary
+
+`validatePreparedContext(originalIntake, unknownDocument, store, options,
+tokenizer?)` anchors the package to **independently supplied originals and policy**.
+It rechecks classifications and request-only intent, re-extracts canonical evidence,
+and compares complete occurrence membership/content/confidence/order. It separately
+checks whole-source partitions, scalar-safe byte/character ranges, actual output
+text, stored bytes/hashes, occurrence recovery and transformation counts. It also
+replays deterministic preparation to reject deleted/moved/duplicated mappings,
+changed markers/framing, foreign source IDs, omitted records, reordered/forged
+operations, changed warnings/readiness, or misleading token counts.
+
+`loadPreparedContext(store, expectedCaseHandle)` first verifies the root's bytes
+against the **caller-pinned handle**, then validates the persisted package against
+those anchored originals and policy. The package cannot choose its own trusted
+replacement root. Self-consistent rehashed replacement sources, or removal of an
+otherwise-valid protected occurrence, do not pass that boundary. Merely calling
+a Zod schema, or `validateEvidenceLedger` against its own embedded snapshot, is
+not equivalent.
+
+Hashes prove equality to an expected root, not authenticity of the original
+producer. Keep the initial case handle in a trusted caller/UI location. If a user
+adopts a different root handle, that is a different case; there is no signature,
+external authority or protection against a malicious same-user process that
+controls the original inputs, trusted handle and store together. Results are not
+immutable approvals or a redaction boundary.
+
+### Durable local store
+
+`@context-overflow/retrieval` exports `ContentStore` (the async `putBlob/getBlob`
+and `putPackage/getPackage` interface), `FileSystemStore` and `StoreError`.
+Filesystem operations stay in that package; policy/extraction are pure. The
+default directory is `.context-overflow`, already ignored by the repository.
+`--store <directory>` selects a dedicated custom directory, also initialized with
+its own `.gitignore` containing `*` so its records are not added to Git.
+
+On disk, version 1 uses:
+
+```text
+.context-overflow/
+  .gitignore
+  blobs/<64 lowercase hex digits>
+  packages/<case-root digest>.json
+```
+
+Blob filenames are derived only from strictly parsed, fixed-length
+`blob:sha256:<64 lowercase hex digits>` handles, never paths/URLs/source IDs.
+Blobs contain exact UTF-8 source/omission bytes, or minified, schema-ordered root
+JSON. Package records are minified schema-ordered `PreparedContext` JSON keyed by
+the expected **case root**, not authenticated by a self-reported package hash.
+They must pass independent policy/coverage validation on every load. Duplicate
+JSON keys, altered encodings, trailing bytes, partial JSON and noncanonical
+records fail rather than being silently rewritten.
+
+Writes use private, exclusive temporary files, file `fsync`, atomic non-replacing
+hard-link publication, cleanup and read-back verification. Existing unequal
+bytes cause a conflict, never overwrite/repair. Readers use bounded regular-file
+reads, digest checks and complete-record validation. Leftover `tmp-*` files from
+a killed process are not records and cannot be addressed by retrieval handles.
+The package is published last; partial cases cannot be used. POSIX directory
+`fsync` is used where supported; Windows Node does not expose it. Ordinary process
+restarts are covered; this is not a claim of universal power-loss durability.
+
+Initialization rejects symlink/junction/redirected ancestors. Operations recheck
+directory identities, real paths and file identities, reject nonregular/symlink
+entries, and use no-follow opens where the platform provides them. Windows
+junction traversal is exercised without requiring elevated file-symlink rights.
+Node's portable filesystem API does **not** provide race-free capability-relative
+opens against an actively hostile same-user process replacing ancestors mid-call.
+Use an owner-controlled local filesystem with hard-link support, not an
+attacker-writable or redirected store. POSIX directories must be private (0700);
+on Windows the owner must provide appropriate local directory ACLs. Data is not
+encrypted, secret-redacted, expired or remotely replicated.
+
+### Warnings, readiness and explicit failure modes
+
+Extraction warning origins are preserved in mapped message prefixes and their
+exact source references:
+
+| Extraction origin | Package warning |
+| --- | --- |
+| `unclassified-source` | `ambiguous-input` |
+| `no-recognized-evidence` | `missing-evidence` |
+| `truncated-stack-trace`, `incomplete-diff` | `truncated-input` |
+| `unterminated-code-fence` | `malformed-input` |
+
+Unknown/ambiguous independent intent also warns. Basic conflict checks detect
+incompatible explicit `overall result: passed/failed/success/failure` or numeric
+`exit code/status:` declarations **within one source**, optionally prefixed with
+`INFO`/`[INFO]`. They reference the first incompatible pair per field and request
+clarification of command/run boundaries; multiple legitimate runs can require
+that clarification. This is not cross-source semantic contradiction detection.
+
+`ready` means no currently recognized deterministic uncertainty. `needs-evidence`
+means an incomplete/malformed/unclassified/unrecognized source or unclear task.
+`blocked` means the basic singleton-declaration conflict needs clarification.
+These statuses may accompany an integrity-valid, exactly recoverable package.
+None guarantees completeness, diagnostic accuracy or approval. Invalid UTF-8,
+intake/extraction limits, corrupt/missing data or provenance failure are instead
+fatal: no successful package/payload/retrieval bytes are emitted.
+
+In addition to intake/extraction bounds:
+
+| Preparation/storage bound (inclusive) | Value |
+| --- | --- |
+| Physical lines across the batch | 262,144 |
+| Neighbor lines per side | 0-100 (default 2) |
+| Exact-repeat unit search | 1-16 complete physical lines |
+| Transformations / source mappings | 4,096 / 8,224 |
+| Retrieval entries / package warnings | 4,128 / 8,192 |
+| Fully rendered payload | 8 MiB |
+| Serialized root / generic blob | 32 MiB |
+| Serialized local package | 128 MiB |
+
+Limits abort the whole operation, not discard evidence. `PreparationLimitError`
+codes are `line-limit`, `transformation-limit`, `payload-limit`, `record-limit`.
+`IntegrityError` distinguishes invalid root/package, case mismatch, occurrence or
+source coverage, stored content, transformation provenance, unsupported tokenizer
+and unknown retrieval. `StoreError` distinguishes invalid handles, unsafe paths,
+missing/corrupt records, size limits, write conflicts and I/O/lock failures.
+CLI errors are actionable, nonzero and contain no raw source snippets; no telemetry
+or network logging is performed. Input snapshots, diagnostic JSON and the payload
+itself can contain secrets and must be handled accordingly.
+
+### Curated reduction measurements
+
+`fixtures/reduction/cases.json` contains compact, synthetic repeat recipes.
+Tests expand them, independently count the **entire** original and prepared
+rendered payload with the same declared byte estimator, reconstruct original
+byte coverage, and enforce at least 40% reduction on each selected fixture:
+
+| Fixture | Original estimate | Prepared estimate | Reduction |
+| --- | ---: | ---: | ---: |
+| `repeated-stack` | 2,000 | 219 | 89.05% |
+| `successful-tests` | 1,895 | 204 | 89.23% |
+| `unicode-log` | 1,223 | 226 | 81.52% |
+
+These are `utf8-bytes-div-4` v1 **estimates**, model family `unspecified`, including
+all task/source headers, readiness/warning summary and retrieval handles in both
+rendered baselines. They are not real model-token usage, universal savings or
+diagnostic-quality measurements. Diagnostic JSON and stored originals are
+explicitly excluded because they are not the payload. No model evaluation runs.
 
 ## Compatible single-artifact command
 
@@ -389,19 +690,21 @@ cannot retroactively remove raw data already in a conversation.
 
 | Path | Implemented responsibility |
 | --- | --- |
-| `packages/core` | Zod contracts including intake/extraction, shared limits, strict UTF-8 decoding, SHA-256, indexed source ranges, occurrence identity, ledger provenance validation and token-count adapters; no UI or filesystem ingestion |
+| `packages/core` | Zod contracts including intake/extraction/preparation, shared limits, strict UTF-8 decoding, SHA-256, indexed source ranges/physical lines, occurrence identity, ledger provenance validation and token-count adapters |
 | `packages/classifiers` | Pure deterministic artifact-family and request-only intent rules; no source rewriting or action authorization |
 | `packages/evidence` | Pure deterministic protected-occurrence extraction, bounded ledger construction, independent intent priorities and explicit uncertainty; no reduction or execution |
-| `apps/cli` | Ordered file/stdin/paste reading, shared intake/extraction orchestration, errors/limits, and schema-validated JSON; compatible single-file command |
-| `tests` | Contract, extraction oracle, hash/range/provenance, dense/adversarial bound, tokenizer, classification, input/failure, and actual executable/stdin/golden tests |
+| `packages/reducer` | Pure deterministic reduction/rendering, independent canonical occurrence and whole-pipeline validation, readiness, and reusable async preparation/retrieval over the store interface |
+| `packages/retrieval` | Private exact-byte content-addressed storage, atomic publication, bounded verified reads, path safety and durable case records |
+| `apps/cli` | Ordered file/stdin/paste reading, shared intake/extraction/preparation/retrieval orchestration, errors/limits and explicit payload versus local diagnostics; compatible single-file command |
+| `tests` | Independent occurrence/byte reconstruction oracles, tampering, path safety, dense/adversarial bounds, full-payload measurements, and actual executable/stdin/restart/golden tests |
 | `fixtures/foundation` | Synthetic input and deterministic expected artifact output |
 | `fixtures/intake` | Synthetic examples for every advertised family, mixed/unknown input, and expected multi-source intake output |
 | `fixtures/evidence` | Independently authored synthetic protected-occurrence oracles for all categories and eight artifact families |
-| `.github/workflows/ci.yml` | Clean install, build, typecheck, tests, and artifact/intake/extraction CLI smoke commands on Windows/Linux |
+| `fixtures/reduction` | Compact synthetic repetition/success/Unicode recipes with independently enforced reduction thresholds |
+| `.github/workflows/ci.yml` | Clean install, build, typecheck, tests, and artifact/intake/extraction/preparation CLI smoke commands on Windows/Linux |
 
 Future boundaries are intentionally **not empty scaffold directories**:
-`packages/reducer` (safe transformations),
-`packages/retrieval` (durable local omissions), `packages/eval` (paired quality evaluation),
+`packages/eval` (paired quality evaluation),
 `apps/preview` (receipt/approval UI), and `plugin` (self-contained Copilot/Agency
 integration). Introduce them only when their sequential issue is implemented.
 
@@ -422,16 +725,18 @@ validation issues. Errors identify the failed field without printing source text
 | `EvidenceLedger` | Full intake snapshot, bounded exact-source occurrences, unique IDs, canonical ordering, independently verifiable byte/character ranges, complete ranking references and explicit extraction warnings |
 | `TransformationRecord` | Discriminated operation, affected source ranges, comparable before/after counts and delta, opaque retrieval handle, reason |
 | `ContextPackage` | Prepared-text/manifest/index/ledger/warning/readiness shape; duplicate/dangling identity checks |
+| `PreparationRoot` / `PreparedContext` | Versioned original intake/policy/tokenizer root and bounded local package/mapping/occurrence-coverage/count shapes; full clearance additionally requires the independent async validator |
 | `ContextReceipt` | Human-readable preserved/reduced/omitted/contradictory/missing items, counts, warnings, and explicit readiness |
 | `EvaluationResult` | Same-model/question/settings paired run shape; repeat counts, rubric, latency, declared counting method, measured/unavailable usage, completed/recorded/unavailable outcomes |
 
 **A successful schema parse is NOT pipeline integrity clearance, readiness
 assessment, user approval, durable retrieval, or an evaluation result.** It checks
-shape and local consistency. Full source-to-package occurrence coverage, stored
-bytes, package digests, immutable approval, and actual model measurements belong
-to later issues. `ready` is only a declared contract variant; nothing in this
-foundation authorizes handoff. Prefer `unvalidated` for constructed package data.
-Synthetic contract tests do not constitute model evaluations.
+shape and local consistency. The preparation pipeline now checks independently
+anchored occurrence coverage, stored bytes and transformation provenance; immutable
+approval and actual model measurements remain later stages. `ready` in a standalone
+schema is just a declared variant, not handoff authorization. Prefer `unvalidated`
+for manually constructed foundation packages. Synthetic contract tests do not
+constitute model evaluations.
 
 Source invariants:
 
@@ -467,10 +772,10 @@ Source invariants:
   different ranges/sources has equal hashes but different IDs; overlapping
   categories remain distinct. Re-detecting the same source/range/category gives
   the same ID. Do not reuse a source ID for a changed source.
-- **Retrieval:** handles have the opaque `blob:sha256:<digest>` form; an entry can
-  associate equal bytes with multiple original source occurrences. These are
-  contracts only: no blob store, path resolver, persistence, or retrieval command
-  exists yet. Future storage must verify bytes and all occurrence references.
+- **Retrieval:** fixed-length opaque `blob:sha256:<digest>` handles can associate
+  equal bytes with multiple original occurrences. The implemented store verifies
+  bytes; the preparation/retrieval pipeline additionally verifies the independently
+  expected case and complete occurrence/provenance coverage. Handles are not paths.
 
 Git is configured to preserve fixture bytes (`fixtures/** -text`), including the
 committed CRLF fixture. Source/configuration files use LF in Git. This repository
@@ -499,7 +804,8 @@ The P0 sequence is foundation (#1), ingestion/classification (#2), protected
 evidence/provenance (#3), reversible reduction/validation (#4), receipt/approval
 (#5), Copilot/Agency MCP/handoff (#6), paired evaluation/guidance (#7), then
 repeatable MVP demonstration (#8). Foundation, ingestion/classification, and
-protected extraction/provenance are implemented here.
+protected extraction/provenance and reversible reduction/validation are
+implemented here. Receipt/approval and later steps are still separate work.
 
 #9 and #10 are deferred roadmap trackers requiring successful MVP completion
 **and explicit reprioritization/new scope**. There are no remote connectors,

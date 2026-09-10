@@ -9,7 +9,9 @@
   "references": [
     { "path": "../../packages/core" },
     { "path": "../../packages/classifiers" },
-    { "path": "../../packages/evidence" }
+    { "path": "../../packages/evidence" },
+    { "path": "../../packages/retrieval" },
+    { "path": "../../packages/reducer" }
   ],
   "include": ["src/**/*.ts"]
 }
