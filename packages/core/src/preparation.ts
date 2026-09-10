@@ -1,0 +1,124 @@
+import { z } from "zod";
+import {
+  ContextPackageSchema,
+  EvidenceIdSchema,
+  RetrievalHandleSchema,
+  SourceReferenceSchema,
+} from "./contracts.js";
+import { EVIDENCE_LIMITS, ExtractionInputSchema } from "./evidence.js";
+import { IdentifierSchema, SourceRangeSchema } from "./source.js";
+import { TokenChangeSchema, TokenizerDescriptorSchema } from "./tokenizer.js";
+
+export const PREPARATION_LIMITS = Object.freeze({
+  maxLines: 262_144,
+  maxNeighborLines: 100,
+  maxRepeatLines: 16,
+  maxTransformations: 4_096,
+  maxMappings: 8_224,
+  maxRetrievalEntries: 4_128,
+  maxWarnings: 8_192,
+  maxPreparedBytes: 8 * 1024 * 1024,
+  maxRootBytes: 32 * 1024 * 1024,
+  maxDocumentBytes: 128 * 1024 * 1024,
+});
+
+export const ReductionOptionsSchema = z.strictObject({
+  neighborLines: z.number().int().min(0).max(PREPARATION_LIMITS.maxNeighborLines),
+});
+
+export type ReductionOptions = z.infer<typeof ReductionOptionsSchema>;
+
+export const DEFAULT_REDUCTION_OPTIONS: Readonly<ReductionOptions> = Object.freeze({ neighborLines: 2 });
+
+export const PreparationRootSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  method: z.literal("reversible-v1"),
+  intake: ExtractionInputSchema,
+  options: ReductionOptionsSchema,
+  tokenizer: TokenizerDescriptorSchema,
+});
+
+export type PreparationRoot = z.infer<typeof PreparationRootSchema>;
+
+export const SourceMappingSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("retained"),
+    source: SourceReferenceSchema,
+    outputRange: SourceRangeSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("omitted"),
+    source: SourceReferenceSchema,
+    outputRange: SourceRangeSchema,
+    transformationId: IdentifierSchema,
+    retrievalHandle: RetrievalHandleSchema,
+  }),
+]);
+
+export type SourceMapping = z.infer<typeof SourceMappingSchema>;
+
+export const EvidenceCoverageSchema = z.strictObject({
+  evidenceId: EvidenceIdSchema,
+  storage: z.strictObject({
+    handle: RetrievalHandleSchema,
+    range: SourceRangeSchema,
+  }),
+  outputRange: SourceRangeSchema.nullable(),
+});
+
+export type EvidenceCoverage = z.infer<typeof EvidenceCoverageSchema>;
+
+function record(input: unknown): input is Record<string, unknown> {
+  return typeof input === "object" && input !== null && !Array.isArray(input);
+}
+
+// Bound attacker-controlled arrays/content before nested contracts hash every span.
+export const PreparedContextSchema = z.unknown().superRefine((input, context) => {
+  if (!record(input) || !record(input.context)) {
+    return;
+  }
+  const package_ = input.context;
+  for (const [owner, field, limit, prefix] of [
+    [input, "mappings", PREPARATION_LIMITS.maxMappings, []],
+    [input, "evidenceCoverage", EVIDENCE_LIMITS.maxSpans, []],
+    [package_, "evidenceManifest", EVIDENCE_LIMITS.maxSpans, ["context"]],
+    [package_, "retrievalIndex", PREPARATION_LIMITS.maxRetrievalEntries, ["context"]],
+    [package_, "transformations", PREPARATION_LIMITS.maxTransformations, ["context"]],
+    [package_, "warnings", PREPARATION_LIMITS.maxWarnings, ["context"]],
+  ] as const) {
+    const entries = owner[field];
+    if (Array.isArray(entries) && entries.length > limit) {
+      context.addIssue({ code: "custom", path: [...prefix, field], message: `Preparation ${field} exceeds its limit of ${limit}; partial packages are not accepted.` });
+      return;
+    }
+  }
+  if (typeof package_.preparedText === "string"
+    && (package_.preparedText.length > PREPARATION_LIMITS.maxPreparedBytes
+      || Buffer.byteLength(package_.preparedText, "utf8") > PREPARATION_LIMITS.maxPreparedBytes)) {
+    context.addIssue({ code: "custom", path: ["context", "preparedText"], message: "Prepared payload exceeds the limit of 8 MiB." });
+    return;
+  }
+  if (Array.isArray(package_.evidenceManifest)) {
+    let bytes = 0;
+    const spans: unknown[] = package_.evidenceManifest;
+    for (const span of spans) {
+      if (record(span) && typeof span.content === "string") {
+        bytes += Buffer.byteLength(span.content, "utf8");
+        if (bytes > EVIDENCE_LIMITS.maxContentBytes) {
+          context.addIssue({ code: "custom", path: ["context", "evidenceManifest"], message: "Protected content exceeds the overlapping evidence limit of 16 MiB." });
+          return;
+        }
+      }
+    }
+  }
+}).pipe(z.strictObject({
+  schemaVersion: z.literal(1),
+  method: z.literal("reversible-v1"),
+  caseHandle: RetrievalHandleSchema,
+  context: ContextPackageSchema,
+  mappings: z.array(SourceMappingSchema),
+  evidenceCoverage: z.array(EvidenceCoverageSchema),
+  tokenChange: TokenChangeSchema,
+}));
+
+export type PreparedContext = z.infer<typeof PreparedContextSchema>;

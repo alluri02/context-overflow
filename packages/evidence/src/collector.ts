@@ -15,6 +15,9 @@ import type {
   SourceRange,
 } from "@context-overflow/core";
 
+export { sourceLines } from "@context-overflow/core";
+export type { SourceLine as Line } from "@context-overflow/core";
+
 export class EvidenceLimitError extends Error {
   override readonly name = "EvidenceLimitError";
   readonly code: "span-limit" | "content-limit" | "warning-limit";
@@ -119,32 +122,6 @@ export class Collector {
           hash: hashText(content),
         };
       });
-  }
-}
-
-export interface Line {
-  start: number;
-  end: number;
-  next: number;
-  text: string;
-}
-
-export function* sourceLines(content: string): Generator<Line> {
-  let start = 0;
-  for (let position = 0; position < content.length; position += 1) {
-    const unit = content.charCodeAt(position);
-    if (unit !== 10 && unit !== 13) {
-      continue;
-    }
-    const end = position;
-    if (unit === 13 && content.charCodeAt(position + 1) === 10) {
-      position += 1;
-    }
-    yield { start, end, next: position + 1, text: content.slice(start, end) };
-    start = position + 1;
-  }
-  if (start < content.length) {
-    yield { start, end: content.length, next: content.length, text: content.slice(start) };
   }
 }
 
