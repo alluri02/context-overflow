@@ -1,26 +1,16 @@
-import type { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import {
   INTAKE_LIMITS,
   IdentifierSchema,
-  IntakeOutputSchema,
   IntakeRequestSchema,
   IntentSchema,
   TextSchema,
-  countTokens,
-  createArtifact,
-  utf8EstimateTokenizer,
 } from "@context-overflow/core";
-import type { IntakeOutput, Intent } from "@context-overflow/core";
-import { classifyArtifact, classifyIntent } from "@context-overflow/classifiers";
-import { InputError, loadSources, validateSources } from "./input.js";
+import { InputError, validateSources } from "./input.js";
 import type { InputSource } from "./input.js";
-
-export interface IngestArguments {
-  readonly sources: readonly InputSource[];
-  readonly request: string | null;
-  readonly intent?: Intent;
-}
+import type { IngestArguments } from "@context-overflow/intake";
+export { ingest } from "@context-overflow/intake";
+export type { IngestArguments } from "@context-overflow/intake";
 
 export function parseIngestArguments(args: string[]): IngestArguments {
   const { values, tokens } = parseArgs({
@@ -69,18 +59,4 @@ export function parseIngestArguments(args: string[]): IngestArguments {
   }
   validateSources(sources);
   return { sources, request, ...(intent === undefined ? {} : { intent }) };
-}
-
-export async function ingest(arguments_: IngestArguments, stdin: Readable = process.stdin): Promise<IntakeOutput> {
-  const intent = classifyIntent(arguments_.request, arguments_.intent);
-  const inputs = await loadSources(arguments_.sources, stdin);
-  const sources = inputs.map((input) => {
-    const classification = classifyArtifact(input.content);
-    return {
-      artifact: createArtifact({ ...input, type: classification.type }),
-      classification,
-      tokenCount: countTokens(input.content, utf8EstimateTokenizer),
-    };
-  });
-  return IntakeOutputSchema.parse({ schemaVersion: 1, request: arguments_.request, intent, sources });
 }

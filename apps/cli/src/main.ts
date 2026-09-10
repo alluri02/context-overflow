@@ -12,6 +12,7 @@ import { EvidenceLimitError, extractEvidence } from "@context-overflow/evidence"
 import { IntegrityError, PreparationLimitError } from "@context-overflow/reducer";
 import { StoreError } from "@context-overflow/retrieval";
 import { ReviewError } from "@context-overflow/review";
+import { PluginError, publicError } from "@context-overflow/plugin/errors";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError, readSource } from "./input.js";
 import { prepare, retrieve } from "./preparation.js";
@@ -20,6 +21,8 @@ import { previewCommand, reviewCommand } from "./review.js";
 const HELP = `Context Overflow - local reversible context preparation
 
 Usage:
+  context-overflow handoff [--config <absolute JSON path>] --anchor <saved-review-anchor>
+    --receipt <absolute saved CLI/MCP receipt JSON path>
   context-overflow preview [--store <directory>] --case <saved-case-handle> [--port <0-65535>]
   context-overflow review <start|inspect|text|retrieve|restore|reprepare|approve|reject|revoke>
     [--store <directory>] --case <saved-review-anchor> [action options]
@@ -77,7 +80,9 @@ review reprepare [--revision <n>] [--json] retains restoration choices but requi
 review approve [--revision <n>] [--json] requires a real interactive TTY and exact typed confirmation; no --yes mode.
 review reject [--revision <n>] [--json] records rejection; review revoke invalidates the review.
 Readiness never grants approval. Decisions bind to the exact case, package/payload digests, preparation epochs and review generation.
-Inspecting/retrieving never starts a review or grants approval. No model call, plugin, or coding-agent handoff runs.
+Inspecting/retrieving never starts a review or grants approval. Only the explicit handoff command can invoke Copilot.
+handoff verifies the current real user decision and sends only approved preparedText to a new isolated, tool-denied session.
+It requires configured installed Copilot/auth and an explicit model; no old conversation, extra prompt, fallback or retries.
 `;
 
 class CliError extends Error {
@@ -95,6 +100,11 @@ async function main(args: string[]): Promise<void> {
     process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
     return;
   }
+  if (args[0] === "handoff") {
+    const { handoffCommand } = await import("@context-overflow/plugin");
+    await handoffCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "preview" || args[0] === "review") {
     await (args[0] === "preview" ? previewCommand(args.slice(1)) : reviewCommand(args.slice(1)));
     return;
@@ -104,7 +114,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, or preview. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, preview, or handoff. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),
@@ -141,7 +151,12 @@ try {
   await main(process.argv.slice(2));
 } catch (error) {
   let message: string;
-  if (error instanceof ContractError) {
+  if (process.argv[2] === "handoff") {
+    const details = publicError(error);
+    message = `[${details.code}] ${details.message}`;
+  } else if (error instanceof PluginError) {
+    message = `[${error.code}] ${error.message}`;
+  } else if (error instanceof ContractError) {
     message = error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ");
   } else if (error instanceof InputError || error instanceof EvidenceLimitError || error instanceof PreparationLimitError
     || error instanceof IntegrityError || error instanceof StoreError || error instanceof ReviewError) {

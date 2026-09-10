@@ -3,11 +3,14 @@
   "references": [
     { "path": "packages/core" },
     { "path": "packages/classifiers" },
+    { "path": "packages/intake" },
     { "path": "packages/evidence" },
     { "path": "packages/retrieval" },
     { "path": "packages/reducer" },
     { "path": "packages/review" },
     { "path": "apps/preview" },
-    { "path": "apps/cli" }
+    { "path": "apps/cli" },
+    { "path": "apps/plugin" },
+    { "path": "apps/plugin/tsconfig.worker.json" }
   ]
 }

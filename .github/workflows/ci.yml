@@ -32,3 +32,12 @@ jobs:
         run: npm run --silent cli -- extract --request "Diagnose the failing test." --source-id build fixtures/foundation/build.log --source-id change fixtures/intake/change.diff
       - name: Exercise durable reversible preparation
         run: npm run --silent cli -- prep --request "Diagnose the failing test." --source-id build fixtures/foundation/build.log --source-id tests fixtures/intake/test-output.tap
+      - name: Retain the private portable plugin bundle
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: context-overflow-plugin
+          path: dist/context-overflow
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
