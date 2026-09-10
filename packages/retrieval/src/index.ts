@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
-import type { Stats } from "node:fs";
-import { join, parse, resolve, sep } from "node:path";
+import type { BigIntStats } from "node:fs";
+import { dirname, join, parse, resolve, sep } from "node:path";
 import { PREPARATION_LIMITS, RetrievalHandleSchema, hashBytes } from "@context-overflow/core";
 
 export interface ContentStore {
@@ -54,38 +54,54 @@ function pathKey(path: string): string {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-function sameFile(left: Stats, right: Stats): boolean {
+function sameFile(left: BigIntStats, right: BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-async function directoryStat(path: string, privateDirectory: boolean): Promise<Stats> {
-  const stat = await fs.lstat(path);
+function unsafeDirectory(): StoreError {
+  return new StoreError("unsafe-path", "Store directories and their ancestors must be ordinary directories, not symlinks, junctions or redirected paths.");
+}
+
+async function directoryStat(path: string, privateDirectory: boolean): Promise<BigIntStats> {
+  const stat = await fs.lstat(path, { bigint: true });
   if (!stat.isDirectory() || stat.isSymbolicLink() || pathKey(await fs.realpath(path)) !== pathKey(path)) {
-    throw new StoreError("unsafe-path", "Store directories and their ancestors must be ordinary directories, not symlinks, junctions or redirected paths.");
+    throw unsafeDirectory();
   }
-  if (privateDirectory && process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
+  if (privateDirectory && process.platform !== "win32" && (stat.mode & 0o077n) !== 0n) {
     throw new StoreError("unsafe-path", "The store directory is accessible to other users. Use a private directory with mode 0700.");
   }
   return stat;
 }
 
-async function initializeDirectory(path: string, create: boolean): Promise<void> {
+async function initializeDirectory(path: string, create: boolean): Promise<string> {
   const anchor = parse(path).root;
   await directoryStat(anchor, false);
   let current = anchor;
   for (const component of path.slice(anchor.length).split(sep).filter(Boolean)) {
-    current = join(current, component);
+    const candidate = join(current, component);
     if (create) {
       try {
-        await fs.mkdir(current, { mode: 0o700 });
+        await fs.mkdir(candidate, { mode: 0o700 });
       } catch (error) {
         if (codeOf(error) !== "EEXIST") {
           throw error;
         }
       }
     }
-    await directoryStat(current, current === path);
+    const initial = await fs.lstat(candidate, { bigint: true });
+    if (!initial.isDirectory() || initial.isSymbolicLink()) {
+      throw unsafeDirectory();
+    }
+    const canonical = await fs.realpath(candidate);
+    // Expand ordinary Windows 8.3 names one component at a time, only within
+    // the already checked parent and with the same exact filesystem identity.
+    if (pathKey(dirname(canonical)) !== pathKey(current)
+      || !sameFile(initial, await directoryStat(canonical, false))) {
+      throw unsafeDirectory();
+    }
+    current = canonical;
   }
+  return current;
 }
 
 async function syncDirectory(path: string): Promise<void> {
@@ -104,9 +120,9 @@ async function syncDirectory(path: string): Promise<void> {
 
 export class FileSystemStore implements ContentStore {
   readonly directory: string;
-  readonly #directories: ReadonlyMap<string, Stats>;
+  readonly #directories: ReadonlyMap<string, BigIntStats>;
 
-  private constructor(directory: string, directories: ReadonlyMap<string, Stats>) {
+  private constructor(directory: string, directories: ReadonlyMap<string, BigIntStats>) {
     this.directory = directory;
     this.#directories = directories;
   }
@@ -115,11 +131,10 @@ export class FileSystemStore implements ContentStore {
     if (typeof path !== "string" || path.trim().length === 0 || path.includes("\0") || /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(path)) {
       throw new StoreError("unsafe-path", "Supply a nonempty local store directory without NUL characters, not a URL.");
     }
-    const directory = resolve(path);
     const create = options.create ?? true;
     try {
-      await initializeDirectory(directory, create);
-      const directories = new Map<string, Stats>();
+      const directory = await initializeDirectory(resolve(path), create);
+      const directories = new Map<string, BigIntStats>();
       directories.set(directory, await directoryStat(directory, true));
       for (const name of ["blobs", "packages"]) {
         const child = join(directory, name);
@@ -162,21 +177,21 @@ export class FileSystemStore implements ContentStore {
   async #read(directory: string, name: string, limit: number, expectedHash?: string): Promise<Uint8Array> {
     await this.#checkDirectories();
     const path = join(directory, name);
-    const initial = await fs.lstat(path);
+    const initial = await fs.lstat(path, { bigint: true });
     if (!initial.isFile() || initial.isSymbolicLink()) {
       throw new StoreError("unsafe-path", "A store entry is not an ordinary file. Symlinks, junctions and special devices are not allowed.");
     }
-    if (initial.size > limit) {
+    if (initial.size > BigInt(limit)) {
       throw new StoreError("record-limit", `A store entry exceeds its read limit of ${limit} bytes; it was not loaded or truncated.`);
     }
     const file = await fs.open(path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
     let bytes: Uint8Array;
     try {
-      const opened = await file.stat();
+      const opened = await file.stat({ bigint: true });
       if (!opened.isFile() || !sameFile(initial, opened) || opened.size !== initial.size) {
         throw new StoreError("unsafe-path", "A store entry changed while opening. Refusing a redirected or inconsistent read.");
       }
-      const buffer = Buffer.alloc(initial.size + 1);
+      const buffer = Buffer.alloc(Number(initial.size) + 1);
       let length = 0;
       while (length < buffer.length) {
         const { bytesRead } = await file.read(buffer, length, buffer.length - length, length);
@@ -185,15 +200,15 @@ export class FileSystemStore implements ContentStore {
         }
         length += bytesRead;
       }
-      const final = await file.stat();
-      if (length !== initial.size || final.size !== opened.size || final.mtimeMs !== opened.mtimeMs) {
+      const final = await file.stat({ bigint: true });
+      if (BigInt(length) !== initial.size || final.size !== opened.size || final.mtimeNs !== opened.mtimeNs) {
         throw new StoreError("corrupt-record", "A store entry was incomplete or changed during reading; no partial content is returned.");
       }
       bytes = buffer.subarray(0, length);
     } finally {
       await file.close();
     }
-    const remaining = await fs.lstat(path);
+    const remaining = await fs.lstat(path, { bigint: true });
     if (!remaining.isFile() || remaining.isSymbolicLink() || !sameFile(initial, remaining)) {
       throw new StoreError("unsafe-path", "A store entry was replaced during reading.");
     }

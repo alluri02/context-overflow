@@ -558,10 +558,13 @@ The package is published last; partial cases cannot be used. POSIX directory
 `fsync` is used where supported; Windows Node does not expose it. Ordinary process
 restarts are covered; this is not a claim of universal power-loss durability.
 
-Initialization rejects symlink/junction/redirected ancestors. Operations recheck
-directory identities, real paths and file identities, reject nonregular/symlink
-entries, and use no-follow opens where the platform provides them. Windows
-junction traversal is exercised without requiring elevated file-symlink rights.
+Initialization rejects symlink/junction/redirected ancestors. Ordinary Windows
+8.3 aliases are expanded one checked component at a time only when they remain
+under the same parent with the same filesystem identity; the canonical store
+path is then pinned. Operations recheck exact bigint directory/file identities
+and real paths, reject nonregular/symlink entries, and use no-follow opens where
+the platform provides them. Windows short-path compatibility and junction
+traversal are exercised without requiring elevated file-symlink rights.
 Node's portable filesystem API does **not** provide race-free capability-relative
 opens against an actively hostile same-user process replacing ancestors mid-call.
 Use an owner-controlled local filesystem with hard-link support, not an
