@@ -8,18 +8,21 @@ import {
   createArtifact,
   utf8EstimateTokenizer,
 } from "@context-overflow/core";
+import { EvidenceLimitError, extractEvidence } from "@context-overflow/evidence";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError, readSource } from "./input.js";
 
-const HELP = `Context Overflow - local artifact intake
+const HELP = `Context Overflow - local artifact intake and evidence extraction
 
 Usage:
+  context-overflow extract [--request <text>] [--intent <intent>]
+    --source-id <id> <file|-> [--source-id <id> --text <text>] ...
   context-overflow ingest [--request <text>] [--intent <intent>]
     --source-id <id> <file|-> [--source-id <id> --text <text>] ...
   context-overflow artifact --source-id <id> <file>
   context-overflow --help
 
-ingest reads sources in argument order; each input needs a preceding --source-id.
+ingest and extract read sources in argument order; each input needs a preceding --source-id.
 Use - once for raw UTF-8 stdin, --text for pasted text, or a regular local file.
 Limits (inclusive): 1 MiB/source, 4 MiB combined, 32 sources, 16 KiB task request.
 Only zero-byte sources are empty; whitespace, BOM, NUL, and newlines are preserved.
@@ -32,8 +35,12 @@ Classification does not authorize actions. JSON contains complete original sourc
 Token counts are explicitly estimated, not model usage.
 
 artifact preserves the legacy one-file, unclassified ArtifactOutput JSON contract.
+extract adds a source-verifiable EvidenceLedger with exact protected occurrences,
+independent heuristic priorities and explicit uncertainty warnings. Unknown sources are scanned.
+Extraction limits: 65,536 spans, 16 MiB overlapping evidence bytes, 4,096 warnings.
+Limits fail the entire extraction, never silently dropping protected evidence.
 Source IDs must be unique per source/revision, using ASCII letters, digits, ".", "_" or "-".
-No extraction, reduction, approval, model call, or agent handoff runs.
+No reduction, whole-pipeline integrity clearance, approval, model call, or agent handoff runs.
 `;
 
 class CliError extends Error {
@@ -45,13 +52,14 @@ async function main(args: string[]): Promise<void> {
     process.stdout.write(HELP);
     return;
   }
-  if (args[0] === "ingest") {
-    const output = await ingest(parseIngestArguments(args.slice(1)));
+  if (args[0] === "ingest" || args[0] === "extract") {
+    const intake = await ingest(parseIngestArguments(args.slice(1)));
+    const output = args[0] === "extract" ? extractEvidence(intake) : intake;
     process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command or ingest command. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ingest command, or extract command. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),
@@ -90,7 +98,7 @@ try {
   let message: string;
   if (error instanceof ContractError) {
     message = error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ");
-  } else if (error instanceof InputError) {
+  } else if (error instanceof InputError || error instanceof EvidenceLimitError) {
     message = `[${error.code}] ${error.message}`;
   } else if (error instanceof CliError || error instanceof SourceError) {
     message = error.message;
