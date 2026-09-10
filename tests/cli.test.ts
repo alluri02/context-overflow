@@ -97,12 +97,14 @@ test("CLI enforces its documented inclusive 1 MiB limit", async (context) => {
   assertFailure(["artifact", "--source-id", "boundary", path], /limit of 1 MiB/);
 });
 
-test("CLI help is successful and honest about unavailable pipeline features", () => {
+test("CLI help exposes local review and stays honest about unavailable agent integration", () => {
   const result = run(["--help"]);
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
   assert.match(result.stdout, /reversible reduction and fail-closed validation/);
-  assert.match(result.stdout, /No receipt\/approval UI, model call, plugin, or coding-agent handoff runs/);
+  assert.match(result.stdout, /preview explicitly starts a fresh local React receipt on 127\.0\.0\.1; browser refresh is read-only/);
+  assert.match(result.stdout, /requires a real interactive TTY and exact typed confirmation; no --yes mode/);
+  assert.match(result.stdout, /No model call, plugin, or coding-agent handoff runs/);
   assert.match(result.stdout, /extract adds a source-verifiable EvidenceLedger/);
   assert.match(result.stdout, /artifact preserves the legacy one-file, unclassified ArtifactOutput JSON contract/);
 });

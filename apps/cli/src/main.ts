@@ -11,13 +11,18 @@ import {
 import { EvidenceLimitError, extractEvidence } from "@context-overflow/evidence";
 import { IntegrityError, PreparationLimitError } from "@context-overflow/reducer";
 import { StoreError } from "@context-overflow/retrieval";
+import { ReviewError } from "@context-overflow/review";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError, readSource } from "./input.js";
 import { prepare, retrieve } from "./preparation.js";
+import { previewCommand, reviewCommand } from "./review.js";
 
 const HELP = `Context Overflow - local reversible context preparation
 
 Usage:
+  context-overflow preview [--store <directory>] --case <saved-case-handle> [--port <0-65535>]
+  context-overflow review <start|inspect|text|retrieve|restore|reprepare|approve|reject|revoke>
+    [--store <directory>] --case <saved-review-anchor> [action options]
   context-overflow prep [--store <directory>] [--neighbors <0-100>] [--json]
     [--request <text>] [--intent <intent>]
     --source-id <id> <file|-> [--source-id <id> --text <text>] ...
@@ -58,7 +63,21 @@ Readiness (ready, needs-evidence, blocked) is not user approval or diagnostic co
 The default store is .context-overflow; custom stores also contain their own Git exclusion.
 retrieve requires the independently saved case handle and revalidates the package and all blobs.
 Retrieval writes exact original UTF-8 bytes to stdout, with no added newline.
-No receipt/approval UI, model call, plugin, or coding-agent handoff runs.
+preview explicitly starts a fresh local React receipt on 127.0.0.1; browser refresh is read-only.
+One active review per trusted store: start/reopen supersedes any previous review, never approves it.
+review start resets approval and preserves same-case restoration history.
+review inspect [--json] shows a bounded receipt; --section evidence|transformations|warnings|mappings|retrieval|restorations
+  [--source <id>] [--offset <n>] [--limit <1-100>] pages complete local ledgers.
+review text --view original|prepared|omission|evidence [--source <id>|--omission <transform-id>|--evidence <id>]
+  [--offset <n>] [--limit <2-16384>] [--json] inspects bounded, scalar-safe text.
+  Original requires a source; prepared without a source is the complete framed payload.
+review retrieve --handle <blob>|--omission <transform-id>|--evidence <id> writes exact bytes without a newline.
+review restore --omission <transform-id> [--revision <n>] [--json] retains that exact block in a NEW validated case.
+review reprepare [--revision <n>] [--json] retains restoration choices but requires fresh approval even for identical bytes.
+review approve [--revision <n>] [--json] requires a real interactive TTY and exact typed confirmation; no --yes mode.
+review reject [--revision <n>] [--json] records rejection; review revoke invalidates the review.
+Readiness never grants approval. Decisions bind to the exact case, package/payload digests, preparation epochs and review generation.
+Inspecting/retrieving never starts a review or grants approval. No model call, plugin, or coding-agent handoff runs.
 `;
 
 class CliError extends Error {
@@ -76,12 +95,16 @@ async function main(args: string[]): Promise<void> {
     process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
     return;
   }
+  if (args[0] === "preview" || args[0] === "review") {
+    await (args[0] === "preview" ? previewCommand(args.slice(1)) : reviewCommand(args.slice(1)));
+    return;
+  }
   if (args[0] === "prep" || args[0] === "retrieve") {
     await (args[0] === "prep" ? prepare(args.slice(1)) : retrieve(args.slice(1)));
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ingest, extract, prep, or retrieve. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, or preview. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),
@@ -121,7 +144,7 @@ try {
   if (error instanceof ContractError) {
     message = error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ");
   } else if (error instanceof InputError || error instanceof EvidenceLimitError || error instanceof PreparationLimitError
-    || error instanceof IntegrityError || error instanceof StoreError) {
+    || error instanceof IntegrityError || error instanceof StoreError || error instanceof ReviewError) {
     message = `[${error.code}] ${error.message}`;
   } else if (error instanceof CliError || error instanceof SourceError) {
     message = error.message;

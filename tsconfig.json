@@ -6,6 +6,8 @@
     { "path": "packages/evidence" },
     { "path": "packages/retrieval" },
     { "path": "packages/reducer" },
+    { "path": "packages/review" },
+    { "path": "apps/preview" },
     { "path": "apps/cli" }
   ]
 }

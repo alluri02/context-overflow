@@ -11,6 +11,23 @@ export interface ContentStore {
   getPackage(caseHandle: string): Promise<Uint8Array>;
 }
 
+export const JOURNAL_LIMITS = Object.freeze({ maxEntries: 16_384, maxRecordBytes: 8_192 });
+export type JournalKind = "review" | "preparation";
+export interface JournalVersion {
+  revision: number;
+  digest: string | null;
+}
+export interface JournalHead extends JournalVersion {
+  bytes: Uint8Array;
+}
+
+// Implementations must advance the preparation journal on every putPackage,
+// including an identical re-publication. Approval consumers depend on this epoch.
+export interface ReviewStore extends ContentStore {
+  readJournal(kind: JournalKind, caseHandle: string): Promise<JournalHead | null>;
+  appendJournal(kind: JournalKind, caseHandle: string, expected: JournalVersion, bytes: Uint8Array): Promise<JournalHead>;
+}
+
 export class StoreError extends Error {
   override readonly name = "StoreError";
   readonly code: "invalid-handle" | "unsafe-path" | "missing-record" | "corrupt-record" | "record-limit" | "write-conflict" | "store-io";
@@ -118,11 +135,11 @@ async function syncDirectory(path: string): Promise<void> {
   }
 }
 
-export class FileSystemStore implements ContentStore {
+export class FileSystemStore implements ReviewStore {
   readonly directory: string;
-  readonly #directories: ReadonlyMap<string, BigIntStats>;
+  readonly #directories: Map<string, BigIntStats>;
 
-  private constructor(directory: string, directories: ReadonlyMap<string, BigIntStats>) {
+  private constructor(directory: string, directories: Map<string, BigIntStats>) {
     this.directory = directory;
     this.#directories = directories;
   }
@@ -219,7 +236,7 @@ export class FileSystemStore implements ContentStore {
     return bytes;
   }
 
-  async #publish(directory: string, name: string, input: Uint8Array, limit: number): Promise<void> {
+  async #publish(directory: string, name: string, input: Uint8Array, limit: number, exclusive = false): Promise<void> {
     if (input.byteLength > limit) {
       throw new StoreError("record-limit", `A store entry exceeds its write limit of ${limit} bytes; nothing was truncated.`);
     }
@@ -242,6 +259,9 @@ export class FileSystemStore implements ContentStore {
       } catch (error) {
         if (codeOf(error) !== "EEXIST") {
           throw error;
+        }
+        if (exclusive) {
+          throw new StoreError("write-conflict", "Another process changed this review or preparation. Reload it and make a fresh decision; no stale decision was accepted.");
         }
         const existing = await this.#read(directory, name, limit);
         if (!bytes.equals(existing)) {
@@ -285,7 +305,112 @@ export class FileSystemStore implements ContentStore {
   async putPackage(caseHandle: string, bytes: Uint8Array): Promise<void> {
     const digest = digestOf(caseHandle);
     try {
+      const head = await this.readJournal("preparation", caseHandle);
+      await this.appendJournal("preparation", caseHandle, head ?? { revision: 0, digest: null },
+        Buffer.from(JSON.stringify({ preparationId: randomUUID() })));
       await this.#publish(join(this.directory, "packages"), `${digest}.json`, bytes, PREPARATION_LIMITS.maxDocumentBytes);
+    } catch (error) {
+      rethrowIO(error);
+    }
+
+  }
+
+  async #journalDirectory(kind: JournalKind, caseHandle: string, create: boolean): Promise<string | null> {
+    if (kind !== "review" && kind !== "preparation") {
+      throw new StoreError("invalid-handle", "Unknown journal namespace.");
+    }
+    const digest = digestOf(caseHandle);
+    await this.#checkDirectories();
+    let directory = this.directory;
+    for (const component of ["journals", `${kind}-${digest}`]) {
+      directory = join(directory, component);
+      if (create) {
+        try {
+          await fs.mkdir(directory, { mode: 0o700 });
+        } catch (error) {
+          if (codeOf(error) !== "EEXIST") {
+            throw error;
+          }
+        }
+      }
+      let stat: BigIntStats;
+      try {
+        stat = await directoryStat(directory, true);
+      } catch (error) {
+        if (!create && codeOf(error) === "ENOENT") {
+          return null;
+        }
+        throw error;
+      }
+      const expected = this.#directories.get(directory);
+      if (expected !== undefined && !sameFile(stat, expected)) {
+        throw new StoreError("unsafe-path", "A pinned journal directory was replaced. Refusing access.");
+      }
+      this.#directories.set(directory, stat);
+    }
+    return directory;
+  }
+
+  async readJournal(kind: JournalKind, caseHandle: string): Promise<JournalHead | null> {
+    try {
+      const directory = await this.#journalDirectory(kind, caseHandle, false);
+      if (directory === null) {
+        return null;
+      }
+      const revisions = new Set<number>();
+      let count = 0;
+      for await (const entry of await fs.opendir(directory)) {
+        count += 1;
+        if (count > JOURNAL_LIMITS.maxEntries * 2) {
+          throw new StoreError("record-limit", "The local journal directory exceeds its bounded entry limit. Archive this trusted store and start a new one.");
+        }
+        if (/^tmp-[0-9a-f-]{36}$/.test(entry.name)) {
+          continue;
+        }
+        if (!/^\d{6}\.json$/.test(entry.name) || !entry.isFile() || entry.isSymbolicLink()) {
+          throw new StoreError("corrupt-record", "The journal contains an unexpected or unsafe entry; no previous decision is used as a fallback.");
+        }
+        const revision = Number(entry.name.slice(0, 6));
+        if (revision < 1 || revision > JOURNAL_LIMITS.maxEntries) {
+          throw new StoreError("record-limit", "The journal revision is outside its supported bounds.");
+        }
+        revisions.add(revision);
+      }
+      await this.#checkDirectories();
+      if (revisions.size === 0) {
+        return null;
+      }
+      const revision = Math.max(...revisions);
+      if (revisions.size !== revision) {
+        throw new StoreError("corrupt-record", "A journal revision is missing. No earlier approval can be recovered automatically.");
+      }
+      const bytes = await this.#read(directory, `${String(revision).padStart(6, "0")}.json`, JOURNAL_LIMITS.maxRecordBytes);
+      return { revision, digest: hashBytes(bytes), bytes };
+    } catch (error) {
+      rethrowIO(error);
+    }
+  }
+
+  async appendJournal(kind: JournalKind, caseHandle: string, expected: JournalVersion, bytes: Uint8Array): Promise<JournalHead> {
+    try {
+      const current = await this.readJournal(kind, caseHandle);
+      if ((current?.revision ?? 0) !== expected.revision || (current?.digest ?? null) !== expected.digest) {
+        throw new StoreError("write-conflict", "This review or preparation changed in another process. Reload before making a new decision.");
+      }
+      const revision = expected.revision + 1;
+      if (!Number.isSafeInteger(revision) || revision < 1 || revision > JOURNAL_LIMITS.maxEntries) {
+        throw new StoreError("record-limit", "This journal has reached its revision limit. Archive the trusted store and begin a new review in a new store.");
+      }
+      const directory = await this.#journalDirectory(kind, caseHandle, true);
+      if (directory === null) {
+        throw new StoreError("store-io", "The journal directory was not initialized.");
+      }
+      await this.#publish(directory, `${String(revision).padStart(6, "0")}.json`, bytes, JOURNAL_LIMITS.maxRecordBytes, true);
+      const published = await this.readJournal(kind, caseHandle);
+      if (published?.revision !== revision || published.digest !== hashBytes(bytes)) {
+        throw new StoreError("write-conflict", "A newer review superseded this operation before it finished. Reload; no old decision is returned.");
+      }
+      return published;
     } catch (error) {
       rethrowIO(error);
     }

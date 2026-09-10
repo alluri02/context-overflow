@@ -7,7 +7,7 @@ import type {
 } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
 import { IntegrityError, PreparationLimitError } from "./errors.js";
-import { chooseOmissions, tokenChange } from "./policy.js";
+import { applyRetentions, chooseOmissions, tokenChange } from "./policy.js";
 import { assessReadiness } from "./readiness.js";
 import { caseHandleFor, createPreparationRoot, encodeRecord } from "./records.js";
 
@@ -126,6 +126,7 @@ export function buildPlan(root: PreparationRoot, tokenizer: Tokenizer, retainAll
   original.append(prefix);
   const sourceMappings = new Map<string, SourceMapping[]>();
   let lineCount = 0;
+  let originalTransformationOffset = 0;
   for (const source of root.intake.sources) {
     const { artifact } = source;
     const index = createSourceIndex(artifact.content);
@@ -139,7 +140,19 @@ export function buildPlan(root: PreparationRoot, tokenizer: Tokenizer, retainAll
       }
       lines.push(line);
     }
-    const omissions = retainAll ? [] : chooseOmissions(source, index, lines, spans, assessment.warnings, root.options, tokenizer, document.context.transformations.length);
+    const choices = root.schemaVersion === 2 ? root.restorations.filter((choice) => choice.source.artifactId === artifact.id) : [];
+    const originalOmissions = retainAll ? []
+      : chooseOmissions(source, index, lines, spans, assessment.warnings, root.options, tokenizer, originalTransformationOffset);
+    originalTransformationOffset += originalOmissions.length;
+    if (!retainAll && choices.some((choice) => !originalOmissions.some((omission) =>
+      omission.range.utf16.start === choice.source.range.utf16.start && omission.range.utf16.end === choice.source.range.utf16.end
+      && omission.record.retrievalHandle === choice.retrievalHandle))) {
+      throw new IntegrityError("invalid-root", "A restoration choice is not an exact canonical omission of the original policy.");
+    }
+    // Restoring can only grow visible source coverage. Re-planning masked repeat
+    // runs could otherwise fold their previously visible boundary copies.
+    const omissions = root.schemaVersion === 1 ? originalOmissions
+      : applyRetentions(source, index, originalOmissions, choices.map((choice) => choice.source.range), tokenizer, document.context.transformations.length);
     const sourceHeader = `\nSource ${artifact.id} (${artifact.type}); original utf8 bytes=${artifact.byteLength}; retrieve blob:${artifact.hash}\n`;
     const sourceFooter = `\nEnd source ${artifact.id}\n`;
     original.append(sourceHeader);

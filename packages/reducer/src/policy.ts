@@ -209,3 +209,37 @@ export function chooseOmissions(
   }
   return omissions;
 }
+
+export function applyRetentions(
+  source: IngestedSource,
+  index: SourceIndex,
+  originalOmissions: readonly Omission[],
+  retainedRanges: readonly SourceRange[],
+  tokenizer: Tokenizer,
+  transformationOffset: number,
+): Omission[] {
+  const omissions: Omission[] = [];
+  for (const original of originalOmissions) {
+    if (retainedRanges.some((range) => range.utf16.start < original.range.utf16.end && range.utf16.end > original.range.utf16.start)) {
+      continue;
+    }
+    const record = original.record;
+    let proposal: Proposal;
+    if (record.operation === "collapse-repetition") {
+      const representative = record.affectedRanges[0]?.range;
+      if (representative === undefined) {
+        throw new Error("A canonical repetition has no retained representative.");
+      }
+      proposal = { operation: record.operation, range: original.range, representative, occurrenceCount: record.occurrenceCount };
+    } else if (record.operation === "fold-success" || record.operation === "reduce-boilerplate") {
+      proposal = { operation: record.operation, range: original.range };
+    } else {
+      throw new Error("Only canonical omission operations can be retained or renumbered.");
+    }
+    const omission = omissionFor(source, index, proposal, `transform-${transformationOffset + omissions.length + 1}`, tokenizer);
+    if (omission.record.tokenChange.delta < 0) {
+      omissions.push(omission);
+    }
+  }
+  return omissions;
+}
