@@ -87,6 +87,8 @@ export const EvidenceCategorySchema = z.enum([
   "diff",
 ]);
 
+export type EvidenceCategory = z.infer<typeof EvidenceCategorySchema>;
+
 export const EvidenceIdSchema = z.string().regex(
   /^evidence:[A-Za-z0-9][A-Za-z0-9._-]*:\d+:\d+:[A-Za-z0-9][A-Za-z0-9._-]*$/,
   "Expected an evidence ID derived from a source ID, UTF-16 range, and category.",

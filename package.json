@@ -13,6 +13,7 @@
   "workspaces": [
     "packages/core",
     "packages/classifiers",
+    "packages/evidence",
     "apps/cli"
   ],
   "scripts": {

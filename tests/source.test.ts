@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   SourceError,
   SourceRangeSchema,
+  createSourceIndex,
   decodeUtf8,
   evidenceIdFor,
   hashBytes,
@@ -115,4 +116,30 @@ test("evidence validation checks the original artifact, not only a self-consiste
     id: evidenceIdFor(source.id, outside, span.category),
     range: outside,
   }), /exceeds the source length/);
+});
+
+test("indexed ranges match independently authored UTF-16/UTF-8 boundaries including BOM and surrogate pairs", () => {
+  const text = "\ufeffA\r\n\u{1f600}\u00e9e\u0301\0Z";
+  const boundaries = [[0, 0], [1, 3], [2, 4], [3, 5], [4, 6], [6, 10], [7, 12], [8, 13], [9, 15], [10, 16], [11, 17]] as const;
+  const index = createSourceIndex(text);
+  assert.equal(index.content, text);
+  assert.equal(index.byteLength, 17);
+  assert.ok(Object.isFrozen(index));
+  for (const [start, byteStart] of boundaries) {
+    for (const [end, byteEnd] of boundaries) {
+      if (end < start) {
+        continue;
+      }
+      const range = { utf16: { start, end }, utf8: { start: byteStart, end: byteEnd } };
+      assert.deepEqual(index.rangeFor(start, end), range);
+      assert.deepEqual(index.rangeFor(start, end), sourceRangeFor(text, start, end));
+      assert.equal(index.slice(range), Buffer.from(text).subarray(byteStart, byteEnd).toString("utf8"));
+    }
+  }
+  for (const [start, end] of [[0, 5], [5, 6], [-1, 1], [3, 2], [0, 12], [0.5, 2], [0, Infinity]] as const) {
+    assert.throws(() => index.rangeFor(start, end));
+  }
+  assert.throws(() => index.slice({ utf16: { start: 4, end: 6 }, utf8: { start: 7, end: 11 } }), /byte offsets/);
+  assert.throws(() => createSourceIndex("\ud800"), /unpaired surrogates/);
+  assert.equal(createSourceIndex("").slice({ utf16: { start: 0, end: 0 }, utf8: { start: 0, end: 0 } }), "");
 });

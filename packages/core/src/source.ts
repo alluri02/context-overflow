@@ -96,6 +96,59 @@ export function sliceSource(content: string, input: SourceRange): string {
   return content.slice(range.utf16.start, range.utf16.end);
 }
 
+export interface SourceIndex {
+  readonly content: string;
+  readonly byteLength: number;
+  rangeFor(start: number, end: number): SourceRange;
+  slice(range: SourceRange): string;
+}
+
+export function createSourceIndex(input: string): SourceIndex {
+  const content = TextSchema.parse(input);
+  // One prefix table per source avoids re-encoding every prefix in dense ledgers.
+  const offsets = new Float64Array(content.length + 1);
+  let bytes = 0;
+  for (let position = 0; position < content.length; position += 1) {
+    const unit = content.charCodeAt(position);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      offsets[position + 1] = -1;
+      position += 1;
+      bytes += 4;
+    } else {
+      bytes += unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
+    }
+    offsets[position + 1] = bytes;
+  }
+  function rangeFor(start: number, end: number): SourceRange {
+    const utf16 = OffsetRangeSchema.parse({ start, end });
+    if (end > content.length) {
+      throw new SourceError(`Range end ${end} exceeds the source length of ${content.length} UTF-16 code units.`);
+    }
+    const byteStart = offsets[start];
+    const byteEnd = offsets[end];
+    if (byteStart === undefined || byteEnd === undefined) {
+      throw new SourceError("Range endpoints are outside the indexed source.");
+    }
+    if (byteStart < 0 || byteEnd < 0) {
+      throw new SourceError("Range endpoints must not split a Unicode surrogate pair.");
+    }
+    return { utf16, utf8: { start: byteStart, end: byteEnd } };
+  }
+  return Object.freeze({
+    content,
+    byteLength: bytes,
+    rangeFor,
+    slice(input: SourceRange): string {
+      const range = SourceRangeSchema.parse(input);
+      const expected = rangeFor(range.utf16.start, range.utf16.end);
+      if (range.utf8.start !== expected.utf8.start || range.utf8.end !== expected.utf8.end) {
+        throw new SourceError("UTF-8 byte offsets do not match the UTF-16 range in the original source.");
+      }
+      return content.slice(range.utf16.start, range.utf16.end);
+    },
+  });
+}
+
 export function evidenceIdFor(artifactId: string, input: SourceRange, category: string): string {
   const id = IdentifierSchema.parse(artifactId);
   const range = SourceRangeSchema.parse(input);
