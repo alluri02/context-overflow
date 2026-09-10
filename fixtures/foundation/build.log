@@ -1,0 +1,4 @@
+$ npm run build
+[10:04:01] Starting synthetic build
+src/example.ts(7,3): error TS2322: Type 'string' is not assignable to type 'number'.
+Build failed with 1 error.

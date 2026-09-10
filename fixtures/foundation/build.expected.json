@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "artifact": {
+    "id": "demo-build",
+    "type": "unknown",
+    "name": "build.log",
+    "content": "$ npm run build\r\n[10:04:01] Starting synthetic build\r\nsrc/example.ts(7,3): error TS2322: Type 'string' is not assignable to type 'number'.\r\nBuild failed with 1 error.\r\n",
+    "encoding": "utf-8",
+    "timestamp": null,
+    "metadata": {
+      "origin": "local-file"
+    },
+    "byteLength": 168,
+    "hash": "sha256:239798fc0814b17f5acfa178d0a39f3be942bb8391f9d3cd266d48f390712946"
+  },
+  "tokenCount": {
+    "count": 42,
+    "tokenizer": {
+      "name": "utf8-bytes-div-4",
+      "version": "1",
+      "modelFamily": "unspecified",
+      "method": "estimate",
+      "limitations": [
+        "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+        "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+      ]
+    }
+  }
+}
