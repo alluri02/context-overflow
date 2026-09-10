@@ -11,7 +11,9 @@
     { "path": "../../packages/classifiers" },
     { "path": "../../packages/evidence" },
     { "path": "../../packages/retrieval" },
-    { "path": "../../packages/reducer" }
+    { "path": "../../packages/reducer" },
+    { "path": "../../packages/review" },
+    { "path": "../preview/tsconfig.server.json" }
   ],
   "include": ["src/**/*.ts"]
 }

@@ -1,0 +1,98 @@
+import { z } from "zod";
+import { EvidenceIdSchema, HashSchema, IdentifierSchema, RetrievalHandleSchema } from "@context-overflow/core";
+import { JOURNAL_LIMITS } from "@context-overflow/retrieval";
+
+export const REVIEW_LIMITS = Object.freeze({
+  defaultPageSize: 25,
+  maxPageSize: 100,
+  defaultTextSize: 8_192,
+  maxTextSize: 16_384,
+  maxRequestBytes: 8_192,
+  maxResponseBytes: 256 * 1024,
+});
+
+const RevisionSchema = z.number().int().min(1).max(JOURNAL_LIMITS.maxEntries);
+const PreparationVersionSchema = z.strictObject({
+  revision: z.number().int().min(0).max(JOURNAL_LIMITS.maxEntries),
+  digest: HashSchema.nullable(),
+}).refine((value) => (value.revision === 0) === (value.digest === null), "Invalid preparation epoch.");
+
+export const ReviewSubjectSchema = z.strictObject({
+  packageDigest: HashSchema,
+  payloadDigest: HashSchema,
+  anchorPreparation: PreparationVersionSchema,
+  casePreparation: PreparationVersionSchema,
+});
+
+export const ReviewBindingSchema = z.strictObject({
+  anchorCaseHandle: RetrievalHandleSchema,
+  caseHandle: RetrievalHandleSchema,
+  generation: z.uuid(),
+  revision: RevisionSchema,
+  ...ReviewSubjectSchema.shape,
+});
+
+export type ReviewBinding = z.infer<typeof ReviewBindingSchema>;
+export type ReviewSubject = z.infer<typeof ReviewSubjectSchema>;
+
+export const DecisionSchema = z.strictObject({
+  id: z.uuid(),
+  issuedAt: z.iso.datetime(),
+  reviewedRevision: RevisionSchema,
+});
+export type UserDecision = z.infer<typeof DecisionSchema>;
+
+export const ReviewStateSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  anchorCaseHandle: RetrievalHandleSchema,
+  caseHandle: RetrievalHandleSchema,
+  revision: RevisionSchema,
+  generation: z.uuid(),
+  status: z.enum(["pending", "approved", "rejected", "invalidated"]),
+  reason: z.enum(["opened", "restoring", "reprepared", "approved", "rejected", "revoked", "validation-failed"]),
+  subject: ReviewSubjectSchema.nullable(),
+  decision: DecisionSchema.nullable(),
+}).superRefine((state, context) => {
+  if ((state.status === "invalidated") !== (state.subject === null)
+    || (state.status === "approved") !== (state.decision !== null)
+    || (state.decision !== null && state.decision.reviewedRevision !== state.revision - 2)) {
+    context.addIssue({ code: "custom", message: "Inconsistent review status, subject or decision revision." });
+  }
+});
+export type ReviewState = z.infer<typeof ReviewStateSchema>;
+
+export const ReviewSectionSchema = z.enum(["evidence", "transformations", "warnings", "mappings", "retrieval", "restorations"]);
+export type ReviewSection = z.infer<typeof ReviewSectionSchema>;
+export const PageRequestSchema = z.strictObject({
+  section: ReviewSectionSchema,
+  offset: z.number().int().min(0).max(65_536),
+  limit: z.number().int().min(1).max(REVIEW_LIMITS.maxPageSize),
+  sourceId: IdentifierSchema.optional(),
+});
+export type PageRequest = z.infer<typeof PageRequestSchema>;
+
+export const TextRequestSchema = z.strictObject({
+  view: z.enum(["original", "prepared", "omission", "evidence"]),
+  sourceId: IdentifierSchema.optional(),
+  transformationId: IdentifierSchema.optional(),
+  evidenceId: z.string().min(1).max(512).optional(),
+  offset: z.number().int().min(0).max(8 * 1024 * 1024),
+  limit: z.number().int().min(2).max(REVIEW_LIMITS.maxTextSize),
+});
+export type TextRequest = z.infer<typeof TextRequestSchema>;
+
+export const ReviewRetrievalTargetSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("handle"), handle: RetrievalHandleSchema }),
+  z.strictObject({ kind: z.literal("evidence"), evidenceId: EvidenceIdSchema.max(512) }),
+  z.strictObject({ kind: z.literal("omission"), transformationId: IdentifierSchema }),
+]);
+export type ReviewRetrievalTarget = z.infer<typeof ReviewRetrievalTargetSchema>;
+
+export class ReviewError extends Error {
+  override readonly name = "ReviewError";
+  readonly code: "missing-review" | "stale-review" | "invalid-review" | "unsafe-readiness" | "not-approved" | "invalid-request";
+  constructor(code: ReviewError["code"], message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
+}
