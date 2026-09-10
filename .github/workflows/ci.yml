@@ -1,4 +1,4 @@
-name: Foundation CI
+name: Workspace CI
 
 on:
   push:
@@ -24,5 +24,7 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
-      - name: Exercise the documented CLI
+      - name: Exercise the compatible single-artifact CLI
         run: npm run --silent cli -- artifact --source-id demo-build fixtures/foundation/build.log
+      - name: Exercise deterministic mixed-source intake
+        run: npm run --silent cli -- ingest --request "Diagnose the failing test." --source-id tests fixtures/intake/test-output.tap --source-id change fixtures/intake/change.diff --source-id note --text "Synthetic run only."

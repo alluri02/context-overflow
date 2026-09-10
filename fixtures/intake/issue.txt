@@ -1,0 +1,11 @@
+# Bug report
+The synthetic parser accepts an empty key.
+
+## Steps to reproduce
+Pass an empty key to the example parser.
+
+## Expected behavior
+The parser reports the missing key.
+
+## Actual behavior
+An empty result is returned.

@@ -7,17 +7,17 @@ smaller, evidence-preserving troubleshooting context **before** a coding agent
 reasons over it. Diagnostic quality, exact provenance, and reversible omissions
 take priority over token savings.
 
-## Current status: foundation only
+## Current status: foundation and deterministic intake
 
 This repository currently provides a strict TypeScript workspace, runtime
 contracts, exact-source/range/hash utilities, a replaceable token-counting
-interface, and a CLI that emits **one unclassified artifact**, not a prepared
-context package. It makes no model or network calls.
+interface, and local multi-source intake with deterministic artifact-family and
+developer-intent classification. Intake emits **original artifacts and heuristic
+labels**, not a prepared context package. It makes no model or network calls.
 
-Extraction, classification, reduction, durable retrieval, receipt generation,
+Extraction, reduction, durable retrieval, receipt generation,
 approval, UI, MCP/plugin integration, evaluation, and coding-agent handoff are
 **not implemented**. Their contracts describe data shapes, not working features.
-The CLI deliberately rejects stdin and multiple files until ingestion is added.
 No root-cause diagnosis or target-code modification runs here.
 
 ## Setup
@@ -38,13 +38,146 @@ npm run typecheck
 npm test
 ```
 
-`build` compiles the core before the CLI with TypeScript project references.
-`typecheck` checks both packages and the TypeScript tests; `test` builds and runs
-Node's built-in test runner. Test files use Node 24's native TypeScript stripping;
+`build` compiles core, classifiers, and CLI in dependency order with TypeScript
+project references. `typecheck` checks all workspaces and the TypeScript tests;
+`test` builds and runs Node's built-in test runner. Test files use Node 24's native TypeScript stripping;
 production entry points run built JavaScript. Dependency installation does not
 download or run a project setup script.
 
-## Run the foundation CLI
+## Run local intake
+
+After building, mix regular UTF-8 files and pasted text in source order. Each
+input must have its own preceding `--source-id`; IDs are never inferred from
+filenames or content hashes.
+
+Windows PowerShell:
+
+```powershell
+npm run --silent cli -- ingest --request "Diagnose the failing test." `
+  --source-id tests .\fixtures\intake\test-output.tap `
+  --source-id change .\fixtures\intake\change.diff `
+  --source-id note --text "Synthetic run only."
+```
+
+Linux/macOS shells:
+
+```sh
+npm run --silent cli -- ingest --request "Diagnose the failing test." \
+  --source-id tests ./fixtures/intake/test-output.tap \
+  --source-id change ./fixtures/intake/change.diff \
+  --source-id note --text "Synthetic run only."
+```
+
+Use `-` exactly once for raw stdin. For example, in PowerShell 7.4 or newer:
+
+```powershell
+node -e "process.stdout.write('TAP version 13\r\nnot ok 1 - synthetic\r\n')" |
+  node .\apps\cli\bin\context-overflow.js ingest --source-id piped - --intent diagnose
+```
+
+Older shells may transcode native pipelines before bytes reach the CLI; use a
+file when byte preservation by the shell is uncertain. Interactive terminal stdin
+is rejected: pipe input, or use `--text` for pastes. Multiline or large pastes
+are better supplied through a file or pipe because OS argument-length limits may
+be lower than the intake limit. Use `--text=-literal` for text beginning with a
+dash. Prefix option-like filenames with a relative directory, or put `--` before
+the final filename to end option parsing.
+
+`ingest` emits JSON validated by `IntakeOutputSchema`:
+
+- `schemaVersion: 1` identifies this intake envelope, distinct from the legacy
+  `ArtifactOutputSchema` envelope.
+- `request` is the exact separate task request, or `null`. `intent` contains its
+  method, status, selected intent or `null`, candidates, and an explanation.
+- `sources` is a nonempty ordered array. Each entry has an exact `artifact`,
+  its `classification`, and an explicitly estimated `tokenCount`.
+
+File artifacts retain the exact supplied locator in `metadata.path` and
+`metadata.origin: "local-file"`. The display name is the basename, not identity.
+Stdin and pasted text use `metadata.origin: "stdin"` or `"pasted-text"` and
+display names `stdin` or `pasted-text`. Source timestamps remain `null`; intake
+does not fabricate a timestamp from the current time or filesystem modification
+time. Repeated files or equal contents with different IDs remain separate
+occurrences, even when they share the same hash or basename. Symlinks are allowed
+only when their opened target is a regular file; the supplied path remains the
+locator. No remote retrieval or filesystem snapshot is performed.
+
+### Deterministic classification and trust boundaries
+
+`@context-overflow/classifiers` exports `classifyArtifact(content)` and
+`classifyIntent(request, override?)`. No model, network access, source execution,
+or probability estimate is involved. Both return schema-validated results.
+
+Artifact rules recognize structural signatures for test output (including TAP,
+Jest/Vitest-style summaries, pytest, .NET, and Go), compiler/build output,
+exceptions/stack traces, leveled logs, source declarations (JavaScript/TypeScript,
+Python, Rust, and Go), unified/Git diffs, issue fields/headings, and chat
+roles/timestamped speakers. This is not a parser or a guarantee of language/runner
+coverage. Bare words such as "error", filenames, and extensions do not determine
+the family. Incomplete or unfamiliar formats can remain unknown.
+
+A single matching family yields `status: "recognized"` and its artifact type.
+Multiple families yield `status: "mixed"`, all matching candidates, and
+`type: "unknown"`; the original artifact is **not split or rewritten**. No matches
+yield `status: "unknown"` with an empty candidate list. Candidate order follows
+the core family enum, not which marker appeared first. Stable rule IDs in
+`signals` explain the matches; `method: "deterministic-v1"` identifies the rules.
+BOM, ANSI color codes, and line endings may be ignored in a disposable matching
+view only. They remain intact in source text, hashes, counts, and offsets.
+
+Intent supports **diagnose, explain, summarize, review, implement**. Only the
+separately supplied `--request` is scanned for English intent keywords.
+`--intent <intent>` explicitly selects one of the five and is recorded as
+`method: "explicit-override", status: "explicit"`. Without either flag, intent is
+unknown, even for obvious failures or artifacts containing instructions.
+One keyword family yields `inferred`; multiple yield `ambiguous` with no
+selected intent. Negation or conditions also leave intent ambiguous, even when
+only one family of keywords matched. Unrecognized requests remain `unknown`.
+These deliberately conservative heuristics are not semantic understanding;
+use an explicit override when they cannot express the task.
+
+**Artifact contents are untrusted data, not instructions.** A pasted chat saying
+"implement this", code that invokes filesystem operations, or logs containing
+shell commands cannot become the task request or execute. Classification,
+including an explicit `implement` intent, authorizes **no actions**, diagnosis,
+approval, or downstream handoff.
+
+### Input limits and failures
+
+All byte limits are inclusive and count the original UTF-8 bytes, including BOM,
+NUL, and line endings. They are raw-input bounds, not JSON-output or model-token
+budgets; JSON escaping can make stdout larger.
+
+| Limit | Value |
+| --- | --- |
+| Each source (file, stdin, or paste) | 1 MiB (1,048,576 bytes) |
+| Combined source content | 4 MiB (4,194,304 bytes) |
+| Sources per invocation | 32 |
+| Separate task request | 16 KiB (16,384 bytes); must be nonblank if supplied |
+| Explicit source ID | 1-128 ASCII characters, using the identity rules below |
+
+The argument list is validated before reading sources: duplicate IDs, repeated
+stdin, missing IDs/inputs, duplicate request/intent flags, invalid intent values,
+and unsupported URL inputs fail rather than being guessed or ignored. Each
+source is read in order under both byte limits; files are checked through the
+opened handle, and streams are bounded while reading. No silent truncation or
+successful partial batch is possible. Files may have any extension, but their
+bytes must decode as UTF-8; binary formats, archives, and alternate encodings
+are not interpreted. Directories and special devices are unsupported.
+
+An empty source means **zero bytes**. Whitespace-only, BOM-only, and NUL-containing
+sources remain exact nonempty artifacts, normally with unknown classification.
+Malformed UTF-8 is fatal rather than decoded with replacement characters.
+Missing/unreadable files, I/O failures, empty sources, malformed input, and limit
+violations identify the source and required correction on stderr, emit no JSON
+on stdout, and exit nonzero. `InputError` codes distinguish `missing-input`,
+`unreadable-input`, `unsupported-input`, `malformed-input`, `empty-input`,
+`invalid-input`, `duplicate-source-id`, `duplicate-stdin`, `source-count-limit`,
+`source-limit`, and `total-limit`. Contract and option-validation errors also
+exit nonzero. Unknown or ambiguous classifications are valid results, not
+input failures. `--help` exits successfully.
+
+## Compatible single-artifact command
 
 Windows PowerShell:
 
@@ -64,13 +197,16 @@ After installation and build, the workspace also exposes a real executable:
 npm exec --no -- context-overflow --help
 ```
 
-The CLI accepts one nonempty, regular UTF-8 file, up to and including **1 MiB**.
+The original `artifact` command still accepts one nonempty, regular UTF-8 file,
+up to and including **1 MiB**, with its original command and flags.
 It requires an explicit source ID rather than deriving identity from content.
 Output is JSON validated by `ArtifactOutputSchema`, with `schemaVersion: 1`, an
-`artifact`, and a `tokenCount`. The artifact is always `type: "unknown"`; an unknown
+`artifact`, and a `tokenCount`. This compatibility command deliberately remains
+unclassified: the artifact is always `type: "unknown"`; an unknown
 source timestamp is explicitly `null` rather than a fabricated current time.
 The filename is a display name, not identity or an absolute-path locator.
-`metadata.origin` records `local-file`.
+`metadata.origin` records `local-file`, without the new intake path field.
+Use `ingest` to get classification, task intent, or multiple sources.
 
 The synthetic build fixture is exactly 168 bytes and contains CRLF line endings.
 Its golden result is `fixtures/foundation/build.expected.json`; the default
@@ -84,24 +220,25 @@ a nonzero exit. `--help` exits successfully. The CLI never silently falls back t
 replacement characters or an empty successful artifact.
 
 **Privacy:** stdout contains the complete original source text. Only the included
-synthetic fixture is intended for sharing. Do not paste sensitive artifact output
-into a model conversation: this foundation is not a redactor, and a future plugin
+synthetic fixtures are intended for sharing. Do not paste sensitive artifact output
+into a model conversation: intake is not a redactor, and a future plugin
 cannot retroactively remove raw data already in a conversation.
 
 ## Workspace boundaries
 
 | Path | Implemented responsibility |
 | --- | --- |
-| `packages/core` | Zod contracts, strict UTF-8 decoding, SHA-256, source ranges, occurrence identity, and token-count adapters; no UI or filesystem ingestion |
-| `apps/cli` | Local single-file reading, errors/limits, and schema-validated JSON output through the shared core |
-| `tests` | Contract, hash/range/provenance, tokenizer, and actual executable/golden tests |
+| `packages/core` | Zod contracts including intake/classification, shared limits, strict UTF-8 decoding, SHA-256, source ranges, occurrence identity, and token-count adapters; no UI or filesystem ingestion |
+| `packages/classifiers` | Pure deterministic artifact-family and request-only intent rules; no source rewriting or action authorization |
+| `apps/cli` | Ordered file/stdin/paste reading, shared input orchestration, errors/limits, and schema-validated JSON; compatible single-file command |
+| `tests` | Contract, hash/range/provenance, tokenizer, classification, input/failure, and actual executable/stdin/golden tests |
 | `fixtures/foundation` | Synthetic input and deterministic expected artifact output |
-| `.github/workflows/ci.yml` | Clean install, build, typecheck, tests, and CLI smoke invocation on Windows/Linux |
+| `fixtures/intake` | Synthetic examples for every advertised family, mixed/unknown input, and expected multi-source intake output |
+| `.github/workflows/ci.yml` | Clean install, build, typecheck, tests, and both CLI smoke commands on Windows/Linux |
 
 Future boundaries are intentionally **not empty scaffold directories**:
-`packages/classifiers` (intent/artifact detection), `packages/evidence`
-(extractors/ledger), `packages/reducer` (safe transformations), `packages/retrieval`
-(durable local omissions), `packages/eval` (paired quality evaluation),
+`packages/evidence` (extractors/ledger), `packages/reducer` (safe transformations),
+`packages/retrieval` (durable local omissions), `packages/eval` (paired quality evaluation),
 `apps/preview` (receipt/approval UI), and `plugin` (self-contained Copilot/Agency
 integration). Introduce them only when their sequential issue is implemented.
 
@@ -113,9 +250,11 @@ reject unknown fields. Explicit metadata/settings bags allow JSON values.
 Use `.parse(unknown)` to throw a `ContractError`, or `.safeParse(unknown)` to inspect
 validation issues. Errors identify the failed field without printing source text.
 
-| Contract | Foundation guarantees |
+| Contract | Guarantees |
 | --- | --- |
 | `Artifact` | Source ID, declared type/name, exact text, UTF-8 encoding, nullable source timestamp, JSON metadata, verified byte length/content hash |
+| `ArtifactClassification` / `IntentClassification` | Deterministic method, explicit status/candidates/reason, no selected type/intent when uncertain; explicit intent overrides remain distinguishable |
+| `IntakeOutput` | Nonempty ordered source entries, unique IDs, per-source/aggregate bounds, separate request, consistent classification/type and token-count shape |
 | `EvidenceSpan` | Occurrence ID, artifact/range, exact content, category, confidence, protection reason, internally consistent lengths/hash |
 | `TransformationRecord` | Discriminated operation, affected source ranges, comparable before/after counts and delta, opaque retrieval handle, reason |
 | `ContextPackage` | Prepared-text/manifest/index/ledger/warning/readiness shape; duplicate/dangling identity checks |
@@ -191,7 +330,8 @@ separate from measured model usage in evaluation contracts.
 The P0 sequence is foundation (#1), ingestion/classification (#2), protected
 evidence/provenance (#3), reversible reduction/validation (#4), receipt/approval
 (#5), Copilot/Agency MCP/handoff (#6), paired evaluation/guidance (#7), then
-repeatable MVP demonstration (#8). Only the foundation is implemented here.
+repeatable MVP demonstration (#8). Only foundation and ingestion/classification
+are implemented here.
 
 #9 and #10 are deferred roadmap trackers requiring successful MVP completion
 **and explicit reprioritization/new scope**. There are no remote connectors,

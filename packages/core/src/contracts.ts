@@ -30,6 +30,9 @@ export const ArtifactTypeSchema = z.enum([
 
 export const IntentSchema = z.enum(["diagnose", "explain", "summarize", "review", "implement"]);
 
+export type ArtifactType = z.infer<typeof ArtifactTypeSchema>;
+export type Intent = z.infer<typeof IntentSchema>;
+
 export const ArtifactSchema = z.strictObject({
   id: IdentifierSchema,
   type: ArtifactTypeSchema,
