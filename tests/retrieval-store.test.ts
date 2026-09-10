@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmod, lstat, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { PREPARATION_LIMITS, RetrievalHandleSchema } from "@context-overflow/core";
@@ -32,6 +32,32 @@ test("content addressing deduplicates exact UTF-8 bytes, survives reopening and 
     assert.equal((await stat(directory)).mode & 0o077, 0);
     assert.equal((await stat(blobPath(directory, handle))).mode & 0o077, 0);
   }
+});
+
+test("ordinary Windows 8.3 ancestor aliases resolve to the same pinned store without allowing junction traversal", { skip: process.platform !== "win32" }, async (context) => {
+  const directory = join(await temporaryDirectory(context), "Synthetic store with a long directory name");
+  const store = await FileSystemStore.open(directory);
+  const bytes = Buffer.from("synthetic short-path alias bytes");
+  const handle = await store.putBlob(bytes);
+  const shortPath = execFileSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-Command",
+    "$ErrorActionPreference = 'Stop'; $filesystem = New-Object -ComObject Scripting.FileSystemObject; [Console]::Out.Write($filesystem.GetFolder($env:CONTEXT_OVERFLOW_STORE_PATH).ShortPath)",
+  ], {
+    encoding: "utf8", windowsHide: true, timeout: 15_000,
+    env: { ...process.env, CONTEXT_OVERFLOW_STORE_PATH: directory },
+  });
+  const canonical = await realpath(directory);
+  if (shortPath.toLowerCase() === canonical.toLowerCase()) {
+    context.skip("This Windows volume does not generate 8.3 directory aliases.");
+    return;
+  }
+  const reopened = await FileSystemStore.open(shortPath, { create: false });
+  assert.equal(reopened.directory.toLowerCase(), canonical.toLowerCase());
+  assert.deepEqual(Buffer.from(await reopened.getBlob(handle)), bytes);
+  const moved = join(await realpath(join(directory, "..")), "original-short-alias-blobs");
+  await rename(join(canonical, "blobs"), moved);
+  await symlink(moved, join(canonical, "blobs"), "junction");
+  await assert.rejects(() => reopened.getBlob(handle), /ordinary directories/);
 });
 
 test("custom stores exclude all their raw content from Git as well as the default ignored store", async (context) => {
