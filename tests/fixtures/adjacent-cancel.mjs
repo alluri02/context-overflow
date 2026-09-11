@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CopilotSession } from "@github/copilot-sdk";
-import { TextSchema } from "@context-overflow/core";
+import { READ_ONLY_SYSTEM_MESSAGE, TextSchema } from "@context-overflow/core";
 import { PLUGIN_LIMITS } from "../../apps/plugin/dist/contracts.js";
 import * as contracts from "../../apps/plugin/dist/worker-contracts.js";
 
@@ -67,7 +67,7 @@ const context = vm.createContext({
 const dependencies = {
   "node:path": { join },
   "@github/copilot-sdk": { CopilotClient: MemoryClient, RuntimeConnection: { forStdio: (options) => options } },
-  "@context-overflow/core": { TextSchema },
+  "@context-overflow/core": { READ_ONLY_SYSTEM_MESSAGE, TextSchema },
   "./contracts.js": { PLUGIN_LIMITS },
   "./worker-contracts.js": contracts,
 };

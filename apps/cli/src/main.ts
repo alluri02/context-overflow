@@ -13,6 +13,7 @@ import { IntegrityError, PreparationLimitError } from "@context-overflow/reducer
 import { StoreError } from "@context-overflow/retrieval";
 import { ReviewError } from "@context-overflow/review";
 import { PluginError, publicError } from "@context-overflow/plugin/errors";
+import { EvaluationError } from "@context-overflow/eval";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError, readSource } from "./input.js";
 import { prepare, retrieve } from "./preparation.js";
@@ -21,6 +22,9 @@ import { previewCommand, reviewCommand } from "./review.js";
 const HELP = `Context Overflow - local reversible context preparation
 
 Usage:
+  context-overflow eval [--repeat <1-3>] [--fixture <bundled-id>] [--output <local-directory>] [--json]
+    [--model <concrete-model>] [--max-calls <1-24>]
+    [--live --cli-path <absolute Copilot executable> --consent <exact-offline-plan-fingerprint>]
   context-overflow handoff [--config <absolute JSON path>] --anchor <saved-review-anchor>
     --receipt <absolute saved CLI/MCP receipt JSON path>
   context-overflow preview [--store <directory>] --case <saved-case-handle> [--port <0-65535>]
@@ -83,6 +87,13 @@ Readiness never grants approval. Decisions bind to the exact case, package/paylo
 Inspecting/retrieving never starts a review or grants approval. Only the explicit handoff command can invoke Copilot.
 handoff verifies the current real user decision and sends only approved preparedText to a new isolated, tool-denied session.
 It requires configured installed Copilot/auth and an explicit model; no old conversation, extra prompt, fallback or retries.
+eval defaults to offline: all authored synthetic fixtures, exact pipeline gates and unavailable real quality/usage.
+Original/prepared sides use the same full core framing, question, supported settings and declared repeats.
+Live eval is a SEPARATE evaluation-only consent boundary for immutable bundled synthetic fixtures, not arbitrary user files.
+It requires explicit access/model, total max-calls and the exact output-bound offline consent fingerprint.
+Durable reservations count possibly sent/failed/interrupted attempts; restarts do not reset the allowance or retry a side.
+There is no --yes, arbitrary dataset, paid judge, model switch, MCP evaluation/approval tool or inference in default eval/CI.
+Model-tier guidance is metadata after readiness: missing facts always favor Gather More Evidence over Deep.
 `;
 
 class CliError extends Error {
@@ -105,6 +116,11 @@ async function main(args: string[]): Promise<void> {
     await handoffCommand(args.slice(1));
     return;
   }
+  if (args[0] === "eval") {
+    const { evaluationCommand } = await import("./evaluation.js");
+    await evaluationCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "preview" || args[0] === "review") {
     await (args[0] === "preview" ? previewCommand(args.slice(1)) : reviewCommand(args.slice(1)));
     return;
@@ -114,7 +130,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, preview, or handoff. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, preview, handoff, or eval. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),
@@ -154,7 +170,7 @@ try {
   if (process.argv[2] === "handoff") {
     const details = publicError(error);
     message = `[${details.code}] ${details.message}`;
-  } else if (error instanceof PluginError) {
+  } else if (error instanceof PluginError || error instanceof EvaluationError) {
     message = `[${error.code}] ${error.message}`;
   } else if (error instanceof ContractError) {
     message = error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ");

@@ -215,12 +215,33 @@ transactionally rolled back on cancellation.
 The application issues one send and performs no automatic retries or model
 fallback. Native provider transport behavior is not a metering guarantee; no
 claim of an exact premium-request count is made. Returned text is the complete
-bounded assistant-message text (separated by blank lines when chunked), not hidden
+bounded assistant-message text (complete indexed chunks concatenated without inserted separators), not hidden
 reasoning or raw diagnostic events. Provider text and streaming output are
 bounded to 64 KiB. Oversize/error outputs fail, never truncate into success. Raw
 SDK/CLI stdout/stderr stays inside the worker; no sensitive diagnostics are
 forwarded. Receipt token counts remain explicitly labeled byte estimates, not
 actual provider usage.
+
+The optional measured transport also accepts input/output/cache counts from one
+attributed `assistant.usage` event, matching the final answer's `apiCallId` and
+deduplicating only identical event replays. Session totals, billing fields and
+ambiguous events are never added to those counts. Absent cache counts remain
+null; absent input/output or attribution makes usage unavailable. SDK API-call
+duration is not inference-only latency and is not relabeled as such.
+
+Receipts additionally expose pure evidence-first model-tier guidance with the
+readiness/complexity inputs and reasons. It grants no approval and never changes
+the exact model configured for handoff.
+
+## Separate paired evaluation CLI
+
+The built CLI includes `eval`; its default one-command synthetic comparison is
+entirely offline. See [EVALUATION.md](EVALUATION.md) for fixture provenance,
+evidence/retrieval gates, estimated versus actual metrics, rubric limitations,
+local content-free telemetry and the separate explicitly capped live-consent
+boundary. There is no MCP evaluation tool or arbitrary-file approval shortcut.
+Normal `context_handoff` and CLI `handoff` still require their current exact
+human review decision; evaluation never creates one.
 
 ## Original CLI fallback
 
