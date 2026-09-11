@@ -1,0 +1,32 @@
+[
+  {
+    "id": "repeated-stack",
+    "prefix": "",
+    "block": "TypeError: synthetic cache failure\n    at lookup (/synthetic/cache.ts:7:3)\n",
+    "copies": 100,
+    "suffix": "",
+    "numbered": false,
+    "operation": "collapse-repetition",
+    "minimumReduction": 0.4
+  },
+  {
+    "id": "successful-tests",
+    "prefix": "TAP version 13\n",
+    "block": "ok {n} - synthetic routine case {n}\n",
+    "copies": 200,
+    "suffix": "not ok 201 - synthetic unique failure\n  expected the synthetic cache to be warm\n",
+    "numbered": true,
+    "operation": "fold-success",
+    "minimumReduction": 0.4
+  },
+  {
+    "id": "unicode-log",
+    "prefix": "\ufeffINFO synthetic startup\r",
+    "block": "ERROR synthetic failure \ud83d\ude00 e\u0301 \u0000\r\n",
+    "copies": 120,
+    "suffix": "WARN unique causal detail preserved\nERROR unique final failure\r",
+    "numbered": false,
+    "operation": "collapse-repetition",
+    "minimumReduction": 0.4
+  }
+]

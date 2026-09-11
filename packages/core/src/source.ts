@@ -14,7 +14,7 @@ export const IdentifierSchema = z.string().min(1).max(128).regex(
   "Use 1-128 ASCII letters, digits, dots, underscores, or hyphens, starting with a letter or digit.",
 );
 
-export const HashSchema = z.string().regex(
+export const HashSchema = z.string().length(71).regex(
   /^sha256:[0-9a-f]{64}$/,
   "Expected sha256: followed by 64 lowercase hexadecimal digits.",
 );
@@ -154,4 +154,30 @@ export function evidenceIdFor(artifactId: string, input: SourceRange, category: 
   const range = SourceRangeSchema.parse(input);
   const label = IdentifierSchema.parse(category);
   return `evidence:${id}:${range.utf16.start}:${range.utf16.end}:${label}`;
+}
+
+export interface SourceLine {
+  start: number;
+  end: number;
+  next: number;
+  text: string;
+}
+
+export function* sourceLines(content: string): Generator<SourceLine> {
+  let start = 0;
+  for (let position = 0; position < content.length; position += 1) {
+    const unit = content.charCodeAt(position);
+    if (unit !== 10 && unit !== 13) {
+      continue;
+    }
+    const end = position;
+    if (unit === 13 && content.charCodeAt(position + 1) === 10) {
+      position += 1;
+    }
+    yield { start, end, next: position + 1, text: content.slice(start, end) };
+    start = position + 1;
+  }
+  if (start < content.length) {
+    yield { start, end: content.length, next: content.length, text: content.slice(start) };
+  }
 }
