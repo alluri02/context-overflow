@@ -43,7 +43,7 @@ for (const output of Object.values(result.metafile.outputs)) {
     }
   }
 }
-for (const name of ["plugin.json", "agency.json", ".mcp.json", "LICENSE", "PLUGIN.md", "skills"]) {
+for (const name of ["plugin.json", "agency.json", ".mcp.json", "LICENSE", "PLUGIN.md", "EVALUATION.md", "skills"]) {
   await cp(join(root, name), join(destination, name), { recursive: true, errorOnExist: true, force: false });
 }
 await cp(join(root, "apps", "preview", "dist", "client"), join(destination, "client"), { recursive: true });

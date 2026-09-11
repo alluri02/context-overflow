@@ -1,7 +1,7 @@
-import { createSourceIndex, hashText } from "@context-overflow/core";
+import { createSourceIndex, hashText, recommendModelTier } from "@context-overflow/core";
 import type {
   ArtifactType, ContextWarning, EvidenceCoverage, EvidencePriority, EvidenceSpan,
-  Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord,
+  ModelGuidance, Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord,
 } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
 import type { ReviewStore } from "@context-overflow/retrieval";
@@ -32,6 +32,7 @@ export interface ReceiptSummary {
   packageId: string;
   summary: string;
   readiness: Readiness;
+  guidance: ModelGuidance;
   tokenChange: TokenChange;
   original: { utf8Bytes: number; utf16Units: number };
   prepared: { utf8Bytes: number; utf16Units: number };
@@ -66,6 +67,12 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
     packageId: document.context.id,
     summary: "Local, validated context for inspection. All source bytes remain retrievable. Approval is separate from readiness and from explicit agent handoff.",
     readiness: document.context.readiness, tokenChange: document.tokenChange,
+    guidance: recommendModelTier({
+      integrity: review.preparation.integrity, readiness: document.context.readiness,
+      sourceTypes: root.intake.sources.map(({ artifact }) => artifact.type),
+      evidenceCount: document.context.evidenceManifest.length,
+      estimatedContextTokens: document.tokenChange.after.count, intent: root.intake.intent.intent,
+    }),
     original: {
       utf8Bytes: root.intake.sources.reduce((sum, source) => sum + source.artifact.byteLength, 0),
       utf16Units: root.intake.sources.reduce((sum, source) => sum + source.artifact.content.length, 0),
@@ -236,6 +243,7 @@ export function formatReceipt(summary: ReceiptSummary): string {
     "Context Overflow - local context receipt",
     summary.summary,
     `Review: ${summary.status}; readiness: ${summary.readiness.status}`,
+    `Guidance: ${summary.guidance.tier}. ${summary.guidance.reasons.join(" ")} ${summary.guidance.uncertainty}`,
     `Anchor: ${summary.binding.anchorCaseHandle}`,
     `Case: ${summary.binding.caseHandle}`,
     `Generation: ${summary.binding.generation}; revision: ${summary.binding.revision}`,

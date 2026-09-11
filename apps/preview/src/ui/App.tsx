@@ -54,6 +54,12 @@ function ReceiptOverview({ summary, onWarnings }: { summary: ReceiptSummary; onW
         <button type="button" className="text-button" onClick={onWarnings}>Inspect warnings & source ranges →</button>
       </section>
     </div>
+    <details className="token-limitations">
+      <summary>Model-tier guidance: {summary.guidance.tier}</summary>
+      <ul>{summary.guidance.reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>
+      <p>{summary.guidance.uncertainty}</p>
+      <Metadata value={summary.guidance.inputs} label="Deterministic guidance inputs" />
+    </details>
     <details className="identity-panel">
       <summary><span>Exact review identity</span><span className="identity-summary">Case, digests & generation · revision {number(summary.binding.revision)}</span></summary>
       <p>Actions bind to every value below, including both preparation epochs. A new generation or revision invalidates the previous acknowledgment, even when the bytes are unchanged.</p>

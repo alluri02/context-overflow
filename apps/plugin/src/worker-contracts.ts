@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { PREPARATION_LIMITS, TextSchema } from "@context-overflow/core";
 import { CopilotConfigSchema } from "./config.js";
 import { PLUGIN_LIMITS } from "./contracts.js";
+import { CopilotUsageSchema } from "./measurement.js";
+
+export { AssistantUsageMeasurement } from "./measurement.js";
 
 export const WorkerErrorCodeSchema = z.enum([
   "provider-startup", "provider-auth", "provider-isolation", "provider-error",
@@ -24,6 +27,9 @@ export const WorkerOutputSchema = z.discriminatedUnion("kind", [
     kind: z.literal("result"),
     text: TextSchema.min(1).max(PLUGIN_LIMITS.maxProviderOutputBytes).refine(
       (text) => Buffer.byteLength(text) <= PLUGIN_LIMITS.maxProviderOutputBytes, "Provider response exceeds 64 KiB."),
+    effectiveModel: CopilotConfigSchema.shape.model,
+    usage: CopilotUsageSchema.optional(),
+    providerInferenceMs: z.null().optional(),
   }),
   z.strictObject({ kind: z.literal("error"), code: WorkerErrorCodeSchema }),
 ]);
