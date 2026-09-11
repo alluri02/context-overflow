@@ -35,6 +35,8 @@ Usage:
   context-overflow casefile diff <earlier-case-file> <later-case-file> [--json]
   context-overflow casefile issue <case-file> [--attachment <name>] [--out <markdown path>]
   context-overflow casefile replay <case-file>
+  context-overflow gate [--action read|write] [--json] [--override <actor> [--reason <text>]]
+    --source-id <id> <file|-> ...
   context-overflow eval [--repeat <1-3>] [--fixture <bundled-id>] [--output <local-directory>] [--json]
     [--model <concrete-model>] [--max-calls <1-24>]
     [--live --cli-path <absolute Copilot executable> --consent <exact-offline-plan-fingerprint>]
@@ -129,6 +131,14 @@ There is no --yes, arbitrary dataset, paid judge, model switch, MCP evaluation/a
 eval finding compares saved live reports for different models and states whether a prepared case
 closed the gap between them. It is an observation over these fixtures, never a recommendation,
 and it refuses to produce a finding from offline, simulated or non-comparable reports.
+
+gate scores supplied context and decides what the agent may do with it. It is advisory on
+read and blocking on write: a question is never refused, but editing files or opening a
+pull request on insufficient evidence is withheld and exits 2 so a caller can observe it.
+--override <actor> records that a human accepted the risk; it never alters the decision,
+so the refusal stays on the record. An inferred non-diagnostic intent escalates to the
+diagnose profile when failure evidence is present, because a fix cannot be grounded
+without first diagnosing the failure; an explicit --intent is always honoured.
 `;
 
 class CliError extends Error {
@@ -171,6 +181,11 @@ async function main(args: string[]): Promise<void> {
     await caseFileCommand(args.slice(1));
     return;
   }
+  if (args[0] === "gate") {
+    const { gateCommand } = await import("./gate.js");
+    await gateCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "preview" || args[0] === "review") {
     await (args[0] === "preview" ? previewCommand(args.slice(1)) : reviewCommand(args.slice(1)));
     return;
@@ -180,7 +195,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, preview, casefile, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, preview, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),

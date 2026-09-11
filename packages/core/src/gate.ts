@@ -6,6 +6,34 @@ import type { ArtifactType, Intent, Readiness } from "./contracts.js";
 export const EvidenceGateSchema = z.strictObject({
   method: z.literal("evidence-gate-v1"),
   decision: z.enum(["proceed", "gather-more-evidence"]),
+  /**
+   * What the agent is being asked to do with this context.
+   *
+   * `read` covers answering a question or explaining something: nothing leaves the chat,
+   * so a weak case costs the developer a paragraph. `write` covers editing files,
+   * opening a pull request, or any other durable action: a weak case costs review time,
+   * a revert, and sometimes an incident.
+   */
+  requestedAction: z.enum(["read", "write"]).default("read"),
+  /**
+   * Whether this decision merely informs or actually withholds the action.
+   *
+   * The gate is deliberately asymmetric: advisory when the developer is reading,
+   * blocking when the agent is writing. Nobody is interrupted for asking a question;
+   * the brakes engage only when an agent is about to take a durable action. That
+   * asymmetry is what keeps the control usable rather than resented.
+   */
+  enforcement: z.enum(["advisory", "blocking"]).default("advisory"),
+  /**
+   * Records that a human chose to act despite a blocking decision. An override never
+   * changes `decision` or `enforcement`, only the audit trail, so the refusal stays on
+   * the record and remains reviewable months later.
+   */
+  override: z.strictObject({
+    actor: z.string().min(1).max(128),
+    at: z.iso.datetime({ offset: true }),
+    reason: z.string().min(1).max(512).nullable(),
+  }).nullable().default(null),
   statement: z.string().min(1),
   reasons: z.array(z.string().min(1)).min(1),
   sufficiency: SufficiencyReportSchema,
@@ -28,13 +56,33 @@ export const EvidenceGateSchema = z.strictObject({
       || gate.inputs.unknownSources > 0 || gate.sufficiency.verdict !== "sufficient")) {
     context.addIssue({ code: "custom", path: ["decision"], message: "Proceeding requires validated integrity, ready readiness, recognized sources, and sufficient evidence." });
   }
+  const blocking = gate.decision === "gather-more-evidence" && gate.requestedAction === "write";
+  if ((gate.enforcement === "blocking") !== blocking) {
+    context.addIssue({
+      code: "custom",
+      path: ["enforcement"],
+      message: "Only a durable action on insufficient evidence is blocked; a question is informed, never refused.",
+    });
+  }
+  if (gate.override !== null && gate.enforcement !== "blocking") {
+    context.addIssue({
+      code: "custom",
+      path: ["override"],
+      message: "An override is only meaningful when the gate actually withheld an action.",
+    });
+  }
 });
 
 export type EvidenceGate = z.infer<typeof EvidenceGateSchema>;
 
+export type RequestedAction = EvidenceGate["requestedAction"];
+export type GateOverride = NonNullable<EvidenceGate["override"]>;
+
 export interface GateInput extends SufficiencyInput {
   readonly sourceTypes: readonly ArtifactType[];
   readonly estimatedContextTokens: number;
+  readonly requestedAction?: RequestedAction;
+  readonly override?: GateOverride;
 }
 
 export function evaluateEvidenceGate(input: GateInput): EvidenceGate {
@@ -49,6 +97,8 @@ export function gateFor(sufficiency: SufficiencyReport, input: {
   readonly evidence: readonly unknown[];
   readonly estimatedContextTokens: number;
   readonly intent: Intent | null;
+  readonly requestedAction?: RequestedAction;
+  readonly override?: GateOverride;
 }): EvidenceGate {
   const inputs = EvidenceGateSchema.shape.inputs.parse({
     integrity: input.integrity,
@@ -76,18 +126,35 @@ export function gateFor(sufficiency: SufficiencyReport, input: {
     }
   }
   const decision = reasons.length === 0 && sufficiency.verdict === "sufficient" ? "proceed" : "gather-more-evidence";
+  const requestedAction = input.requestedAction ?? "read";
+  const enforcement = decision === "gather-more-evidence" && requestedAction === "write" ? "blocking" : "advisory";
   if (decision === "proceed") {
     reasons.push(`Every required evidence class for a ${sufficiency.profile} task is present, cited and integrity-checked.`);
   } else {
     reasons.push("A stronger model cannot recover missing facts; sufficiency never grants approval.");
   }
+  if (enforcement === "blocking") {
+    reasons.push("This is a durable action, so it is withheld until the named evidence is supplied. Asking a question with the same context is never refused.");
+  }
   return EvidenceGateSchema.parse({
     method: "evidence-gate-v1",
     decision,
+    requestedAction,
+    enforcement,
+    override: enforcement === "blocking" ? input.override ?? null : null,
     statement: sufficiency.statement,
     reasons,
     sufficiency,
     inputs,
     uncertainty: "An evidence-coverage decision, not approval, a model choice, a price quote, or a guarantee of diagnostic accuracy. A stronger model cannot compensate for missing evidence.",
   });
+}
+
+/**
+ * True when the caller may proceed: either the evidence supports the action, or the gate
+ * was advisory, or a human explicitly accepted the risk. The recorded refusal is
+ * unchanged either way.
+ */
+export function isPermitted(gate: EvidenceGate): boolean {
+  return gate.enforcement !== "blocking" || gate.override !== null;
 }

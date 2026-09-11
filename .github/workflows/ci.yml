@@ -32,6 +32,21 @@ jobs:
         run: npm run --silent cli -- extract --request "Diagnose the failing test." --source-id build fixtures/foundation/build.log --source-id change fixtures/intake/change.diff
       - name: Exercise durable reversible preparation
         run: npm run --silent cli -- prep --request "Diagnose the failing test." --source-id build fixtures/foundation/build.log --source-id tests fixtures/intake/test-output.tap
+      - name: Exercise the evidence gate on a question
+        run: npm run --silent cli -- gate --action read --request "Fix this failing build" --source-id build fixtures/foundation/build.log
+      - name: Confirm a durable action on weak evidence is withheld with an observable status
+        shell: bash
+        run: |
+          set +e
+          npm run --silent cli -- gate --action write --request "Fix this failing build" --source-id build fixtures/foundation/build.log >/dev/null
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "Expected a withheld durable action to exit 2, got $status" >&2
+            exit 1
+          fi
+      - name: Confirm a recorded override lets the caller proceed
+        run: npm run --silent cli -- gate --action write --override ci --reason "Documented CI check" --request "Fix this failing build" --source-id build fixtures/foundation/build.log
       - name: Exercise every synthetic evaluation fixture without inference
         run: npm run --silent eval -- --repeat 1
       - name: Retain the private portable plugin bundle

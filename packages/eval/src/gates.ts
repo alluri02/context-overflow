@@ -162,6 +162,7 @@ export async function prepareFixture(fixture: SyntheticFixture, store: ContentSt
     sources: intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content })),
     evidence: document.context.evidenceManifest,
     estimatedContextTokens: after.count, intent: intake.intent.intent,
+    intentStatus: intake.intent.status,
   });
   const report = FixtureReportSchema.parse({
     id: fixture.id, version: FIXTURE_VERSION, family: fixture.family, dataKind: "independently-authored-synthetic",
