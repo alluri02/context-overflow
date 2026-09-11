@@ -74,6 +74,30 @@ There is no model tier, no router, and no automatic model switch anywhere in thi
 tool. Sufficiency is evidence coverage, not a probability, a confidence score, a
 correctness guarantee, or approval to send anything.
 
+**The gate is advisory on read and blocking on write.** Asking a question with
+weak evidence returns the same `gather-more-evidence` decision and answers anyway;
+editing files or opening a pull request on that evidence is *withheld*, and the
+command exits `2` so a caller can observe the refusal. Nobody is interrupted for
+asking a question — the brakes engage only when an agent is about to take a
+durable action, which is what keeps the control usable rather than resented.
+
+```powershell
+npm run --silent cli -- gate --action read  --request "Fix this failing build" --source-id build fixtures/foundation/build.log  # exits 0
+npm run --silent cli -- gate --action write --request "Fix this failing build" --source-id build fixtures/foundation/build.log  # exits 2
+```
+
+`--override <actor> [--reason <text>]` records that a human accepted the risk. An
+override **never changes the decision or the enforcement** — only the audit trail
+— so the refusal stays on the record and remains reviewable months later.
+
+**"Fix this error" is scored as a diagnosis.** That phrasing is the most common a
+developer uses and it classifies as `implement`, whose profile weights the source
+files a change touches far above the causal chain — which a pasted stack trace
+trivially satisfies. A fix for a failure cannot be grounded without first
+diagnosing it, so an *inferred* non-diagnostic intent escalates to the diagnose
+profile when failure evidence is present, and reports `escalated-to-diagnose`
+rather than escalating silently. An explicit `--intent` is always honoured.
+
 ### 2. A case file, not a prompt
 
 `casefile export` produces a portable, hash-verified evidence bundle: the

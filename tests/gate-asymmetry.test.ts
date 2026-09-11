@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  ContractError,
+  EvidenceGateSchema,
+  evaluateEvidenceGate,
+  isPermitted,
+  scoreSufficiency,
+} from "@context-overflow/core";
+import type { EvidenceSpan, Intent, Readiness } from "@context-overflow/core";
+import { sampleArtifact, sampleEvidence } from "./helpers.ts";
+
+const READY: Readiness = { status: "ready" };
+const OVERRIDE = { actor: "reviewer", at: "2026-03-14T10:00:00.000Z", reason: "Accepted the risk knowingly." };
+
+const WEAK_LOG = "Error\nError\n";
+
+function weakEvidence(): EvidenceSpan[] {
+  const artifact = sampleArtifact(WEAK_LOG);
+  return [sampleEvidence(artifact, 0, 5)];
+}
+
+function gate(options: {
+  action?: "read" | "write";
+  override?: typeof OVERRIDE;
+  intent?: Intent | null;
+  intentStatus?: "inferred" | "explicit" | "ambiguous" | "unknown";
+  integrity?: "validated" | "unvalidated" | "failed";
+  readiness?: Readiness;
+} = {}) {
+  const artifact = sampleArtifact(WEAK_LOG);
+  return evaluateEvidenceGate({
+    integrity: options.integrity ?? "unvalidated",
+    readiness: options.readiness ?? { status: "needs-evidence", reasons: ["Synthetic weak case."] },
+    sourceTypes: ["log"],
+    sources: [{ id: artifact.id, name: artifact.name, content: artifact.content }],
+    evidence: weakEvidence(),
+    estimatedContextTokens: 32,
+    intent: options.intent === undefined ? "diagnose" : options.intent,
+    ...(options.intentStatus === undefined ? {} : { intentStatus: options.intentStatus }),
+    ...(options.action === undefined ? {} : { requestedAction: options.action }),
+    ...(options.override === undefined ? {} : { override: options.override }),
+  });
+}
+
+test("the same weak evidence informs a question and withholds a durable action", () => {
+  const asked = gate({ action: "read" });
+  const written = gate({ action: "write" });
+  assert.equal(asked.decision, "gather-more-evidence");
+  assert.equal(written.decision, "gather-more-evidence");
+  assert.equal(asked.enforcement, "advisory", "a question is never refused");
+  assert.equal(written.enforcement, "blocking", "a durable action on weak evidence is withheld");
+});
+
+test("a withheld action is permitted only by an explicit human override", () => {
+  const blocked = gate({ action: "write" });
+  assert.equal(isPermitted(blocked), false);
+  const overridden = gate({ action: "write", override: OVERRIDE });
+  assert.equal(isPermitted(overridden), true);
+  assert.equal(overridden.enforcement, "blocking", "an override records acceptance without erasing the refusal");
+  assert.equal(overridden.decision, "gather-more-evidence");
+  assert.deepEqual(overridden.override, OVERRIDE);
+});
+
+test("a withheld action always explains that the same question would be answered", () => {
+  const blocked = gate({ action: "write" });
+  assert.ok(blocked.reasons.some((reason) => /never refused/.test(reason)));
+  assert.ok(blocked.reasons.length > 1);
+});
+
+test("the requested action defaults to read, so existing callers stay advisory", () => {
+  const implicit = gate();
+  assert.equal(implicit.requestedAction, "read");
+  assert.equal(implicit.enforcement, "advisory");
+  assert.deepEqual(EvidenceGateSchema.parse(JSON.parse(JSON.stringify(implicit))), implicit);
+});
+
+test("an override is meaningless unless the gate actually withheld something", () => {
+  const advisory = gate({ action: "read", override: OVERRIDE });
+  assert.equal(advisory.override, null);
+  assert.throws(
+    () => EvidenceGateSchema.parse({ ...advisory, override: OVERRIDE }),
+    ContractError,
+  );
+});
+
+test("enforcement cannot be claimed independently of the decision and the action", () => {
+  const blocked = gate({ action: "write" });
+  assert.throws(() => EvidenceGateSchema.parse({ ...blocked, enforcement: "advisory" }), ContractError);
+  const asked = gate({ action: "read" });
+  assert.throws(() => EvidenceGateSchema.parse({ ...asked, enforcement: "blocking" }), ContractError);
+});
+
+test("gate evaluation is deterministic", () => {
+  const first = gate({ action: "write" });
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    assert.deepEqual(gate({ action: "write" }), first);
+  }
+});
+
+test("an inferred request to fix a failure is scored against the diagnose profile", () => {
+  const artifact = sampleArtifact(WEAK_LOG);
+  const report = scoreSufficiency({
+    intent: "implement",
+    intentStatus: "inferred",
+    sources: [{ id: artifact.id, name: artifact.name, content: artifact.content }],
+    evidence: weakEvidence(),
+    readiness: READY,
+    integrity: "validated",
+  });
+  assert.equal(report.profile, "diagnose", "a fix cannot be grounded without first diagnosing the failure");
+  assert.equal(report.profileSource, "escalated-to-diagnose");
+});
+
+test("an explicitly stated intent is never escalated", () => {
+  const artifact = sampleArtifact(WEAK_LOG);
+  const report = scoreSufficiency({
+    intent: "implement",
+    intentStatus: "explicit",
+    sources: [{ id: artifact.id, name: artifact.name, content: artifact.content }],
+    evidence: weakEvidence(),
+    readiness: READY,
+    integrity: "validated",
+  });
+  assert.equal(report.profile, "implement");
+  assert.equal(report.profileSource, "declared-intent");
+});
+
+test("escalation requires failure evidence, not merely an inferred intent", () => {
+  const artifact = sampleArtifact("const value = 1;\n");
+  const report = scoreSufficiency({
+    intent: "implement",
+    intentStatus: "inferred",
+    sources: [{ id: artifact.id, name: artifact.name, content: artifact.content }],
+    evidence: [],
+    readiness: READY,
+    integrity: "validated",
+  });
+  assert.equal(report.profile, "implement");
+  assert.equal(report.profileSource, "declared-intent");
+});
+
+test("absent intent still defaults to diagnose rather than escalating", () => {
+  const artifact = sampleArtifact(WEAK_LOG);
+  const report = scoreSufficiency({
+    intent: null,
+    intentStatus: "unknown",
+    sources: [{ id: artifact.id, name: artifact.name, content: artifact.content }],
+    evidence: weakEvidence(),
+    readiness: READY,
+    integrity: "validated",
+  });
+  assert.equal(report.profile, "diagnose");
+  assert.equal(report.profileSource, "default-diagnose");
+});

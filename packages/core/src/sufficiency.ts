@@ -52,7 +52,7 @@ export const SufficiencyReportSchema = z.strictObject({
   schemaVersion: z.literal(1),
   intent: z.enum(["diagnose", "explain", "summarize", "review", "implement"]).nullable(),
   profile: z.enum(["diagnose", "explain", "summarize", "review", "implement"]),
-  profileSource: z.enum(["declared-intent", "default-diagnose"]),
+  profileSource: z.enum(["declared-intent", "default-diagnose", "escalated-to-diagnose"]),
   percent: z.number().int().min(0).max(100),
   score: z.number().min(0).max(1),
   verdict: z.enum(["insufficient", "partial", "sufficient"]),
@@ -86,6 +86,11 @@ export interface SufficiencySource {
 
 export interface SufficiencyInput {
   readonly intent: Intent | null;
+  /**
+   * How the intent was arrived at. Only an inferred intent may be escalated; an intent
+   * the developer stated explicitly is always honoured.
+   */
+  readonly intentStatus?: "inferred" | "explicit" | "ambiguous" | "unknown";
   readonly sources: readonly SufficiencySource[];
   readonly evidence: readonly EvidenceSpan[];
   readonly readiness: Readiness;
@@ -272,8 +277,37 @@ function blockersFor(input: SufficiencyInput): string[] {
   return blockers;
 }
 
+const FAILURE_CATEGORIES: ReadonlySet<string> = new Set(["error-message", "exception-type", "stack-frame", "failing-test"]);
+
+/**
+ * Decide which evidence profile to score against.
+ *
+ * "Fix this error" is the most common phrasing a developer uses, and it classifies as
+ * implement. The implement profile weights the source files a change touches far above
+ * the causal chain, and a pasted stack trace trivially satisfies that, so a failure with
+ * no recoverable cause would score as sufficient and permit a code change. A fix for a
+ * failure cannot be grounded without first diagnosing it, so an inferred non-diagnostic
+ * intent escalates when failure evidence is present. The escalation is reported through
+ * profileSource rather than performed silently, and an explicitly stated intent is never
+ * escalated.
+ */
+function resolveProfile(input: SufficiencyInput): {
+  profile: Intent;
+  profileSource: SufficiencyReport["profileSource"];
+} {
+  if (input.intent === null) {
+    return { profile: "diagnose", profileSource: "default-diagnose" };
+  }
+  const escalate = input.intentStatus === "inferred"
+    && input.intent !== "diagnose"
+    && input.evidence.some((span) => FAILURE_CATEGORIES.has(span.category));
+  return escalate
+    ? { profile: "diagnose", profileSource: "escalated-to-diagnose" }
+    : { profile: input.intent, profileSource: "declared-intent" };
+}
+
 export function scoreSufficiency(input: SufficiencyInput): SufficiencyReport {
-  const profile = input.intent ?? "diagnose";
+  const { profile, profileSource } = resolveProfile(input);
   const weights = WEIGHTS[profile];
   const byCategory = new Map<string, EvidenceSpan[]>();
   for (const span of input.evidence) {
@@ -358,7 +392,7 @@ export function scoreSufficiency(input: SufficiencyInput): SufficiencyReport {
     schemaVersion: 1,
     intent: input.intent,
     profile,
-    profileSource: input.intent === null ? "default-diagnose" : "declared-intent",
+    profileSource,
     percent,
     score: percent / 100,
     verdict,

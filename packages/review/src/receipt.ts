@@ -73,6 +73,7 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
       sources: root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content })),
       evidence: document.context.evidenceManifest,
       estimatedContextTokens: document.tokenChange.after.count, intent: root.intake.intent.intent,
+      intentStatus: root.intake.intent.status,
     }),
     original: {
       utf8Bytes: root.intake.sources.reduce((sum, source) => sum + source.artifact.byteLength, 0),
