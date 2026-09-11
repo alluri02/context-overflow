@@ -1,0 +1,129 @@
+[
+  {
+    "id": "tests",
+    "type": "test-output",
+    "content": "TAP version 13\nnot ok 1 - repeats\nnot ok 2 - repeats\n",
+    "expected": [
+      { "category": "failing-test", "content": "not ok 1 - repeats" },
+      { "category": "failing-test", "content": "not ok 2 - repeats" }
+    ]
+  },
+  {
+    "id": "build",
+    "type": "build-output",
+    "content": "src/a.ts(7,3): error TS2322: Expected number.\n",
+    "expected": [
+      { "category": "error-message", "content": "src/a.ts(7,3): error TS2322: Expected number." },
+      { "category": "path", "content": "src/a.ts" },
+      { "category": "line-number", "content": "7" },
+      { "category": "line-number", "content": "3" },
+      { "category": "identifier", "content": "TS2322" }
+    ]
+  },
+  {
+    "id": "stack",
+    "type": "stack-trace",
+    "content": "TypeError: Synthetic failure\n    at run (/srv/app.js:12:4)\n",
+    "expected": [
+      { "category": "error-message", "content": "TypeError: Synthetic failure" },
+      { "category": "exception-type", "content": "TypeError" },
+      { "category": "stack-frame", "content": "    at run (/srv/app.js:12:4)" },
+      { "category": "path", "content": "/srv/app.js" },
+      { "category": "line-number", "content": "12" },
+      { "category": "line-number", "content": "4" }
+    ]
+  },
+  {
+    "id": "log",
+    "type": "log",
+    "content": "2026-09-10T12:34:56.789Z ERROR request_id=req-42 version=1.2.3\n",
+    "expected": [
+      { "category": "error-message", "content": "2026-09-10T12:34:56.789Z ERROR request_id=req-42 version=1.2.3" },
+      { "category": "timestamp", "content": "2026-09-10T12:34:56.789Z" },
+      { "category": "identifier", "content": "req-42" },
+      { "category": "version", "content": "1.2.3" }
+    ]
+  },
+  {
+    "id": "source",
+    "type": "source",
+    "content": "export function run() {\n  return 1;\n}\n",
+    "expected": [
+      { "category": "code", "content": "export function run() {\n  return 1;\n}\n" }
+    ]
+  },
+  {
+    "id": "patch",
+    "type": "diff",
+    "content": "diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old();\n+new();\n",
+    "expected": [
+      { "category": "diff", "content": "diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old();\n+new();\n" },
+      { "category": "diff", "content": "@@ -1 +1 @@\n-old();\n+new();\n" },
+      { "category": "path", "content": "a/app.ts", "occurrence": 1 },
+      { "category": "path", "content": "a/app.ts", "occurrence": 2 },
+      { "category": "path", "content": "b/app.ts", "occurrence": 1 },
+      { "category": "path", "content": "b/app.ts", "occurrence": 2 },
+      { "category": "line-number", "content": "1", "occurrence": 1 },
+      { "category": "line-number", "content": "1", "occurrence": 2 }
+    ]
+  },
+  {
+    "id": "issue",
+    "type": "issue",
+    "content": "## Steps to reproduce\nRun: npm test -- --runInBand\nExpected behavior: pass\n",
+    "expected": [
+      { "category": "command", "content": "npm test -- --runInBand" }
+    ]
+  },
+  {
+    "id": "chat",
+    "type": "chat",
+    "content": "User: Inspect `src/app.ts:9` with `npm test`.\nAssistant: Synthetic note.\n",
+    "expected": [
+      { "category": "code", "content": "src/app.ts:9" },
+      { "category": "path", "content": "src/app.ts" },
+      { "category": "line-number", "content": "9" },
+      { "category": "code", "content": "npm test" },
+      { "category": "command", "content": "npm test" }
+    ]
+  },
+  {
+    "id": "gcc-basename",
+    "type": "build-output",
+    "content": "main.c:7:3: error: bad\n",
+    "expected": [
+      { "category": "error-message", "content": "main.c:7:3: error: bad" },
+      { "category": "path", "content": "main.c" },
+      { "category": "line-number", "content": "7" },
+      { "category": "line-number", "content": "3" }
+    ]
+  },
+  {
+    "id": "gcc-path",
+    "type": "build-output",
+    "content": "src/main.c:7:3: error: bad\n",
+    "expected": [
+      { "category": "error-message", "content": "src/main.c:7:3: error: bad" },
+      { "category": "path", "content": "src/main.c" },
+      { "category": "line-number", "content": "7" },
+      { "category": "line-number", "content": "3" }
+    ]
+  },
+  {
+    "id": "ansi-level",
+    "type": "log",
+    "content": "\u001b[31mERROR\u001b[0m failed\n",
+    "expected": [
+      { "category": "error-message", "content": "\u001b[31mERROR\u001b[0m failed" }
+    ]
+  },
+  {
+    "id": "bom-fence",
+    "type": "unknown",
+    "content": "\ufeff```ts\nreturn 1;\n```\n",
+    "expected": [
+      { "category": "code", "content": "return 1;\n" }
+    ],
+    "warnings": ["unclassified-source"]
+  }
+]

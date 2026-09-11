@@ -101,6 +101,7 @@ test("CLI help is successful and honest about unavailable pipeline features", ()
   const result = run(["--help"]);
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
-  assert.match(result.stdout, /No extraction, reduction, approval, model call, or agent handoff runs/);
+  assert.match(result.stdout, /No reduction, whole-pipeline integrity clearance, approval, model call, or agent handoff runs/);
+  assert.match(result.stdout, /extract adds a source-verifiable EvidenceLedger/);
   assert.match(result.stdout, /artifact preserves the legacy one-file, unclassified ArtifactOutput JSON contract/);
 });

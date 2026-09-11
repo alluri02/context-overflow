@@ -7,15 +7,17 @@ smaller, evidence-preserving troubleshooting context **before** a coding agent
 reasons over it. Diagnostic quality, exact provenance, and reversible omissions
 take priority over token savings.
 
-## Current status: foundation and deterministic intake
+## Current status: deterministic intake, extraction and provenance
 
 This repository currently provides a strict TypeScript workspace, runtime
 contracts, exact-source/range/hash utilities, a replaceable token-counting
 interface, and local multi-source intake with deterministic artifact-family and
-developer-intent classification. Intake emits **original artifacts and heuristic
-labels**, not a prepared context package. It makes no model or network calls.
+developer-intent classification, and deterministic protected-evidence extraction.
+Intake emits **original artifacts and heuristic labels**; extraction adds exact
+occurrences, source-verifiable provenance, separate priorities, and uncertainty
+warnings. Neither emits a prepared context package or makes model/network calls.
 
-Extraction, reduction, durable retrieval, receipt generation,
+Reduction, durable retrieval, receipt generation,
 approval, UI, MCP/plugin integration, evaluation, and coding-agent handoff are
 **not implemented**. Their contracts describe data shapes, not working features.
 No root-cause diagnosis or target-code modification runs here.
@@ -38,7 +40,7 @@ npm run typecheck
 npm test
 ```
 
-`build` compiles core, classifiers, and CLI in dependency order with TypeScript
+`build` compiles core, classifiers, evidence, and CLI in dependency order with TypeScript
 project references. `typecheck` checks all workspaces and the TypeScript tests;
 `test` builds and runs Node's built-in test runner. Test files use Node 24's native TypeScript stripping;
 production entry points run built JavaScript. Dependency installation does not
@@ -177,6 +179,164 @@ on stdout, and exit nonzero. `InputError` codes distinguish `missing-input`,
 exit nonzero. Unknown or ambiguous classifications are valid results, not
 input failures. `--help` exits successfully.
 
+## Extract protected evidence
+
+`extract` accepts the **same inputs, ordering, request/intent flags and limits as
+`ingest`**, through the same input orchestration. It reads and classifies sources
+before extracting; stdin is still raw source text, not a serialized intake JSON.
+
+Windows PowerShell:
+
+```powershell
+npm run --silent cli -- extract --request "Diagnose the failing test." `
+  --source-id build .\fixtures\foundation\build.log `
+  --source-id change .\fixtures\intake\change.diff
+```
+
+Linux/macOS shells:
+
+```sh
+npm run --silent cli -- extract --request "Diagnose the failing test." \
+  --source-id build ./fixtures/foundation/build.log \
+  --source-id change ./fixtures/intake/change.diff
+```
+
+The filesystem-independent `@context-overflow/evidence` package exports
+`extractEvidence(intake: IntakeOutput): EvidenceLedger` and `EvidenceLimitError`.
+Shared schemas and types remain in `@context-overflow/core`:
+`ExtractionInputSchema`, `EvidenceLedgerSchema`, `EvidencePrioritySchema`,
+`ExtractionWarningSchema`, and `EVIDENCE_LIMITS`. `ExtractionInputSchema` accepts
+the existing intake envelope, preflighting byte/count bounds before nested
+hashing. No new external dependency, source execution, filesystem access or
+model is involved in extraction.
+
+### Ledger contract and verification
+
+| Field | Meaning |
+| --- | --- |
+| `schemaVersion` / `method` | `1` / `deterministic-v1`, identifying the extraction envelope and rule set |
+| `intake` | The complete validated intake snapshot, including exact source artifacts, their IDs/hashes/locators, classifications, token counts, separate request and intent |
+| `evidence` | Ordered foundation `EvidenceSpan` occurrences with exact content, artifact ID, UTF-16/UTF-8 range, category, confidence, protection reason and original UTF-8 content hash |
+| `ranking` | One `evidenceId`, integer `priority` from 0-100, and explanation per occurrence, in evidence order; higher numbers indicate display priority, not probability |
+| `warnings` | Explicit extraction uncertainties, each with a code, warning severity, message, and independently bounded original-source reference |
+
+Sources retain intake order, not alphabetical ID or hash order. Evidence is ordered
+by source, UTF-16 start, UTF-16 end, then the foundation category enum order.
+Repeats at different positions or in different sources have distinct occurrence
+IDs even when hashes match. Overlaps, including identical ranges with different
+categories, remain protected. Multiple rules detecting the **same source, range
+and category** combine sorted protection reasons and the maximum heuristic
+confidence; that is not content-based deduplication.
+
+Intent only changes `ranking` metadata. It never changes protected membership,
+order, content, offsets, hashes, IDs or confidence. Confidence and priority are
+deterministic heuristics, **not calibrated probabilities**, root-cause judgments,
+relevance guarantees, or permission to omit lower-priority spans.
+
+`EvidenceLedgerSchema.parse(unknown)` validates local span hashes/IDs/lengths,
+unique identities, ordering, complete ranking references, and every evidence and
+warning reference against the embedded original sources. It also requires explicit
+warnings for mixed/unknown sources and sources without recognized evidence.
+`validateEvidenceLedger(originalIntake, unknownLedger)` additionally compares
+the ordered artifact snapshots, including metadata/locators, with independently
+supplied originals. A self-consistent rehashed replacement cannot pass against a
+different original. Ranking and task intent are not source-authenticity proofs.
+
+For a validated `intake` envelope:
+
+```ts
+import { EvidenceLedgerSchema, validateEvidenceLedger } from "@context-overflow/core";
+import { extractEvidence } from "@context-overflow/evidence";
+
+const ledger = extractEvidence(intake);
+const decoded = EvidenceLedgerSchema.parse(JSON.parse(JSON.stringify(ledger)));
+validateEvidenceLedger(intake, decoded);
+```
+
+Extraction does not mutate its input. The returned snapshot can be serialized
+and checked later; it is not an immutable approval artifact. Preserve the original
+source/revision IDs and revalidate after deserialization or modification.
+Malformed, missing, duplicate, out-of-bounds, surrogate-splitting, incorrectly
+mapped, or content/hash-inconsistent references throw errors, never silently
+disappear.
+
+### Deterministic evidence scope
+
+All rules scan original source content, including mixed/unknown sources. Classifier
+matching views and classifier signal IDs are **not** used as evidence offsets or
+evidence identities. ANSI-free diagnostic views are used only for whole-line
+recognition; their offsets never become evidence coordinates.
+
+| Category | Recognized structural evidence |
+| --- | --- |
+| `error-message` | Complete error/fatal diagnostic lines, compiler errors, exception messages, panic lines and pytest `E` diagnostics |
+| `exception-type` | Exact qualified names ending in `Error` or `Exception`, including standalone names and names nested in messages/code |
+| `stack-frame` | V8/Java/.NET `at` frames, Python `File` frames and traceback headers, Go-style path/line frames, and explicit trace elision markers |
+| `failing-test` | Failing TAP, pytest, Jest-style, .NET and Go entries, plus cross-marked failure lines |
+| `path` | Slash/backslash paths, quoted paths with spaces, and recognized source/configuration filenames; local locators are never resolved or read |
+| `line-number` | Path-attached line/column coordinates, explicitly labeled line/column numbers and old/new unified-hunk starting lines |
+| `timestamp` | ISO-style date/time tokens and bracketed transcript/log clocks; syntax matching does not assert a valid calendar date or timezone |
+| `identifier` | Labeled request/trace/span/correlation/build/run IDs, commits/error codes, UUID-shaped IDs, full 40/64-hex revisions and compiler/runtime diagnostic codes |
+| `version` | Semver-shaped values with optional `v`, prerelease/build suffixes, and explicitly labeled runtime/package versions |
+| `command` | `Command:`/`Run:` entries, shell/PowerShell prompt lines, and recognized developer-tool commands (including inline commands); never executed |
+| `code` | Complete sources with a source-family candidate, fenced bodies (up to three leading spaces, allowing a source-leading BOM), single-backtick content and source lines immediately following Python frames |
+| `diff` | Complete sources with a diff-family candidate, fenced diff/patch bodies, unified hunks and partial/unsupported hunk headers |
+
+Code/diff family candidates conservatively protect the **whole original artifact**,
+even when its classification is mixed; nested code/fence/hunk spans can overlap it.
+There is no semantic relevance filter. Physical diagnostic lines exclude their
+line terminator but retain original indentation, BOM, NUL, ANSI decoration and
+Unicode. Multiline code/diff bodies retain the exact newlines within their ranges.
+Qualified names, coordinates and other subspans point into the original text;
+nothing is trimmed, normalized, synthesized or rewritten in an occurrence.
+
+These are bounded recognizers, not complete language, shell, log or diff parsers.
+Unfamiliar formats can contain unrecognized evidence, and a trace cut at an
+otherwise valid frame boundary may not reveal that it is truncated. Recognized
+partial frames/elisions, Python tracebacks without a recognized terminal
+exception, unclosed fences, unsupported hunk headers and hunk row-count
+mismatches produce explicit warnings while retaining available evidence:
+`truncated-stack-trace`, `unterminated-code-fence`, or `incomplete-diff`.
+Mixed/unknown families produce `unclassified-source`; any source with zero spans
+produces `no-recognized-evidence`, including a recognized informational log.
+The complete source always remains in `intake`.
+
+The authored synthetic oracles in `fixtures/evidence/cases.json` specify protected
+text, occurrence ordinals and categories independently of the extractor. They
+cover all twelve categories and eight known artifact families, plus unknown/BOM
+and decorated-diagnostic regressions. Provenance is checked
+independently using original byte slices and SHA-256, with separate repeated,
+near-duplicate, overlap, truncation, Unicode and malformed-reference cases.
+**100% expected recall on these fixtures is not a universal recall guarantee.**
+
+### Extraction bounds and non-guarantees
+
+In addition to the inclusive intake bounds, extraction and ledger parsing enforce:
+
+| Limit | Value |
+| --- | --- |
+| Protected occurrences per batch | 65,536 |
+| Combined evidence content | 16 MiB of UTF-8, counting each overlapping occurrence separately |
+| Uncertainty warnings | 4,096 |
+| Each protection/priority reason or warning message | 1,024 UTF-16 units |
+
+An indexed original-source prefix map makes range conversion constant-time after
+one linear source scan; dense occurrences do not repeatedly re-encode source
+prefixes. Scanning, hashing and validation are bounded by input/evidence limits;
+ordering adds a bounded sort. Bounds are resource limits, **not compression or
+token targets**. Exceeding one aborts extraction with an actionable error and no
+partial JSON. `EvidenceLimitError` codes are `span-limit`, `content-limit` and
+`warning-limit`; invalid supplied envelopes/references produce contract/source
+errors. Split oversized work into separately identified source revisions/batches
+rather than discarding evidence to fit a budget.
+
+**Extraction/provenance validation is not whole-pipeline integrity validation.**
+It checks recorded occurrences against sources, not whether every possible
+technical fact was recognized or whether a consumer has removed an otherwise
+valid occurrence. There is no reduction, omission store, package digest, receipt,
+readiness clearance, user approval, retrieval guarantee or coding-agent handoff.
+The output contains full original sources and is not a redaction boundary.
+
 ## Compatible single-artifact command
 
 Windows PowerShell:
@@ -206,7 +366,8 @@ unclassified: the artifact is always `type: "unknown"`; an unknown
 source timestamp is explicitly `null` rather than a fabricated current time.
 The filename is a display name, not identity or an absolute-path locator.
 `metadata.origin` records `local-file`, without the new intake path field.
-Use `ingest` to get classification, task intent, or multiple sources.
+Use `ingest` to get classification, task intent, or multiple sources; use `extract`
+to additionally inspect protected evidence and provenance.
 
 The synthetic build fixture is exactly 168 bytes and contains CRLF line endings.
 Its golden result is `fixtures/foundation/build.expected.json`; the default
@@ -228,16 +389,18 @@ cannot retroactively remove raw data already in a conversation.
 
 | Path | Implemented responsibility |
 | --- | --- |
-| `packages/core` | Zod contracts including intake/classification, shared limits, strict UTF-8 decoding, SHA-256, source ranges, occurrence identity, and token-count adapters; no UI or filesystem ingestion |
+| `packages/core` | Zod contracts including intake/extraction, shared limits, strict UTF-8 decoding, SHA-256, indexed source ranges, occurrence identity, ledger provenance validation and token-count adapters; no UI or filesystem ingestion |
 | `packages/classifiers` | Pure deterministic artifact-family and request-only intent rules; no source rewriting or action authorization |
-| `apps/cli` | Ordered file/stdin/paste reading, shared input orchestration, errors/limits, and schema-validated JSON; compatible single-file command |
-| `tests` | Contract, hash/range/provenance, tokenizer, classification, input/failure, and actual executable/stdin/golden tests |
+| `packages/evidence` | Pure deterministic protected-occurrence extraction, bounded ledger construction, independent intent priorities and explicit uncertainty; no reduction or execution |
+| `apps/cli` | Ordered file/stdin/paste reading, shared intake/extraction orchestration, errors/limits, and schema-validated JSON; compatible single-file command |
+| `tests` | Contract, extraction oracle, hash/range/provenance, dense/adversarial bound, tokenizer, classification, input/failure, and actual executable/stdin/golden tests |
 | `fixtures/foundation` | Synthetic input and deterministic expected artifact output |
 | `fixtures/intake` | Synthetic examples for every advertised family, mixed/unknown input, and expected multi-source intake output |
-| `.github/workflows/ci.yml` | Clean install, build, typecheck, tests, and both CLI smoke commands on Windows/Linux |
+| `fixtures/evidence` | Independently authored synthetic protected-occurrence oracles for all categories and eight artifact families |
+| `.github/workflows/ci.yml` | Clean install, build, typecheck, tests, and artifact/intake/extraction CLI smoke commands on Windows/Linux |
 
 Future boundaries are intentionally **not empty scaffold directories**:
-`packages/evidence` (extractors/ledger), `packages/reducer` (safe transformations),
+`packages/reducer` (safe transformations),
 `packages/retrieval` (durable local omissions), `packages/eval` (paired quality evaluation),
 `apps/preview` (receipt/approval UI), and `plugin` (self-contained Copilot/Agency
 integration). Introduce them only when their sequential issue is implemented.
@@ -256,6 +419,7 @@ validation issues. Errors identify the failed field without printing source text
 | `ArtifactClassification` / `IntentClassification` | Deterministic method, explicit status/candidates/reason, no selected type/intent when uncertain; explicit intent overrides remain distinguishable |
 | `IntakeOutput` | Nonempty ordered source entries, unique IDs, per-source/aggregate bounds, separate request, consistent classification/type and token-count shape |
 | `EvidenceSpan` | Occurrence ID, artifact/range, exact content, category, confidence, protection reason, internally consistent lengths/hash |
+| `EvidenceLedger` | Full intake snapshot, bounded exact-source occurrences, unique IDs, canonical ordering, independently verifiable byte/character ranges, complete ranking references and explicit extraction warnings |
 | `TransformationRecord` | Discriminated operation, affected source ranges, comparable before/after counts and delta, opaque retrieval handle, reason |
 | `ContextPackage` | Prepared-text/manifest/index/ledger/warning/readiness shape; duplicate/dangling identity checks |
 | `ContextReceipt` | Human-readable preserved/reduced/omitted/contradictory/missing items, counts, warnings, and explicit readiness |
@@ -285,8 +449,12 @@ Source invariants:
 - **Mapping:** `sourceRangeFor(text, start, end)` validates UTF-16 boundaries and
   derives byte offsets. `sliceSource(text, range)` verifies both coordinate systems
   against the source. `validateEvidenceSpan(artifact, span)` additionally verifies
-  artifact identity, source bounds, exact content, and hash. A span schema alone
-  cannot establish its position in an artifact it has not received.
+  artifact identity, source bounds, exact content, and hash.
+  `createSourceIndex(text)` offers a frozen `SourceIndex` with the same `rangeFor`
+  and `slice` semantics using a private UTF-8 prefix table; extraction and ledger
+  validation use one index per source rather than re-encoding each prefix.
+  A span schema alone cannot establish its position in an artifact it has not
+  received.
 - **Hashing:** `hashBytes` computes SHA-256 over exactly the supplied bytes;
   `hashText` computes the same digest over the validated string's UTF-8 bytes.
   Format is `sha256:` followed by 64 lowercase hex digits. There is no newline or
@@ -330,8 +498,8 @@ separate from measured model usage in evaluation contracts.
 The P0 sequence is foundation (#1), ingestion/classification (#2), protected
 evidence/provenance (#3), reversible reduction/validation (#4), receipt/approval
 (#5), Copilot/Agency MCP/handoff (#6), paired evaluation/guidance (#7), then
-repeatable MVP demonstration (#8). Only foundation and ingestion/classification
-are implemented here.
+repeatable MVP demonstration (#8). Foundation, ingestion/classification, and
+protected extraction/provenance are implemented here.
 
 #9 and #10 are deferred roadmap trackers requiring successful MVP completion
 **and explicit reprioritization/new scope**. There are no remote connectors,
