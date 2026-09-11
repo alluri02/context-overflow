@@ -53,11 +53,96 @@ flowchart TD
 Compressors cannot tell case 1 from case 2, because telling them apart requires
 knowing what the task *needs*, not what the text *contains*.
 
-## Run the demo
+## Paste a log. Get the prompt that should have been sent.
+
+One command. It scores the evidence, strips the noise, and prints the prepared
+prompt — or refuses and tells you what is missing.
 
 ```powershell
-npm ci
-npm run build
+npm ci && npm run build
+
+# Case 1: everything needed is in there, buried under 840 passing tests
+npm run --silent cli -- ask "Fix this failing test" --log .\fixtures\ask\full-test-run.tap
+```
+
+```text
+1. What you pasted
+1 source(s), 851 lines, ~12,712 estimated tokens.
+
+2. Is the answer even in there?
+Evidence sufficiency: 64% (partial); profile diagnose (escalated-to-diagnose).
+  + An observed failure signal    + The declared failure type
+  + The code location             ~ The cause the failure points at
+
+3. Proceed with caution
+The cause is present but the case is incomplete.
+
+4. What gets sent instead of the dump
+Original: ~12,712 tokens    Prepared: ~385 tokens    Removed: 97%
+```
+
+**97% removed, and the one `not ok` line survives byte-exact.** The 840 passing
+tests are collapsed into a retrieval handle, not deleted — you can fetch them back.
+
+```powershell
+# Case 2: the cause is genuinely not in the paste
+npm run --silent cli -- ask "Fix this failing test" --log .\fixtures\ask\missing-the-cause.tap
+```
+
+```text
+Evidence sufficiency: 28% — the context you provided is explicitly elided or
+truncated where the cause would appear.
+  ! The cause the failure points at (25 pts): absent
+  ! The source files the failure names (16 pts): absent
+
+3. Not enough evidence to answer
+The cause is not present in what you pasted. Nothing was sent.
+Supply the evidence named above and run this again, or pass --autopilot.
+```
+
+Exit code `2`. **Nothing was sent**, because no model can recover a cause that was
+never pasted.
+
+### Autopilot: when you cannot stop to fetch it
+
+An agent running unattended cannot go and find the missing file. So `--autopilot`
+sends it anyway — and prepends the warning **to the prompt itself**, so it reaches
+the model rather than scrolling past a human:
+
+```powershell
+npm run --silent cli -- ask "Fix this failing test" --log .\fixtures\ask\missing-the-cause.tap --autopilot
+```
+
+```text
+[CONTEXT OVERFLOW - INCOMPLETE EVIDENCE]
+Evidence sufficiency: 28% (insufficient).
+The following required evidence is missing or incomplete:
+- The cause the failure points at: the context you provided is explicitly elided
+  or truncated where the cause would appear.
+- The source files the failure names: no source file is named by the captured failure.
+Do not assert a root cause that depends on evidence listed above as absent.
+Say what is missing instead of inferring it.
+
+Fix this failing test
+...prepared context...
+```
+
+Autopilot changes the **outcome**, never the **finding**: the JSON still reports
+`enforcement: "blocking"`. The refusal stays on the record.
+
+### Use it on your own log
+
+```powershell
+Get-Content .\my-failure.log | npm run --silent cli -- ask "why did this fail?"
+```
+
+Add `--json` for the machine-readable decision, including the exact `prompt` that
+would be sent. A refused ask reports `"prompt": null` — it never leaks a
+ready-to-send prompt.
+
+## Run the full demo
+
+```powershell
 npm run demo
 ```
 
@@ -193,6 +278,7 @@ Add `--json` for the machine-readable gate, including `requestedAction`,
 
 | Command | What it is for |
 | --- | --- |
+| `ask` | **Start here.** Paste a log, get the prompt that should be sent instead |
 | `gate` | Score supplied context and decide what the agent may do with it |
 | `demo` | The full offline story, end to end, in about ten seconds |
 | `attack` | Prove the evidence contract refuses six kinds of tampering |
@@ -514,9 +600,10 @@ instructions.
 | `packages\core` | Contracts, provenance, evidence sufficiency, profile escalation and the evidence gate |
 | `packages` | Intake, classification, evidence, reduction, retrieval, review, and evaluation libraries |
 | `packages\casefile` | Portable, hash-verified case files: export, verify, diff, issue, replay |
-| `apps\cli` | Local command-line workflow, the `gate` command, `demo` and the `attack` harness |
+| `apps\cli` | Local command-line workflow: `ask`, `gate`, `demo` and the `attack` harness |
 | `apps\preview` | Loopback review UI |
-| `apps\plugin` | MCP server and approved Copilot handoff |
+| `apps\plugin` | MCP server and approved Copilot handoff (optional; `ask` needs none of it) |
+| `fixtures\ask` | The two `ask` demo pastes: one noisy but complete, one missing its cause |
 | `skills\prepare-context` | Instructions used by Copilot and Agency |
 | `scripts\demo-video.mjs` | Renders the recorded demo to MP4 with ffmpeg (`npm run demo:video`) |
 | `docs\context-overflow-demo.mp4` | Recording of the offline demo |

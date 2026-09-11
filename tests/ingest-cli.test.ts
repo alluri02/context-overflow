@@ -261,7 +261,10 @@ test("Windows file-sharing violations report the source and recovery instead of 
   `], {
     env: { ...process.env, INTAKE_TEST_FILE: path, INTAKE_TEST_NODE: process.execPath, INTAKE_TEST_CLI: executable },
     encoding: "utf8",
-    timeout: 15_000,
+    // Spawning PowerShell, then Node, then the CLI takes well under a second locally,
+    // but a contended CI runner has exceeded a 15s budget. This asserts on the error
+    // message rather than on speed, so the allowance is generous on purpose.
+    timeout: 120_000,
   });
   if (result.error) {
     throw result.error;
