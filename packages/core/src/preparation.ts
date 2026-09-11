@@ -20,6 +20,7 @@ export const PREPARATION_LIMITS = Object.freeze({
   maxPreparedBytes: 8 * 1024 * 1024,
   maxRootBytes: 32 * 1024 * 1024,
   maxDocumentBytes: 128 * 1024 * 1024,
+  maxRestorations: 4_096,
 });
 
 export const ReductionOptionsSchema = z.strictObject({
@@ -30,13 +31,31 @@ export type ReductionOptions = z.infer<typeof ReductionOptionsSchema>;
 
 export const DEFAULT_REDUCTION_OPTIONS: Readonly<ReductionOptions> = Object.freeze({ neighborLines: 2 });
 
-export const PreparationRootSchema = z.strictObject({
-  schemaVersion: z.literal(1),
+const rootFields = {
   method: z.literal("reversible-v1"),
   intake: ExtractionInputSchema,
   options: ReductionOptionsSchema,
   tokenizer: TokenizerDescriptorSchema,
+};
+
+export const RestorationChoiceSchema = z.strictObject({
+  fromCaseHandle: RetrievalHandleSchema,
+  transformationId: IdentifierSchema,
+  source: SourceReferenceSchema,
+  retrievalHandle: RetrievalHandleSchema,
 });
+
+export type RestorationChoice = z.infer<typeof RestorationChoiceSchema>;
+
+// Do not add defaults to v1: stored root identities hash its exact serialization.
+export const PreparationRootSchema = z.discriminatedUnion("schemaVersion", [
+  z.strictObject({ schemaVersion: z.literal(1), ...rootFields }),
+  z.strictObject({
+    schemaVersion: z.literal(2),
+    ...rootFields,
+    restorations: z.array(RestorationChoiceSchema).min(1).max(PREPARATION_LIMITS.maxRestorations),
+  }),
+]);
 
 export type PreparationRoot = z.infer<typeof PreparationRootSchema>;
 

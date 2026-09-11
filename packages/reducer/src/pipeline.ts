@@ -5,8 +5,9 @@ import {
 import type { IntakeOutput, PreparationRoot, PreparedContext, ReductionOptions, Tokenizer } from "@context-overflow/core";
 import type { ContentStore } from "@context-overflow/retrieval";
 import { IntegrityError } from "./errors.js";
-import { planReduction } from "./plan.js";
-import { caseHandleFor, decodeRecord, encodeRecord } from "./records.js";
+import { buildPlan, planReduction } from "./plan.js";
+import type { ReductionPlan } from "./plan.js";
+import { caseHandleFor, checkRoot, decodeRecord, encodeRecord } from "./records.js";
 import { readVerifiedBlob, validateAgainstRoot } from "./validate.js";
 
 export interface ValidatedPreparation {
@@ -48,6 +49,10 @@ export async function prepareContext(
   tokenizer: Tokenizer = utf8EstimateTokenizer,
 ): Promise<ValidatedPreparation> {
   const plan = planReduction(intake, options, tokenizer);
+  return persistPlan(plan, store, tokenizer);
+}
+
+async function persistPlan(plan: ReductionPlan, store: ContentStore, tokenizer: Tokenizer): Promise<ValidatedPreparation> {
   const rootBytes = encodeRecord(plan.root, PREPARATION_LIMITS.maxRootBytes);
   const handle = await store.putBlob(rootBytes);
   if (handle !== plan.document.caseHandle) {
@@ -62,6 +67,47 @@ export async function prepareContext(
   // canonical occurrences, mappings, transformations and every referenced blob.
   await store.putPackage(handle, encodeRecord(plan.document, PREPARATION_LIMITS.maxDocumentBytes));
   return loadPreparedContext(store, handle, tokenizer);
+}
+
+export async function restoreOmission(
+  store: ContentStore,
+  expectedCaseHandle: string,
+  transformationId: string,
+  tokenizer: Tokenizer = utf8EstimateTokenizer,
+): Promise<ValidatedPreparation> {
+  const parent = await loadPreparedContext(store, expectedCaseHandle, tokenizer);
+  const omission = parent.document.mappings.find((mapping) =>
+    mapping.kind === "omitted" && mapping.transformationId === transformationId);
+  if (omission?.kind !== "omitted") {
+    throw new IntegrityError("unknown-retrieval", "Select an exact omission transformation from this case; a shared content handle is not an occurrence.");
+  }
+  const root = PreparationRootSchema.parse({
+    schemaVersion: 2,
+    method: parent.root.method,
+    intake: parent.root.intake,
+    options: parent.root.options,
+    tokenizer: parent.root.tokenizer,
+    restorations: [
+      ...(parent.root.schemaVersion === 2 ? parent.root.restorations : []),
+      {
+        fromCaseHandle: expectedCaseHandle,
+        transformationId,
+        source: omission.source,
+        retrievalHandle: omission.retrievalHandle,
+      },
+    ],
+  });
+  checkRoot(root, tokenizer);
+  return persistPlan(buildPlan(root, tokenizer), store, tokenizer);
+}
+
+export async function reprepareContext(
+  store: ContentStore,
+  expectedCaseHandle: string,
+  tokenizer: Tokenizer = utf8EstimateTokenizer,
+): Promise<ValidatedPreparation> {
+  const { root } = await loadPreparedContext(store, expectedCaseHandle, tokenizer);
+  return persistPlan(buildPlan(root, tokenizer), store, tokenizer);
 }
 
 export type RetrievalTarget = { handle: string } | { evidenceId: string };

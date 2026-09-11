@@ -1,0 +1,21 @@
+{
+  "name": "@context-overflow/review",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./interactive": { "types": "./dist/interactive.d.ts", "import": "./dist/interactive.js" },
+    "./display": { "types": "./dist/display.d.ts", "import": "./dist/display.js" }
+  },
+  "files": ["dist"],
+  "engines": { "node": ">=24.13.1 <25" },
+  "dependencies": {
+    "@context-overflow/core": "0.1.0",
+    "@context-overflow/evidence": "0.1.0",
+    "@context-overflow/reducer": "0.1.0",
+    "@context-overflow/retrieval": "0.1.0",
+    "zod": "4.5.4"
+  }
+}

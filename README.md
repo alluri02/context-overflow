@@ -7,7 +7,7 @@ smaller, evidence-preserving troubleshooting context **before** a coding agent
 reasons over it. Diagnostic quality, exact provenance, and reversible omissions
 take priority over token savings.
 
-## Current status: reversible preparation and fail-closed integrity
+## Current status: local context receipt and explicit approval
 
 This repository currently provides a strict TypeScript workspace, runtime
 contracts, exact-source/range/hash utilities, a replaceable token-counting
@@ -19,11 +19,18 @@ after validating the persisted case, every protected occurrence, source/output
 coverage, transformation provenance and all referenced stored bytes. Original
 snapshots and detailed diagnostic records stay local, separate from that payload.
 
-Receipt generation, approval, UI, MCP/plugin integration, evaluation, and
-coding-agent handoff are **not implemented**. Their existing contracts describe
-shapes, not working features. No model/network calls, root-cause diagnosis or
-target-code modifications run here. Integrity-valid and basically ready do not
-mean evidence-complete or user-approved.
+A local React preview and equivalent CLI now expose a bounded context receipt,
+source/payload comparison, evidence and transformation inspection, exact retrieval,
+restoration into a newly validated case, and explicit approval/rejection. Decisions
+bind to exact case/package/payload identity, preparation epochs and a durable review
+generation/revision. **One review is active per trusted local store.** Starting
+another review supersedes the previous one; merely refreshing/inspecting does not.
+
+MCP/plugin integration, evaluation and coding-agent invocation are **not
+implemented**. Nothing is sent to an agent, including after approval. No model
+calls, root-cause diagnosis or target-code modifications run here. The preview's
+only data access is same-origin loopback HTTP. Integrity-valid and basically ready
+do not mean evidence-complete or user-approved.
 
 ## Setup
 
@@ -43,8 +50,9 @@ npm run typecheck
 npm test
 ```
 
-`build` compiles core, classifiers, evidence, retrieval, reducer, and CLI in dependency order with TypeScript
-project references. `typecheck` checks all workspaces and the TypeScript tests;
+`build` compiles core, classifiers, evidence, retrieval, reducer, review, the local
+server and CLI in dependency order with TypeScript project references, then bundles
+the React preview with Vite. `typecheck` checks all workspaces and the TypeScript tests;
 `test` builds and runs Node's built-in test runner. Test files use Node 24's native TypeScript stripping;
 production entry points run built JavaScript. Dependency installation does not
 download or run a project setup script.
@@ -641,6 +649,228 @@ rendered baselines. They are not real model-token usage, universal savings or
 diagnostic-quality measurements. Diagnostic JSON and stored originals are
 explicitly excluded because they are not the payload. No model evaluation runs.
 
+## Inspect, restore and decide locally
+
+Save the case handle from `prep` independently. After building, start the preview:
+
+```powershell
+node .\apps\cli\bin\context-overflow.js preview --case "blob:sha256:<case digest>"
+```
+
+Add `--store <directory>` for a custom trusted store. The server prints an
+`http://127.0.0.1:<port>` URL; open that exact URL. It binds only to loopback, chooses
+an available port by default, and stops with Ctrl+C. `--port <0-65535>` selects a
+port explicitly. No browser, external service or model is opened automatically.
+Use this production-bundled preview rather than exposing a Vite development server.
+
+**Starting `preview`, `review start`, or explicitly reopening starts a fresh
+review and supersedes any previous active review in that store.** Use separate
+trusted stores for concurrent independent reviews. Restarting a preview is another
+explicit start. Opening another browser tab, refreshing, loading a receipt,
+viewing a ledger or retrieving bytes is read-only: it cannot start a review,
+append a decision, reset approval or silently adopt a different case. A consumer
+process can reopen the store and verify an existing decision without restarting
+the review. Closing a preview alone does not revoke an approval; use Reject or
+`review revoke` if that is the intended decision.
+
+The UI provides source selection and paged original/prepared comparison, including
+the **full prepared payload** with all framing, not just a source excerpt.
+The receipt shows true full-rendered-payload token counts and estimator metadata,
+separately labeled original-source/payload byte counts, visible/stored evidence
+occurrences, warnings/readiness, transformations and restoration history. Evidence
+details include exact original/output ranges, hashes, protection reasons, retrieval
+coverage and deterministic priority. Missing/contradictory information is exposed
+in the readiness reasons and complete warning ledger. These are bounded recognizers,
+not a guarantee that all semantic contradictions or missing facts were recognized.
+
+Every omitted transformation has an inspection and **Restore** action. Restoration
+selects one exact transformation in the displayed case/revision, not every entry
+with the same content hash. It retains that original range through deterministic
+policy replay, persists a new case, validates complete evidence/provenance/store
+coverage again, updates counts and returns to **pending** approval. No text is
+spliced into `preparedText`, no originals are rewritten, and restoration is not
+merely viewing or downloading omitted bytes. Restoration only increases visible
+source coverage: it cannot create new omissions from previously visible repeat
+representatives or boundary copies.
+
+### Equivalent CLI workflow
+
+All of these routes use the same review APIs as the local server. Substitute real
+handles/IDs from the receipt. `--case` is always the independently selected
+**review anchor**, even after restoration changes the current prepared case.
+
+```powershell
+node .\apps\cli\bin\context-overflow.js review start --case "blob:sha256:<case digest>"
+node .\apps\cli\bin\context-overflow.js review inspect --case "blob:sha256:<case digest>" --json
+node .\apps\cli\bin\context-overflow.js review inspect --case "blob:sha256:<case digest>" --section evidence --offset 0 --limit 25
+node .\apps\cli\bin\context-overflow.js review text --case "blob:sha256:<case digest>" --view original --source tests
+node .\apps\cli\bin\context-overflow.js review text --case "blob:sha256:<case digest>" --view prepared
+node .\apps\cli\bin\context-overflow.js review inspect --case "blob:sha256:<case digest>" --section transformations
+node .\apps\cli\bin\context-overflow.js review text --case "blob:sha256:<case digest>" --view omission --omission transform-1
+node .\apps\cli\bin\context-overflow.js review restore --case "blob:sha256:<case digest>" --omission transform-1
+node .\apps\cli\bin\context-overflow.js review approve --case "blob:sha256:<case digest>"
+node .\apps\cli\bin\context-overflow.js review reject --case "blob:sha256:<case digest>"
+```
+
+Ledger sections are `evidence`, `transformations`, `warnings`, `mappings`,
+`retrieval`, and `restorations`; `--source <id>` filters a section. Text views are
+`original`, `prepared`, `omission`, and `evidence`; use `--evidence <occurrence-id>`
+for the last. Original requires a source ID; prepared without a source is the
+complete counted payload. Follow `nextOffset` for subsequent text pages rather
+than guessing an offset that might split a Unicode scalar.
+
+`review retrieve --case ... --handle <blob>` (or `--omission <transformation-id>`,
+or `--evidence <occurrence-id>`) writes exact UTF-8 bytes without an extra newline.
+The review route refuses raw retrieval into a terminal because untrusted ANSI
+controls can spoof output; redirect through a byte-preserving tool instead.
+`review text` escapes controls for safe display, with exact lengths/ranges/hashes
+still describing the original bytes. Raw JSON is explicitly requested with
+`--json` for summaries/text/decisions and may contain sensitive content. The older
+`retrieve` byte contract is unchanged.
+
+Approval requires real interactive stdin and stderr, displays the complete
+identity/count/readiness summary, and requires typing the shown
+`APPROVE <payload suffix> r<revision>` phrase. Piped answers, `--yes`,
+noninteractive approval and an editable `approved: true` flag are not supported.
+The exact full binding is rechecked after input; a concurrent change cannot use
+the old confirmation. Reject is an explicit command and never hands off anything.
+
+`review reprepare --case ...` replays the same root, preserving restoration
+choices but invalidating approval even if every payload byte stays identical.
+`review revoke --case ...` invalidates the review until an explicit new start.
+Mutating CLI routes accept optional `--revision <n>` to reject stale scripted
+selectors. These commands do not invoke a coding agent.
+
+### Reusable review and approval boundary
+
+`@context-overflow/review` is UI-independent. Its principal APIs are:
+
+| API | Contract |
+| --- | --- |
+| `startReview(store, independentlyExpectedAnchor)` | Explicitly supersede the store's active review; preserve current restoration history when reopening the same anchor; return a freshly validated pending review |
+| `inspectReceipt(store, anchor)` | Read-only bounded `ReceiptSummary`: identity, counts, sources, warnings/readiness and decision state; no original/manifest dump |
+| `receiptPage(store, anchor, binding, request)` | Read-only paginated evidence metadata, transformations, warnings, mappings, retrieval counts or restoration history |
+| `reviewText(store, anchor, binding, request)` | Read-only scalar-safe text page with full-view length/hash and byte/character offsets |
+| `retrieveReviewContent(store, anchor, binding, target)` | Read-only exact original, omission or protected-occurrence bytes after complete validation |
+| `restoreReview(store, anchor, binding, transformationId)` | Revoke first, restore one exact occurrence into a new root/case, validate again, and require a fresh decision |
+| `reprepareReview(store, anchor, binding)` / `revokeReview(...)` | Explicit supersession/revocation; no retained approval on a failed replacement |
+| `consumeApprovedReview(store, anchor, expectedBinding, decisionId)` | Read-only revalidation of the current user-issued decision; return a frozen approval binding and exactly `preparedText`, not diagnostics |
+
+`createReceiptSummary(validatedReview)` and `formatReceipt(summary)` create the
+bounded human-facing receipt. `ReceiptSummary`, `ReceiptPage`, `TextPage`,
+`ReviewBinding` and request schemas are exported. The older foundation
+`ContextReceipt` remains a general schema; these paginated review projections
+avoid constructing/sending a single enormous receipt with all raw occurrences.
+
+`ReviewBinding` includes the independently selected anchor, current case handle,
+canonical **complete package digest**, exact **rendered payload digest**, a random
+review generation, monotonic revision, and preparation epochs for both anchor and
+current case. There is one current state, not a list of approvals from which a
+consumer may choose an older success. Readiness/integrity never imply approval.
+The authoritative backend refuses approval for `needs-evidence`, `blocked` or
+invalid packages even if a caller bypasses disabled controls.
+
+Explicit changes first match the journal/anchor/binding and atomically invalidate
+the prior decision, before any package/blob read. A transient read failure during
+restore, reprepare or rejection therefore cannot revive an old approval after I/O
+recovers. The local CLI uses journal-only `readInteractiveBinding` for those
+deliberate mutations; that helper is not package validation or approval clearance.
+Successful decisions publish a second revision, retaining the displayed subject
+and recording the exact prior `reviewedRevision`.
+
+The granting function, `recordUserDecision`, is deliberately **not exported from
+the machine-facing main entry point**. The `@context-overflow/review/interactive`
+subpath is only for the trusted local click/TTY adapters (and synthetic tests).
+Future #6 MCP/plugin/machine routes must **only inspect or verify/consume a
+user-issued decision** and must not call this adapter or manufacture a TTY to
+self-approve. They must keep the anchor and expected binding outside editable
+package data and call `consumeApprovedReview` immediately before consumption.
+It returns an immutable string payload and frozen decision metadata; no agent
+invocation or hidden handoff occurs in this issue.
+
+This is an honest **trusted-local-user boundary**, not a cryptographic proof of
+human presence against a process controlling that user's disk/browser/terminal.
+The store is not encrypted or redacted. A same-user process that can edit the
+trusted journal, roll it back, or invoke local user adapters is outside that
+boundary. Do not publish stores, approval metadata or secret-bearing snapshots.
+Read-only failures do not mutate the journal and never return an old successful
+snapshot; explicit reopen/reprepare/restore invalidates before replacement work.
+Out-of-band edits to packages/blobs fail independent integrity/digest checks;
+supported input changes must go through new preparation and explicit review.
+
+### Restoration roots and durable review journals
+
+Unrestored roots retain the exact schema-version-1 serialization and hashes from
+#4. No default field is inserted into saved roots. A restored root explicitly uses
+schema version **2**, the same `reversible-v1` method, original intake/options/
+tokenizer and an ordered `restorations` list. Each choice records its parent case,
+transformation ID, exact source/range and omitted-byte handle. At creation the
+choice must resolve to an actual omission of the independently validated parent.
+Reload verifies retention bounds/hashes and replays the policy against the pinned
+root, with the full canonical evidence/store/provenance validation unchanged.
+The immutable history does not require loading every ancestral package on each
+page view. Existing originals, cases and old retrieval handles remain loadable.
+There are at most 4,096 nonoverlapping retained choices.
+
+`restoreOmission` and `reprepareContext` are also available from the reducer as
+low-level validated preparation operations. User-facing restoration/re-preparation
+must use the review wrappers so pending decisions are revoked coherently.
+
+`ReviewStore` extends `ContentStore` with `readJournal` and compare-and-append
+`appendJournal`. `FileSystemStore` implements it using the same checked private
+directories, ordinary-file reads and atomic exclusive hard-link publication as
+the content store. Its `putPackage` advances the preparation journal **before**
+publication, including identical re-publication. A content-only adapter is not an
+approval authority; a custom `ReviewStore` must honor this epoch contract.
+
+```text
+.context-overflow/
+  journals/
+    preparation-<case digest>/000001.json
+    review-<fixed active-review namespace digest>/000001.json
+```
+
+Journals are initialized lazily by explicit writes; old cases without them load
+unchanged. Each record is bounded to 8 KiB and each journal to 16,384 revisions.
+A full journal fails closed: archive the trusted store and use a new dedicated
+store, rather than resetting counters. Concurrent writers compete for exactly one
+next immutable filename; stale writes fail. Missing intermediate revisions,
+partial/noncanonical records, unsafe paths and corrupt heads do not fall back to
+an earlier approval. Interrupted replacement operations leave an invalidated
+review, requiring explicit recovery. Temporary crash-left files are not decisions.
+The existing Windows 8.3 alias, private-directory, ACL and same-user active-race/
+power-loss limitations described above also apply to journal storage.
+
+### Local HTTP, rendering and resource limits
+
+The server is pinned to one trusted store and anchor chosen through the CLI.
+HTTP never accepts filesystem paths or store selectors. It enforces the exact
+loopback Host and Origin, rejects proxy/rebinding aliases and cross-site requests,
+requires a random process-local CSRF token for every POST, accepts strict bounded
+canonical JSON and sets no permissive CORS headers. GET serves only fixed built
+assets and a content-free bootstrap token; it cannot mutate a review. Data and
+decisions use same-origin POSTs with selectors in bodies, not URLs.
+
+`Cache-Control: no-store`, no-referrer, restrictive CSP, anti-framing and
+same-origin resource policies protect the local UI. There are no remote fonts,
+analytics, model calls or services, and no raw content is logged as telemetry.
+Sources/code are rendered only as inert React text; ANSI and bidi control
+characters are escaped in display. This is not secret redaction: explicit source
+views and exact local downloads still contain the user's bytes.
+
+| Preview bound | Value |
+| --- | --- |
+| Ledger page | 25 by default, at most 100 metadata rows |
+| Text page | 8,192 UTF-16 units by default, at most 16,384; scalar-safe endpoints |
+| JSON request / response | 8 KiB / 256 KiB; oversize pages fail with a smaller-page instruction |
+| Concurrent API validation requests | At most 4; additional requests receive actionable 429 errors |
+| Exact download | Explicitly selected source/omission/occurrence only; existing source bounds apply |
+
+Full originals, 65,536-span ledgers and 128 MiB diagnostics are never sent by
+default. Native backend/CLI tests exercise the shared workflow and adversarial
+inputs. Browser E2E authoring/execution, when available, belongs to the required
+app-testing specialist rather than handwritten Playwright tests.
+
 ## Compatible single-artifact command
 
 Windows PowerShell:
@@ -696,9 +926,11 @@ cannot retroactively remove raw data already in a conversation.
 | `packages/core` | Zod contracts including intake/extraction/preparation, shared limits, strict UTF-8 decoding, SHA-256, indexed source ranges/physical lines, occurrence identity, ledger provenance validation and token-count adapters |
 | `packages/classifiers` | Pure deterministic artifact-family and request-only intent rules; no source rewriting or action authorization |
 | `packages/evidence` | Pure deterministic protected-occurrence extraction, bounded ledger construction, independent intent priorities and explicit uncertainty; no reduction or execution |
-| `packages/reducer` | Pure deterministic reduction/rendering, independent canonical occurrence and whole-pipeline validation, readiness, and reusable async preparation/retrieval over the store interface |
-| `packages/retrieval` | Private exact-byte content-addressed storage, atomic publication, bounded verified reads, path safety and durable case records |
-| `apps/cli` | Ordered file/stdin/paste reading, shared intake/extraction/preparation/retrieval orchestration, errors/limits and explicit payload versus local diagnostics; compatible single-file command |
+| `packages/reducer` | Deterministic reduction/retention replay, independent whole-pipeline validation, readiness, preparation/retrieval and exact-omission restoration |
+| `packages/retrieval` | Private exact-byte storage, atomic publication/CAS journals, verified reads, path safety and durable preparation epochs |
+| `packages/review` | Bounded receipt/provenance views, durable review state, restoration/re-preparation/revocation and exact user-issued approval consumption |
+| `apps/preview` | Loopback-only protected local server and accessible React/Vite inspection/restoration/approval UI |
+| `apps/cli` | Existing intake/preparation/retrieval, compatible single-file command, full review fallback and interactive approval; local preview startup |
 | `tests` | Independent occurrence/byte reconstruction oracles, tampering, path safety, dense/adversarial bounds, full-payload measurements, and actual executable/stdin/restart/golden tests |
 | `fixtures/foundation` | Synthetic input and deterministic expected artifact output |
 | `fixtures/intake` | Synthetic examples for every advertised family, mixed/unknown input, and expected multi-source intake output |
@@ -707,8 +939,7 @@ cannot retroactively remove raw data already in a conversation.
 | `.github/workflows/ci.yml` | Clean install, build, typecheck, tests, and artifact/intake/extraction/preparation CLI smoke commands on Windows/Linux |
 
 Future boundaries are intentionally **not empty scaffold directories**:
-`packages/eval` (paired quality evaluation),
-`apps/preview` (receipt/approval UI), and `plugin` (self-contained Copilot/Agency
+`packages/eval` (paired quality evaluation) and `plugin` (self-contained Copilot/Agency
 integration). Introduce them only when their sequential issue is implemented.
 
 ## Contract and source semantics
@@ -736,7 +967,8 @@ validation issues. Errors identify the failed field without printing source text
 assessment, user approval, durable retrieval, or an evaluation result.** It checks
 shape and local consistency. The preparation pipeline now checks independently
 anchored occurrence coverage, stored bytes and transformation provenance; immutable
-approval and actual model measurements remain later stages. `ready` in a standalone
+approval additionally requires the durable review workflow; actual model measurements
+remain a later stage. `ready` in a standalone
 schema is just a declared variant, not handoff authorization. Prefer `unvalidated`
 for manually constructed foundation packages. Synthetic contract tests do not
 constitute model evaluations.
@@ -807,8 +1039,9 @@ The P0 sequence is foundation (#1), ingestion/classification (#2), protected
 evidence/provenance (#3), reversible reduction/validation (#4), receipt/approval
 (#5), Copilot/Agency MCP/handoff (#6), paired evaluation/guidance (#7), then
 repeatable MVP demonstration (#8). Foundation, ingestion/classification, and
-protected extraction/provenance and reversible reduction/validation are
-implemented here. Receipt/approval and later steps are still separate work.
+protected extraction/provenance, reversible reduction/validation and local
+receipt/restoration/approval are implemented here. MCP/handoff and subsequent steps
+remain separate work.
 
 #9 and #10 are deferred roadmap trackers requiring successful MVP completion
 **and explicit reprioritization/new scope**. There are no remote connectors,

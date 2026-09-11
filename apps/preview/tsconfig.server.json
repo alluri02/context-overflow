@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "rootDir": "src/server",
+    "outDir": "dist/server"
+  },
+  "references": [
+    { "path": "../../packages/core" },
+    { "path": "../../packages/reducer" },
+    { "path": "../../packages/retrieval" },
+    { "path": "../../packages/review" }
+  ],
+  "include": ["src/server/**/*.ts"]
+}
