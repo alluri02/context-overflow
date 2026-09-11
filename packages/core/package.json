@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./guidance": {
+      "types": "./dist/guidance.d.ts",
+      "import": "./dist/guidance.js"
     }
   },
   "files": [

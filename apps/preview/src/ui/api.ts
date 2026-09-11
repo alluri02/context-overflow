@@ -2,6 +2,7 @@ import type {
   LedgerRow, PageRequest, ReceiptPage, ReceiptSummary, ReviewBinding,
   ReviewRetrievalTarget, TextPage, TextRequest,
 } from "@context-overflow/review";
+import { ModelGuidanceSchema, recommendModelTier } from "@context-overflow/core/guidance";
 
 type JsonRecord = Record<string, unknown>;
 type Route = "/api/receipt" | "/api/page" | "/api/text" | "/api/retrieve"
@@ -149,6 +150,7 @@ function assertSummaryShape(value: unknown): asserts value is ReceiptSummary {
   assert(value.readiness.status === "ready"
     || (["unvalidated", "needs-evidence", "blocked"].includes(String(value.readiness.status))
       && arrayOf(value.readiness.reasons, text) && value.readiness.reasons.length > 0));
+  assert(ModelGuidanceSchema.safeParse(value.guidance).success);
   assert(tokenChange(value.tokenChange) && byteCounts(value.original) && byteCounts(value.prepared));
   assert(record(value.counts));
   const counts = value.counts;
@@ -178,6 +180,11 @@ export function parseSummary(value: unknown): ReceiptSummary {
     && Object.values(summary.warningCounts).reduce((sum, count) => sum + count, 0) === summary.counts.warnings
     && summary.sources.reduce((sum, source) => sum + source.utf8Bytes, 0) === summary.original.utf8Bytes
     && summary.sources.reduce((sum, source) => sum + source.utf16Units, 0) === summary.original.utf16Units);
+  assert(JSON.stringify(ModelGuidanceSchema.parse(summary.guidance)) === JSON.stringify(recommendModelTier({
+    integrity: "validated", readiness: summary.readiness, sourceTypes: summary.sources.map((source) => source.type),
+    evidenceCount: summary.counts.evidence, estimatedContextTokens: summary.tokenChange.after.count,
+    intent: summary.guidance.inputs.intent,
+  })));
   return summary;
 }
 

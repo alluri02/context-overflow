@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   ArtifactTypeSchema, ContextWarningSchema, EvidenceCoverageSchema, EvidencePrioritySchema,
   EvidenceSpanSchema, HashSchema, IdentifierSchema, INTAKE_LIMITS, IntakeRequestSchema, IntentSchema,
-  PREPARATION_LIMITS, ReductionOptionsSchema, RestorationChoiceSchema, RetrievalHandleSchema,
+  ModelGuidanceSchema, PREPARATION_LIMITS, ReductionOptionsSchema, RestorationChoiceSchema, RetrievalHandleSchema,
   SourceMappingSchema, SourceRangeSchema, TextSchema, TokenChangeSchema, TransformationRecordSchema,
 } from "@context-overflow/core";
 import {
@@ -61,6 +61,7 @@ export const ReceiptSchema = z.strictObject({
   status: z.enum(["pending", "approved", "rejected"]),
   decision: DecisionSchema.nullable(),
   readiness: z.enum(["unvalidated", "ready", "needs-evidence", "blocked"]),
+  guidance: ModelGuidanceSchema,
   tokenChange: TokenChangeSchema,
   original: z.strictObject({ utf8Bytes: Count, utf16Units: Count }),
   prepared: z.strictObject({
@@ -82,7 +83,7 @@ export const ReceiptSchema = z.strictObject({
 export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptSchema> {
   return ReceiptSchema.parse({
     kind: "context-overflow-receipt", binding: receipt.binding, status: receipt.status, decision: receipt.decision,
-    readiness: receipt.readiness.status, tokenChange: receipt.tokenChange,
+    readiness: receipt.readiness.status, guidance: receipt.guidance, tokenChange: receipt.tokenChange,
     original: receipt.original, prepared: receipt.prepared, counts: receipt.counts, warningCounts: receipt.warningCounts,
     sources: receipt.sources.map(({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount }) =>
       ({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount })),

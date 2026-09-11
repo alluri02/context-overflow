@@ -22,6 +22,9 @@ test("receipt summary is bounded and truthful; ledgers and exact source/payload/
   assert.equal(summary.status, "pending");
   assert.equal(summary.decision, null);
   assert.equal(summary.readiness.status, "ready");
+  assert.equal(summary.guidance.method, "evidence-first-v1");
+  assert.equal(summary.guidance.inputs.readiness, summary.readiness.status);
+  assert.equal(summary.guidance.inputs.evidenceCount, summary.counts.evidence);
   assert.equal(summary.binding.packageDigest, hashText(JSON.stringify(preparation.document)));
   assert.equal(summary.binding.payloadDigest, hashText(preparation.document.context.preparedText));
   assert.deepEqual(summary.tokenChange, preparation.document.tokenChange);
@@ -29,6 +32,7 @@ test("receipt summary is bounded and truthful; ledgers and exact source/payload/
   assert.ok(summary.counts.storedEvidence > 0);
   assert.ok(Buffer.byteLength(JSON.stringify(summary)) < 8_192);
   assert.match(formatReceipt(summary), /estimate.*model family unspecified/);
+  assert.match(formatReceipt(summary), /Guidance: Auto/);
   const pages = await Promise.all(["evidence", "transformations", "warnings", "mappings", "retrieval", "restorations"].map(async (section) => {
     if (section !== "evidence" && section !== "transformations" && section !== "warnings" && section !== "mappings" && section !== "retrieval" && section !== "restorations") throw new Error("Unknown section");
     return receiptPage(store, anchor, review.binding, { section, offset: 0, limit: 2 });
