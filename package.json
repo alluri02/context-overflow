@@ -18,6 +18,7 @@
     "packages/retrieval",
     "packages/reducer",
     "packages/review",
+    "packages/eval",
     "apps/preview",
     "apps/cli",
     "apps/plugin"
@@ -27,7 +28,8 @@
     "bundle": "node scripts/bundle.mjs",
     "typecheck": "tsc -b && tsc -p tests/tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.ts",
-    "cli": "node apps/cli/bin/context-overflow.js"
+    "cli": "node apps/cli/bin/context-overflow.js",
+    "eval": "node apps/cli/bin/context-overflow.js eval"
   },
   "devDependencies": {
     "@types/node": "24.13.3",
