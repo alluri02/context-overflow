@@ -1,0 +1,321 @@
+# Local Copilot / Agency plugin
+
+This is a private, local **built-artifact** integration. It wraps the same intake,
+classifiers, evidence, reducer, retrieval and review code as the CLI. There is no
+hosted service, marketplace registration, release publication or automatic
+target-code editing.
+
+**It cannot remove originals already pasted/read into the host conversation.**
+Select local files before the host reads them. Private inspection stays in the
+loopback preview or real CLI. Handoff creates a separate Copilot conversation,
+not a continuation/compaction of the original assistant conversation.
+
+## Build and install the artifact, not the source folder
+
+Prerequisites: Node **24.13.1+ in the 24.x line** and npm **11.8+ in the 11.x line**
+for building; Node 24 plus the selected installed host for runtime. Run:
+
+```powershell
+npm ci
+npm run build
+```
+
+The complete distributable is `dist\context-overflow`. Copy **that entire
+directory**, including `runtime`, `client`, manifests, skill and license notices,
+to an ordinary owner-controlled directory, for example `C:\tools\context-overflow`.
+It needs neither checkout sources nor `node_modules` nor an npm install at first
+tool call. CI also uploads this directory as a private workflow artifact.
+Do not install `OWNER/REPO`, the repository root or a remote repository subpath:
+those source paths do not contain the built `runtime` files.
+
+Direct Copilot:
+
+```powershell
+$env:CONTEXT_OVERFLOW_CONFIG = 'C:\work\context-config.json'
+copilot --no-auto-update plugin install 'C:\tools\context-overflow'
+copilot --no-auto-update plugins list --kind mcp --kind skill --scope plugin --json
+```
+
+For an uncached local development load, use
+`copilot --no-auto-update --plugin-dir 'C:\tools\context-overflow'`.
+After rebuilding, explicitly reinstall the local artifact or use `--plugin-dir`;
+do not assume an installed cached copy updates itself.
+Copilot 1.0.81-14 accepts local installs but prints a deprecation warning: future
+versions may require marketplace installation. This document does not promise
+future local-install support or authorize marketplace publication.
+
+Agency Copilot uses the same artifact:
+
+```powershell
+$env:CONTEXT_OVERFLOW_CONFIG = 'C:\work\context-config.json'
+agency --no-aec plugin install 'local:C:\tools\context-overflow' --engine copilot --cache-policy skip --fetch-mode foreground --update-check-ttl 0
+agency --no-aec plugin list --engine copilot
+```
+
+Alternatively, explicitly load it with
+`agency copilot --plugin 'local:C:\tools\context-overflow'`.
+Agency's `local:` form uses the directory directly. Normal outer-host permissions,
+authentication and enterprise policies still apply. The plugin never grants
+`--allow-all-tools`. Installing/configuring a user's real host is a user-driven
+step; automated smoke installs use isolated disposable host homes only.
+
+On Linux use native absolute paths and the same commands, for example
+`export CONTEXT_OVERFLOW_CONFIG=/home/me/context/config.json` and
+`copilot --no-auto-update plugin install /home/me/tools/context-overflow`.
+Windows and Linux are the supported/tested bundle platforms; macOS is not claimed.
+
+## Owner-selected files and stable writable state
+
+Create an ordinary directory for the configuration and an existing ordinary
+parent for the store. The example below is illustrative; replace its paths.
+Configuration is bounded to 32 KiB, read once at MCP startup, and never edited by
+a tool:
+
+```json
+{
+  "schemaVersion": 1,
+  "workspace": "C:\\work\\diagnostics",
+  "store": "C:\\work\\context-state\\case-a",
+  "sources": [
+    { "id": "build", "path": "build.log" },
+    { "id": "tests", "path": "test-output.tap" }
+  ],
+  "allowContentTools": false
+}
+```
+
+The environment variable above is an **application-defined configuration
+selector**, not a host interpolation variable. Export it before launching the
+host; the MCP child reads it directly. There is deliberately no inferred CWD,
+workspace, source, case store, executable or model default. Missing configuration
+fails with setup guidance. Host/root changes therefore do not silently relocate
+or lose cases.
+
+The allowlist maps user-chosen IDs to relative files under the pinned workspace.
+Tools accept IDs, not arbitrary paths, URLs, globs or commands. Absolute,
+traversing, redirected/junction/symlink and special-file source paths are refused.
+Opened file identity, size and timestamps are checked around the bounded read.
+Byte limits and UTF-8/source identity rules are shared with the CLI. MCP source
+locators preserve the exact configured relative path.
+
+The store must be a dedicated ordinary local directory **outside the installed
+plugin tree**, with an existing parent. It is created only by explicit preparation,
+not by receipt/status queries. Existing store path/CAS/digest checks are unchanged.
+Keep its private permissions/ACLs; original snapshots and approvals are not
+encrypted or redacted. The boundary assumes an owner-controlled local filesystem,
+not a malicious same-user process that replaces files, rewrites approval journals,
+automates human adapters or rolls back the whole store.
+
+**One active review per store.** Prepare/open/reopen supersede prior approval;
+restore/reprepare require a new decision, even for identical bytes. Use separate
+configurations/stores for independent concurrent cases. Restarting the MCP server
+and reading a saved anchor are read-only. Closing its preview is not revocation.
+Starting another preview is an explicit new review.
+
+## Skill, receipt and real approval
+
+Ask the loaded `prepare-context` skill to prepare selected source IDs for the
+separate task. Preparation returns only receipt metadata; it does not return the
+full payload, originals, source paths, root or diagnostic document.
+
+| Tool | Boundary |
+| --- | --- |
+| `context_sources` | List configured IDs/capabilities without reading content or creating state |
+| `context_prepare` | Explicit shared preparation plus a new pending review |
+| `context_open_review` | Explicit new/reopened loopback preview; returns URL and new receipt, never approval |
+| `context_receipt` | Read-only current bounded receipt, binding and user decision |
+| `context_inspect` | Read-only paginated evidence/provenance/omission/warning metadata |
+| `context_retrieve` | Opt-in, explicitly selected bounded content page; disabled by default |
+| `context_restore` | Restore an exact omitted transformation; new case/review, fresh decision required |
+| `context_reprepare` | Retain restoration choices while invalidating prior approval |
+| `context_revoke` | Explicit invalidation; cannot retract an in-flight transmitted prompt |
+| `context_handoff` | Verify the human decision and send only approved context to a fresh tool-denied session |
+
+Open the exact returned `http://127.0.0.1:<port>` URL yourself. Inspect sources,
+evidence, omissions, framing, counts and warnings; restore if needed; click
+**Approve** only for the desired current payload. Existing Host/Origin/CSRF,
+loopback, safe-rendering and readiness protections apply unchanged to packaged
+assets. There is no MCP approve tool, `--yes`, writable approval flag or automated
+browser approval. An agent opening the URL is not a human decision.
+
+After the user decides, `context_receipt` obtains the current binding without
+resetting it. Handoff requires the independently saved anchor, complete current
+binding and decision ID. `consumeApprovedReview` checks readiness, case/package/
+payload digests, both preparation epochs, generation/revision and the real journal
+decision before provider startup and again immediately before the send boundary.
+Only its frozen `preparedText` is sent, byte-for-byte; no originals, roots,
+diagnostics, history, attachments or caller-added prompt are appended.
+
+Content retrieval is deliberately separate. Setting `allowContentTools: true`
+and restarting explicitly authorizes reading selected pages **into the outer
+assistant conversation**, not approval to hand off originals. Use private
+preview/CLI inspection instead if those bytes should stay out of that conversation.
+`display-escaped` output escapes terminal/bidi controls; `base64` pages preserve
+exact UTF-8 bytes. Ranges/hashes/lengths describe exact original content; follow
+`nextOffset` for scalar-safe pagination.
+
+## Explicit fresh Copilot handoff
+
+Add this optional section to the owner-controlled configuration, using the
+**actual installed Copilot native executable**, not `agency`, PowerShell or an
+npm `.cmd`/`.ps1` shim. A genuine Node `.js` CLI entry is also supported.
+
+```json
+{
+  "copilot": {
+    "cliPath": "C:\\tools\\copilot\\copilot.exe",
+    "model": "gpt-5.4",
+    "timeoutMs": 120000
+  }
+}
+```
+
+This is a partial example to add to the earlier object, not a complete config.
+Choose a concrete model your account supports; `"auto"` is rejected. No model,
+provider or executable can be supplied through tool arguments. A missing section
+leaves preparation/review usable and handoff explicitly unavailable.
+
+The adapter uses pinned **`@github/copilot-sdk` 1.0.13**, protocol **3**, through a
+private SDK worker and a newly spawned stdio Copilot process. It uses
+`CopilotClient({mode:"empty"})`, a new `createSession` (never resume/join), new
+empty working/home/cache directories, replacement static system instructions,
+disabled repository/config/instruction discovery, file hooks, skills, plugins,
+MCP servers, memory, session-store retrieval, remote sessions and host git
+operations. It supplies an empty tool allowlist, source-qualified exclusions and
+an always-reject permission handler.
+
+Before requesting any approved bytes, it requires the runtime to acknowledge
+zero installed plugin hooks, the exact selected model, and an initialized empty
+current tool set. Unsupported RPCs, unknown tool sets or model differences fail
+closed. Tool attempts, unexpected model changes, additional assistant turns and
+provider errors abort rather than become successful results. It does not execute
+target-code-changing tools. This is provider-enforced capability isolation, not
+an OS sandbox or a cryptographic guarantee against the trusted installed host.
+
+**Authentication limitation:** SDK empty mode disables the shared Copilot
+keychain. This integration requires the CLI's documented **`gh` authentication
+fallback** and verifies `authType: "gh-cli"`. Authenticate `gh` yourself using its
+supported login flow and confirm Copilot entitlement/model access. The worker
+preserves OS/gh configuration *locations* but never reads, copies or logs token/
+keychain/config credential contents. It drops token/provider overrides,
+`NODE_OPTIONS`, old Copilot paths, outer Agency environment and this plugin's
+configuration from the inner runtime. Keychain-only or Agency-only sign-in is
+not claimed to survive this strict isolation. Authentication failure never falls
+back to the original home or another provider. Managed policies are not disabled
+or overridden.
+
+The full-operation deadline covers startup, preflight, approval consumption,
+send and response. Cancellation propagates from MCP/CLI, requests abort and
+force-stops only the SDK-owned runtime, with a bounded worker cleanup interval.
+Temporary per-call state is removed after shutdown. A crash/power loss can leave
+private temporary state; there is no universal secure-erasure claim. Cancellation
+cannot unsend already authorized bytes. Completed local mutations are not
+transactionally rolled back on cancellation.
+
+The application issues one send and performs no automatic retries or model
+fallback. Native provider transport behavior is not a metering guarantee; no
+claim of an exact premium-request count is made. Returned text is the complete
+bounded assistant-message text (separated by blank lines when chunked), not hidden
+reasoning or raw diagnostic events. Provider text and streaming output are
+bounded to 64 KiB. Oversize/error outputs fail, never truncate into success. Raw
+SDK/CLI stdout/stderr stays inside the worker; no sensitive diagnostics are
+forwarded. Receipt token counts remain explicitly labeled byte estimates, not
+actual provider usage.
+
+## Original CLI fallback
+
+All original commands remain in the self-contained `runtime\cli.mjs`:
+
+```powershell
+node 'C:\tools\context-overflow\runtime\cli.mjs' --help
+node 'C:\tools\context-overflow\runtime\cli.mjs' prep --store 'C:\work\context-state\case-a' --intent diagnose --source-id build 'C:\work\diagnostics\build.log'
+node 'C:\tools\context-overflow\runtime\cli.mjs' preview --store 'C:\work\context-state\case-a' --case 'blob:sha256:<saved-anchor>'
+```
+
+Save the anchor independently. The CLI's existing `review approve` requires real
+interactive stdin/stderr and the exact typed phrase; piped answers and `--yes`
+are refused. After a real decision, save the current bounded JSON receipt:
+
+```powershell
+node 'C:\tools\context-overflow\runtime\cli.mjs' review inspect --store 'C:\work\context-state\case-a' --case 'blob:sha256:<saved-anchor>' --json > 'C:\work\approved-receipt.json'
+node 'C:\tools\context-overflow\runtime\cli.mjs' handoff --config 'C:\work\context-config.json' --anchor 'blob:sha256:<saved-anchor>' --receipt 'C:\work\approved-receipt.json'
+```
+
+Use a UTF-8-preserving shell (PowerShell 7.4+ for native redirection). The saved
+receipt is an expected binding, **not** an authorization token by itself: editing
+it cannot manufacture a journal decision. `handoff` accepts no extra prompt,
+automatic approval or shell interpolation. CLI `ingest`, `extract`, `prep --json`
+and exact retrieval retain their original local raw-output contracts; do not
+dump those into an assistant conversation as a plugin shortcut.
+
+## Bounds, compatibility and distribution decisions
+
+Source bounds remain 1 MiB/source, 4 MiB combined, 32 sources. MCP arguments are
+at most 32 KiB, stdio buffering 64 KiB, encoded results 256 KiB, ledger pages
+25/default and 100/maximum, text pages 8192/default and 16384/maximum UTF-16 units.
+One tool operation runs at a time; additional calls get an explicit busy error,
+not an unbounded queue. Original prepared payloads up to 8 MiB use worker IPC and
+SDK stdio, never process command-line arguments.
+
+This intentionally uses the **legacy shared plugin format**: root `plugin.json`
+with `skills`/`mcpServers`, root `.mcp.json`, and root `agency.json` with
+`engines: ["copilot"]`. The exact Agent Plugins 1.0 `$schema` URL is intentionally
+absent. Opting into 1.0 would require its closed manifest, root `mcp.json`, fixed
+layout and client-specific agent locations; mixing that schema with these legacy
+fields would be wrong. `${PLUGIN_ROOT}` is the shared legacy launcher variable;
+`${PLUGIN_DATA}` is not assumed. There is no duplicate plugin manifest or
+`.claude-plugin` directory and no claim of Claude support.
+
+Host research observed Copilot **1.0.81-14** and Agency **2026.9.8.3** on Windows
+ARM64. The SDK's reference bundled runtime is **1.0.83**; installed-runtime
+compatibility is determined by the fail-closed preflight, not npm package metadata
+or a version guess. Host loader smoke checks are separate from model inference.
+An isolated direct Copilot install discovered this MCP and skill as enabled.
+Agency's `copilot --plugin local:<bundle> -- plugin list` recognized the same
+artifact. In this Copilot version, plural `plugins list` omits ephemeral
+`--plugin-dir` components; use the installed route for component discovery and
+singular `plugin list` to check an ephemeral plugin load.
+
+One explicitly authorized **non-inference** installed-host preflight also
+completed SDK connect/builtin-plugin registration, existing gh-cli auth status,
+fresh empty session creation, tool initialization, and an exactly empty
+model-visible tool set. Its configured plugin server's live MCP `tools/list`
+returned all ten tools, proving native `${PLUGIN_ROOT}` resolution and bundled
+server startup. No prompt was sent, no tool invoked, and no approval created;
+the owned process/session/configuration were cleaned up. This does not establish
+model entitlement, availability or inference quality.
+No live paid inference/evaluation or automated human-approval flow is part of
+this implementation's tests; deterministic provider fixtures are clearly labeled.
+Authenticated end-to-end model execution is not claimed.
+
+The bundle contains JavaScript SDK code, **not** a redistributed Copilot engine.
+Unused native FFI transport is explicitly replaced at build time by a throwing
+unsupported-transport module; only explicit stdio is supported. All retained
+third-party licenses are included in `THIRD_PARTY_NOTICES.txt`, including the
+SDK MIT notice omitted from its npm archive. The original project `LICENSE`
+is unchanged. Build-time SDK optional runtime/native packages are not runtime
+prerequisites of this stdio-only artifact.
+
+TypeScript remains strict for application code. Only the separately compiled
+SDK worker uses `skipLibCheck` for upstream SDK 1.0.13 / vscode-jsonrpc 8.2.1
+declaration incompatibilities with TypeScript 7 (`SessionDeletedEvent` optional
+metadata and disposable `MapIterator` returns). The worker's own code is still
+typechecked against the real SDK; core, MCP, CLI and tests retain declaration
+checking. No runtime schema validation is disabled.
+
+Agency marketplace distribution is a **later explicit decision** requiring
+contributor access and scans. `agency.json` is optional locally and required for
+Agency marketplace distribution. A future playground submission would add
+`plugins/context-overflow`; generated marketplace manifests are not hand-edited.
+No marketplace PR, release, public publication or external-source redirect is
+created here.
+
+References:
+
+- [Copilot plugin reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference)
+- [Creating Copilot plugins](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/plugins-creating)
+- [Agency plugin authoring](https://eng.ms/docs/coreai/devdiv/one-engineering-system-1es/1es-jacekcz/startrightgitops/agency/tools/plugins/creating-plugins.html)
+- [SDK 1.0.13 source](https://github.com/github/copilot-sdk/tree/f13e4a2cc7e4e220974d2333142234e162a3252e)
+
+The Agency web page required access during research; the corresponding installed
+Agency documentation and implementation were inspected instead.

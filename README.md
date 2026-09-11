@@ -7,7 +7,7 @@ smaller, evidence-preserving troubleshooting context **before** a coding agent
 reasons over it. Diagnostic quality, exact provenance, and reversible omissions
 take priority over token savings.
 
-## Current status: local context receipt and explicit approval
+## Current status: local plugin and explicitly approved handoff
 
 This repository currently provides a strict TypeScript workspace, runtime
 contracts, exact-source/range/hash utilities, a replaceable token-counting
@@ -26,11 +26,18 @@ bind to exact case/package/payload identity, preparation epochs and a durable re
 generation/revision. **One review is active per trusted local store.** Starting
 another review supersedes the previous one; merely refreshing/inspecting does not.
 
-MCP/plugin integration, evaluation and coding-agent invocation are **not
-implemented**. Nothing is sent to an agent, including after approval. No model
-calls, root-cause diagnosis or target-code modifications run here. The preview's
-only data access is same-origin loopback HTTP. Integrity-valid and basically ready
-do not mean evidence-complete or user-approved.
+A self-contained Copilot/Agency plugin now exposes selected-file preparation,
+bounded receipt/provenance tools and an explicit, approval-consuming **fresh
+read-only Copilot handoff**. Approval alone still sends nothing. The separate
+handoff uses only frozen approved `preparedText`, never the old conversation,
+original roots or diagnostics. Evaluation and automatic target-code edits remain
+out of scope. The preview's data access remains same-origin loopback HTTP.
+Integrity-valid and basically ready do not mean evidence-complete or user-approved.
+
+**Start with [PLUGIN.md](PLUGIN.md)** for the built artifact, local installation,
+trusted source/store configuration, real-human approval and important host/auth
+limitations. Source installation from `OWNER/REPO` is not a supported built-runtime
+route. Originals already pasted into a conversation cannot be retroactively removed.
 
 ## Setup
 
@@ -52,7 +59,9 @@ npm test
 
 `build` compiles core, classifiers, evidence, retrieval, reducer, review, the local
 server and CLI in dependency order with TypeScript project references, then bundles
-the React preview with Vite. `typecheck` checks all workspaces and the TypeScript tests;
+the React preview with Vite and creates `dist/context-overflow` with bundled Node
+runtimes, static assets, manifests, the preparation skill and license notices.
+`typecheck` checks all workspaces and the TypeScript tests;
 `test` builds and runs Node's built-in test runner. Test files use Node 24's native TypeScript stripping;
 production entry points run built JavaScript. Dependency installation does not
 download or run a project setup script.
@@ -781,12 +790,13 @@ and recording the exact prior `reviewedRevision`.
 The granting function, `recordUserDecision`, is deliberately **not exported from
 the machine-facing main entry point**. The `@context-overflow/review/interactive`
 subpath is only for the trusted local click/TTY adapters (and synthetic tests).
-Future #6 MCP/plugin/machine routes must **only inspect or verify/consume a
+MCP/plugin/machine routes **only inspect or verify/consume a
 user-issued decision** and must not call this adapter or manufacture a TTY to
 self-approve. They must keep the anchor and expected binding outside editable
 package data and call `consumeApprovedReview` immediately before consumption.
-It returns an immutable string payload and frozen decision metadata; no agent
-invocation or hidden handoff occurs in this issue.
+It returns an immutable string payload and frozen decision metadata. Consumption
+itself is read-only; only the explicit plugin/CLI handoff invokes the isolated
+Copilot adapter described in [PLUGIN.md](PLUGIN.md).
 
 This is an honest **trusted-local-user boundary**, not a cryptographic proof of
 human presence against a process controlling that user's disk/browser/terminal.
@@ -925,12 +935,15 @@ cannot retroactively remove raw data already in a conversation.
 | --- | --- |
 | `packages/core` | Zod contracts including intake/extraction/preparation, shared limits, strict UTF-8 decoding, SHA-256, indexed source ranges/physical lines, occurrence identity, ledger provenance validation and token-count adapters |
 | `packages/classifiers` | Pure deterministic artifact-family and request-only intent rules; no source rewriting or action authorization |
+| `packages/intake` | Shared bounded filesystem/stdin/text orchestration; optional pinned selected-file scope and cooperative cancellation |
 | `packages/evidence` | Pure deterministic protected-occurrence extraction, bounded ledger construction, independent intent priorities and explicit uncertainty; no reduction or execution |
 | `packages/reducer` | Deterministic reduction/retention replay, independent whole-pipeline validation, readiness, preparation/retrieval and exact-omission restoration |
 | `packages/retrieval` | Private exact-byte storage, atomic publication/CAS journals, verified reads, path safety and durable preparation epochs |
 | `packages/review` | Bounded receipt/provenance views, durable review state, restoration/re-preparation/revocation and exact user-issued approval consumption |
 | `apps/preview` | Loopback-only protected local server and accessible React/Vite inspection/restoration/approval UI |
-| `apps/cli` | Existing intake/preparation/retrieval, compatible single-file command, full review fallback and interactive approval; local preview startup |
+| `apps/cli` | Existing intake/preparation/retrieval, compatible single-file command, full review fallback and interactive approval; local preview startup and explicit approved handoff |
+| `apps/plugin` | Runtime-validated bounded MCP tools, fixed owner-selected scope, isolated SDK worker and approval-only fresh Copilot adapter |
+| `plugin.json`, `.mcp.json`, `agency.json`, `skills` | Coherent legacy Copilot/Agency manifests and preparation skill; built runtime distributed separately |
 | `tests` | Independent occurrence/byte reconstruction oracles, tampering, path safety, dense/adversarial bounds, full-payload measurements, and actual executable/stdin/restart/golden tests |
 | `fixtures/foundation` | Synthetic input and deterministic expected artifact output |
 | `fixtures/intake` | Synthetic examples for every advertised family, mixed/unknown input, and expected multi-source intake output |
@@ -939,8 +952,7 @@ cannot retroactively remove raw data already in a conversation.
 | `.github/workflows/ci.yml` | Clean install, build, typecheck, tests, and artifact/intake/extraction/preparation CLI smoke commands on Windows/Linux |
 
 Future boundaries are intentionally **not empty scaffold directories**:
-`packages/eval` (paired quality evaluation) and `plugin` (self-contained Copilot/Agency
-integration). Introduce them only when their sequential issue is implemented.
+`packages/eval` (paired quality evaluation) remains for its sequential issue.
 
 ## Contract and source semantics
 
@@ -1040,8 +1052,8 @@ evidence/provenance (#3), reversible reduction/validation (#4), receipt/approval
 (#5), Copilot/Agency MCP/handoff (#6), paired evaluation/guidance (#7), then
 repeatable MVP demonstration (#8). Foundation, ingestion/classification, and
 protected extraction/provenance, reversible reduction/validation and local
-receipt/restoration/approval are implemented here. MCP/handoff and subsequent steps
-remain separate work.
+receipt/restoration/approval plus the local Copilot/Agency MCP/approved handoff are
+implemented here. Paired evaluations and demo hardening remain separate work.
 
 #9 and #10 are deferred roadmap trackers requiring successful MVP completion
 **and explicit reprioritization/new scope**. There are no remote connectors,

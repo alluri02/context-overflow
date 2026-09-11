@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "skipLibCheck": true
+  },
+  "references": [{ "path": "./tsconfig.json" }],
+  "files": ["src/copilot-worker.ts"],
+  "include": [],
+  "exclude": []
+}

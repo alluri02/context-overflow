@@ -1,5 +1,5 @@
 export {
-  REVIEW_LIMITS, ReviewError, ReviewBindingSchema, PageRequestSchema, TextRequestSchema, ReviewSectionSchema, ReviewRetrievalTargetSchema,
+  REVIEW_LIMITS, ReviewError, ReviewBindingSchema, DecisionSchema, PageRequestSchema, TextRequestSchema, ReviewSectionSchema, ReviewRetrievalTargetSchema,
 } from "./contracts.js";
 export type { ReviewBinding, PageRequest, TextRequest, ReviewSection, UserDecision, ReviewRetrievalTarget } from "./contracts.js";
 export { startReview, restoreReview, reprepareReview, revokeReview, consumeApprovedReview } from "./workflow.js";

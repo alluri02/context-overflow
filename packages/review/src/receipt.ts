@@ -64,7 +64,7 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
     kind: "local-context-receipt", schemaVersion: 1, binding: review.binding,
     status: review.state.status, decision: review.state.decision,
     packageId: document.context.id,
-    summary: "Local, validated context for inspection. All source bytes remain retrievable. Approval is separate from readiness; nothing is sent to an agent.",
+    summary: "Local, validated context for inspection. All source bytes remain retrievable. Approval is separate from readiness and from explicit agent handoff.",
     readiness: document.context.readiness, tokenChange: document.tokenChange,
     original: {
       utf8Bytes: root.intake.sources.reduce((sum, source) => sum + source.artifact.byteLength, 0),

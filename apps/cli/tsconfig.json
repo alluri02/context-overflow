@@ -3,17 +3,20 @@
   "compilerOptions": {
     "composite": true,
     "declaration": true,
+    "lib": ["ES2024", "DOM"],
     "rootDir": "src",
     "outDir": "dist"
   },
   "references": [
     { "path": "../../packages/core" },
     { "path": "../../packages/classifiers" },
+    { "path": "../../packages/intake" },
     { "path": "../../packages/evidence" },
     { "path": "../../packages/retrieval" },
     { "path": "../../packages/reducer" },
     { "path": "../../packages/review" },
-    { "path": "../preview/tsconfig.server.json" }
+    { "path": "../preview/tsconfig.server.json" },
+    { "path": "../plugin" }
   ],
   "include": ["src/**/*.ts"]
 }

@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "lib": ["ES2024", "DOM"],
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../../packages/core" },
+    { "path": "../../packages/evidence" },
+    { "path": "../../packages/intake" },
+    { "path": "../../packages/reducer" },
+    { "path": "../../packages/retrieval" },
+    { "path": "../../packages/review" },
+    { "path": "../preview/tsconfig.server.json" }
+  ],
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/copilot-worker.ts"]
+}
