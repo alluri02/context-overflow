@@ -16,14 +16,21 @@ export const EvidenceGateSchema = z.strictObject({
    */
   requestedAction: z.enum(["read", "write"]).default("read"),
   /**
-   * Whether this decision merely informs or actually withholds the action.
+   * Whether this decision merely informs, warns, or actually withholds the action.
    *
    * The gate is deliberately asymmetric: advisory when the developer is reading,
-   * blocking when the agent is writing. Nobody is interrupted for asking a question;
-   * the brakes engage only when an agent is about to take a durable action. That
-   * asymmetry is what keeps the control usable rather than resented.
+   * enforced only when the agent is writing. Nobody is interrupted for asking a
+   * question; the brakes engage only when an agent is about to take a durable action.
+   *
+   * Enforcement on a durable action is graduated by verdict, because blocking and
+   * warning answer different failures. `blocking` means the evidence is insufficient:
+   * the cause is not present at all, so a change grounded in it would be a guess.
+   * `caution` means the evidence is partial: the cause is present but the case is
+   * incomplete, so the action proceeds and the incompleteness is recorded. Blocking a
+   * 92-percent case would train people to reach for the override, which is how a
+   * control becomes noise.
    */
-  enforcement: z.enum(["advisory", "blocking"]).default("advisory"),
+  enforcement: z.enum(["advisory", "caution", "blocking"]).default("advisory"),
   /**
    * Records that a human chose to act despite a blocking decision. An override never
    * changes `decision` or `enforcement`, only the audit trail, so the refusal stays on
@@ -56,12 +63,14 @@ export const EvidenceGateSchema = z.strictObject({
       || gate.inputs.unknownSources > 0 || gate.sufficiency.verdict !== "sufficient")) {
     context.addIssue({ code: "custom", path: ["decision"], message: "Proceeding requires validated integrity, ready readiness, recognized sources, and sufficient evidence." });
   }
-  const blocking = gate.decision === "gather-more-evidence" && gate.requestedAction === "write";
-  if ((gate.enforcement === "blocking") !== blocking) {
+  const expected = gate.decision === "proceed" || gate.requestedAction === "read"
+    ? "advisory"
+    : gate.sufficiency.verdict === "insufficient" ? "blocking" : "caution";
+  if (gate.enforcement !== expected) {
     context.addIssue({
       code: "custom",
       path: ["enforcement"],
-      message: "Only a durable action on insufficient evidence is blocked; a question is informed, never refused.",
+      message: "A question is always informed; a durable action is blocked only on insufficient evidence and cautioned when the case is merely incomplete.",
     });
   }
   if (gate.override !== null && gate.enforcement !== "blocking") {
@@ -127,14 +136,19 @@ export function gateFor(sufficiency: SufficiencyReport, input: {
   }
   const decision = reasons.length === 0 && sufficiency.verdict === "sufficient" ? "proceed" : "gather-more-evidence";
   const requestedAction = input.requestedAction ?? "read";
-  const enforcement = decision === "gather-more-evidence" && requestedAction === "write" ? "blocking" : "advisory";
+  const enforcement = decision === "proceed" || requestedAction === "read"
+    ? "advisory"
+    : sufficiency.verdict === "insufficient" ? "blocking" : "caution";
   if (decision === "proceed") {
     reasons.push(`Every required evidence class for a ${sufficiency.profile} task is present, cited and integrity-checked.`);
   } else {
     reasons.push("A stronger model cannot recover missing facts; sufficiency never grants approval.");
   }
   if (enforcement === "blocking") {
-    reasons.push("This is a durable action, so it is withheld until the named evidence is supplied. Asking a question with the same context is never refused.");
+    reasons.push("This is a durable action and the cause is not present at all, so it is withheld until the named evidence is supplied. Asking a question with the same context is never refused.");
+  }
+  if (enforcement === "caution") {
+    reasons.push("Proceed with caution: the cause is present but the case is incomplete, so this durable action is allowed and its incompleteness is recorded rather than withheld.");
   }
   return EvidenceGateSchema.parse({
     method: "evidence-gate-v1",
@@ -151,9 +165,9 @@ export function gateFor(sufficiency: SufficiencyReport, input: {
 }
 
 /**
- * True when the caller may proceed: either the evidence supports the action, or the gate
- * was advisory, or a human explicitly accepted the risk. The recorded refusal is
- * unchanged either way.
+ * True when the caller may proceed: the evidence supports the action, the gate was
+ * advisory or cautionary, or a human explicitly accepted the risk of a withheld one.
+ * The recorded decision is unchanged either way.
  */
 export function isPermitted(gate: EvidenceGate): boolean {
   return gate.enforcement !== "blocking" || gate.override !== null;

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
-import { runCli } from "./cli-helpers.ts";
+import { runCli, temporaryDirectory } from "./cli-helpers.ts";
 
 const SOURCE = ["--source-id", "build", "fixtures/foundation/build.log"];
 const REQUEST = ["--request", "Fix this failing build"];
@@ -17,6 +19,29 @@ test("a durable action on the same evidence is withheld with an observable statu
   assert.equal(result.status, 2, "a refusal that only prints is not a control");
   assert.match(result.stdout, /Decision: gather-more-evidence \(blocking\)/);
   assert.match(result.stdout, /never refused/);
+});
+
+test("a partial case proceeds with caution instead of being withheld", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const path = join(directory, "partial.log");
+  await writeFile(path, [
+    "2026-03-14T09:14:41.883Z INFO  $ dotnet test --filter Settlement",
+    "2026-03-14T09:14:41.961Z ERROR settlement batch 88213 failed",
+    "System.InvalidOperationException: Settlement failed for batch 88213",
+    "   at Payments.Settlement.BatchSettler.Settle(Batch batch) in /src/Payments.Settlement/BatchSettler.cs:line 142",
+    "   at Payments.Settlement.RateTable.Parse(String raw) in /src/Payments.Settlement/RateTable.cs:line 87",
+    "   at Payments.Worker.CheckoutWorker.Run() in /src/Payments.Worker/CheckoutWorker.cs:line 51",
+    " ---> Caused by: System.FormatException: The input string was not in a correct format.",
+    "   at Payments.Settlement.RateTable.Parse(String raw) in /src/Payments.Settlement/RateTable.cs:line 87",
+    "",
+  ].join("\n"), "utf8");
+  const result = runCli([
+    "gate", "--action", "write", "--request", "Diagnose this settlement failure", "--source-id", "worker", path,
+  ]);
+  assert.equal(result.status, 0, "a cautioned action proceeds without an override");
+  assert.match(result.stdout, /Decision: gather-more-evidence \(caution\)/);
+  assert.match(result.stdout, /PROCEED WITH CAUTION/);
+  assert.doesNotMatch(result.stdout, /\(blocking\)/);
 });
 
 test("an override lets the caller proceed while leaving the refusal on the record", () => {
@@ -67,5 +92,6 @@ test("the gate command is documented in help", () => {
   const result = runCli(["--help"]);
   assert.equal(result.status, 0);
   assert.ok(result.stdout.includes("context-overflow gate"));
-  assert.match(result.stdout, /advisory on\s*\nread and blocking on write/);
+  assert.match(result.stdout, /advisory on\s*\nread and enforced on write/);
+  assert.match(result.stdout, /proceeds with caution and exits 0/);
 });

@@ -133,12 +133,15 @@ closed the gap between them. It is an observation over these fixtures, never a r
 and it refuses to produce a finding from offline, simulated or non-comparable reports.
 
 gate scores supplied context and decides what the agent may do with it. It is advisory on
-read and blocking on write: a question is never refused, but editing files or opening a
-pull request on insufficient evidence is withheld and exits 2 so a caller can observe it.
---override <actor> records that a human accepted the risk; it never alters the decision,
-so the refusal stays on the record. An inferred non-diagnostic intent escalates to the
-diagnose profile when failure evidence is present, because a fix cannot be grounded
-without first diagnosing the failure; an explicit --intent is always honoured.
+read and enforced on write: a question is never refused. On a durable action, enforcement
+is graduated by verdict. A partial case, where the cause is present but incomplete,
+proceeds with caution and exits 0. An insufficient case, where the cause is absent
+entirely, is withheld and exits 2 so a caller can observe it.
+--override <actor> records that a human accepted the risk of a withheld action; it never
+alters the decision, so the refusal stays on the record. An inferred non-diagnostic
+intent escalates to the diagnose profile when failure evidence is present, because a fix
+cannot be grounded without first diagnosing the failure; an explicit --intent is always
+honoured.
 `;
 
 class CliError extends Error {

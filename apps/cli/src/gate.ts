@@ -57,6 +57,9 @@ export function renderGate(gate: EvidenceGate): string {
   const lines = [formatSufficiency(gate.sufficiency), ""];
   lines.push(`Requested action: ${gate.requestedAction}`);
   lines.push(`Decision: ${gate.decision} (${gate.enforcement})`);
+  if (gate.enforcement === "caution") {
+    lines.push("PROCEED WITH CAUTION — the cause is present but the case is incomplete. This action is allowed; the gaps below travel with it.");
+  }
   for (const reason of gate.reasons) {
     lines.push(`  - ${reason}`);
   }
