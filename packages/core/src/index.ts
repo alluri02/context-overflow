@@ -5,5 +5,6 @@ export * from "./contracts.js";
 export * from "./intake.js";
 export * from "./evidence.js";
 export * from "./preparation.js";
-export * from "./guidance.js";
+export * from "./sufficiency.js";
+export * from "./gate.js";
 export * from "./transport.js";

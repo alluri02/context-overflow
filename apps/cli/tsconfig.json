@@ -16,6 +16,7 @@
     { "path": "../../packages/retrieval" },
     { "path": "../../packages/reducer" },
     { "path": "../../packages/review" },
+    { "path": "../../packages/casefile" },
     { "path": "../preview/tsconfig.server.json" },
     { "path": "../plugin" }
   ],

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  HashSchema, IdentifierSchema, ModelGuidanceSchema, ModelUsageSchema, ReadinessSchema,
+  HashSchema, IdentifierSchema, EvidenceGateSchema, ModelUsageSchema, ReadinessSchema,
   READ_ONLY_SYSTEM_MESSAGE, RetrievalHandleSchema, SourceRangeSchema, TokenCountSchema, TokenChangeSchema, hashText,
 } from "@context-overflow/core";
 
@@ -9,7 +9,7 @@ const Count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const Ratio = z.number().min(0).max(1);
 export const SideSchema = z.enum(["original", "prepared"]);
 export const ModelSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/)
-  .refine((model) => model.toLowerCase() !== "auto", "Select one concrete coding model; tier guidance never switches it.");
+  .refine((model) => model.toLowerCase() !== "auto", "Select one concrete coding model; the evidence gate never switches it.");
 
 export const EvaluationSettingsSchema = z.strictObject({
   provider: z.literal("copilot-sdk-1.0.13-protocol-3"),
@@ -78,7 +78,7 @@ export const FixtureReportSchema = z.strictObject({
   sources: z.array(z.strictObject({ id: IdentifierSchema, hash: HashSchema, utf8Bytes: Count })),
   caseHandle: RetrievalHandleSchema,
   original: PayloadSchema, prepared: PayloadSchema, tokenChange: TokenChangeSchema,
-  readiness: ReadinessSchema, guidance: ModelGuidanceSchema, gate: GateSchema,
+  readiness: ReadinessSchema, evidenceGate: EvidenceGateSchema, gate: GateSchema,
   liveEligible: z.boolean(),
 });
 export type FixtureReport = z.infer<typeof FixtureReportSchema>;

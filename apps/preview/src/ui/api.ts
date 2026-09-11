@@ -2,7 +2,7 @@ import type {
   LedgerRow, PageRequest, ReceiptPage, ReceiptSummary, ReviewBinding,
   ReviewRetrievalTarget, TextPage, TextRequest,
 } from "@context-overflow/review";
-import { ModelGuidanceSchema, recommendModelTier } from "@context-overflow/core/guidance";
+import { EvidenceGateSchema } from "@context-overflow/core/gate";
 
 type JsonRecord = Record<string, unknown>;
 type Route = "/api/receipt" | "/api/page" | "/api/text" | "/api/retrieve"
@@ -150,7 +150,7 @@ function assertSummaryShape(value: unknown): asserts value is ReceiptSummary {
   assert(value.readiness.status === "ready"
     || (["unvalidated", "needs-evidence", "blocked"].includes(String(value.readiness.status))
       && arrayOf(value.readiness.reasons, text) && value.readiness.reasons.length > 0));
-  assert(ModelGuidanceSchema.safeParse(value.guidance).success);
+  assert(EvidenceGateSchema.safeParse(value.gate).success);
   assert(tokenChange(value.tokenChange) && byteCounts(value.original) && byteCounts(value.prepared));
   assert(record(value.counts));
   const counts = value.counts;
@@ -180,11 +180,19 @@ export function parseSummary(value: unknown): ReceiptSummary {
     && Object.values(summary.warningCounts).reduce((sum, count) => sum + count, 0) === summary.counts.warnings
     && summary.sources.reduce((sum, source) => sum + source.utf8Bytes, 0) === summary.original.utf8Bytes
     && summary.sources.reduce((sum, source) => sum + source.utf16Units, 0) === summary.original.utf16Units);
-  assert(JSON.stringify(ModelGuidanceSchema.parse(summary.guidance)) === JSON.stringify(recommendModelTier({
-    integrity: "validated", readiness: summary.readiness, sourceTypes: summary.sources.map((source) => source.type),
-    evidenceCount: summary.counts.evidence, estimatedContextTokens: summary.tokenChange.after.count,
-    intent: summary.guidance.inputs.intent,
-  })));
+  // The browser never receives source text, so it cannot rederive coverage. It independently
+  // checks that the served gate is internally consistent with the receipt it is displayed beside.
+  const gate = EvidenceGateSchema.parse(summary.gate);
+  assert(gate.statement === gate.sufficiency.statement
+    && gate.inputs.readiness === summary.readiness.status
+    && gate.inputs.sourceCount === summary.sources.length
+    && gate.inputs.evidenceCount === summary.counts.evidence
+    && gate.inputs.estimatedContextTokens === summary.tokenChange.after.count
+    && gate.inputs.unknownSources === summary.sources.filter((source) => source.type === "unknown").length
+    && gate.inputs.codeOrDiffSources === summary.sources.filter((source) => source.type === "source" || source.type === "diff").length
+    && (gate.decision === "gather-more-evidence"
+      || (gate.inputs.integrity === "validated" && gate.inputs.readiness === "ready"
+        && gate.inputs.unknownSources === 0 && gate.sufficiency.verdict === "sufficient")));
   return summary;
 }
 

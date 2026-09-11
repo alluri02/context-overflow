@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { hashBytes, recommendModelTier } from "@context-overflow/core";
+import { hashBytes, evaluateEvidenceGate } from "@context-overflow/core";
 import { runEvaluation, PairedEvaluationReportSchema, TelemetryEventSchema, localTelemetry } from "@context-overflow/eval";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { bundledFixtures } from "../packages/eval/dist/fixtures.js";
@@ -44,7 +44,7 @@ test("all independently authored synthetic families pass exact gates with full f
   }
   const guards = report.fixtures.filter((fixture) => fixture.family === "guard");
   assert.equal(guards.length, 4);
-  assert.ok(guards.every((fixture) => fixture.guidance.tier === "Gather More Evidence" && !fixture.liveEligible));
+  assert.ok(guards.every((fixture) => fixture.evidenceGate.decision === "gather-more-evidence" && !fixture.liveEligible));
   assert.equal(guards.find((fixture) => fixture.id === "tampered-package")?.gate.integrity, "rejected-as-expected");
   assert.deepEqual(PairedEvaluationReportSchema.parse(JSON.parse(await readFile(artifacts.json, "utf8"))), report);
   const human = await readFile(artifacts.markdown, "utf8");
@@ -89,28 +89,36 @@ test("fixture oracles are independent, immutable and source-byte/occurrence exac
   assert.ok(unicode?.sources[0]?.text.includes("\u03bb e\u0301\r\n"));
 });
 
-test("readiness and required evidence outrank stronger model guidance, with deterministic complexity thresholds", () => {
+test("the evidence gate never proceeds on missing evidence, integrity or readiness", () => {
+  const span = {
+    id: "evidence:tests:0:15:failing-test", artifactId: "tests",
+    range: { utf16: { start: 0, end: 15 }, utf8: { start: 0, end: 15 } },
+    content: "not ok 1 - boom", category: "failing-test" as const, confidence: 0.98,
+    protectionReason: "failed-test-line", hash: "sha256:0".padEnd(71, "0"),
+  };
   const basic = {
     integrity: "validated" as const, readiness: { status: "ready" as const },
-    sourceTypes: ["test-output" as const], evidenceCount: 1, estimatedContextTokens: 1000, intent: "diagnose" as const,
+    sourceTypes: ["test-output" as const],
+    sources: [{ id: "tests", name: "tests.tap", content: "not ok 1 - boom\n" }],
+    evidence: [span], estimatedContextTokens: 1000, intent: "diagnose" as const,
   };
-  assert.equal(recommendModelTier(basic).tier, "Fast");
-  assert.equal(recommendModelTier({ ...basic, sourceTypes: ["issue", "source"] }).tier, "Deep");
-  assert.equal(recommendModelTier({ ...basic, evidenceCount: 17 }).tier, "Auto");
   for (const input of [
+    basic,
     { ...basic, integrity: "failed" as const },
     { ...basic, integrity: "unvalidated" as const },
-    { ...basic, evidenceCount: 0 },
+    { ...basic, evidence: [] },
     { ...basic, sourceTypes: [] },
     { ...basic, sourceTypes: ["unknown" as const] },
-    { ...basic, requiredEvidenceMissing: true, sourceTypes: ["source" as const] },
     { ...basic, readiness: { status: "blocked" as const, reasons: ["Conflicting outcome."] } },
     { ...basic, readiness: { status: "needs-evidence" as const, reasons: ["Missing frames."] } },
   ]) {
-    const result = recommendModelTier(input);
-    assert.equal(result.tier, "Gather More Evidence");
-    assert.match(result.reasons.join(" "), /stronger model cannot recover missing facts/);
-    assert.match(result.uncertainty, /not approval, a model switch/);
+    const gate = evaluateEvidenceGate(input);
+    assert.equal(gate.decision, "gather-more-evidence");
+    assert.notEqual(gate.sufficiency.verdict, "sufficient");
+    assert.match(gate.reasons.join(" "), /stronger model cannot recover missing facts/);
+    assert.match(gate.uncertainty, /not approval, a model choice/);
+    assert.match(gate.statement, /^Evidence sufficiency: \d+% /);
+    assert.equal(Math.round(gate.sufficiency.requirements.reduce((sum, item) => sum + item.credit, 0)), gate.sufficiency.percent);
   }
 });
 
