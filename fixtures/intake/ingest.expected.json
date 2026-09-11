@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "request": "Diagnose this failure.",
+  "intent": {
+    "method": "deterministic-v1",
+    "status": "inferred",
+    "intent": "diagnose",
+    "candidates": [
+      "diagnose"
+    ],
+    "reason": "One intent matched English request keywords. This heuristic does not authorize any action."
+  },
+  "sources": [
+    {
+      "artifact": {
+        "id": "build",
+        "type": "build-output",
+        "name": "compiler.log",
+        "content": "example.ts(7,3): error TS2322: Type 'string' is not assignable to type 'number'.\r\nBuild failed with 1 error.\r\n",
+        "encoding": "utf-8",
+        "timestamp": null,
+        "metadata": {
+          "origin": "local-file",
+          "path": "compiler.log"
+        },
+        "byteLength": 110,
+        "hash": "sha256:37d2b62b19c0c66482739b21a4a3679d36e23ae2a0dce03af020d6a12af95387"
+      },
+      "classification": {
+        "method": "deterministic-v1",
+        "status": "recognized",
+        "type": "build-output",
+        "candidates": [
+          {
+            "type": "build-output",
+            "signals": [
+              "compiler-diagnostic",
+              "build-summary"
+            ]
+          }
+        ],
+        "reason": "One family has structural matches; this is a heuristic label, not a diagnosis."
+      },
+      "tokenCount": {
+        "count": 28,
+        "tokenizer": {
+          "name": "utf8-bytes-div-4",
+          "version": "1",
+          "modelFamily": "unspecified",
+          "method": "estimate",
+          "limitations": [
+            "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+            "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+          ]
+        }
+      }
+    },
+    {
+      "artifact": {
+        "id": "pipe",
+        "type": "test-output",
+        "name": "stdin",
+        "content": "TAP version 13\r\nnot ok 1 - synthetic\r\n",
+        "encoding": "utf-8",
+        "timestamp": null,
+        "metadata": {
+          "origin": "stdin"
+        },
+        "byteLength": 38,
+        "hash": "sha256:4bfc66cb0b4f464a276c03a14c3a85be4e82ef8deed27ccc18abf3e93b73998c"
+      },
+      "classification": {
+        "method": "deterministic-v1",
+        "status": "recognized",
+        "type": "test-output",
+        "candidates": [
+          {
+            "type": "test-output",
+            "signals": [
+              "tap-header",
+              "tap-result"
+            ]
+          }
+        ],
+        "reason": "One family has structural matches; this is a heuristic label, not a diagnosis."
+      },
+      "tokenCount": {
+        "count": 10,
+        "tokenizer": {
+          "name": "utf8-bytes-div-4",
+          "version": "1",
+          "modelFamily": "unspecified",
+          "method": "estimate",
+          "limitations": [
+            "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+            "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+          ]
+        }
+      }
+    },
+    {
+      "artifact": {
+        "id": "note",
+        "type": "unknown",
+        "name": "pasted-text",
+        "content": "Synthetic note.",
+        "encoding": "utf-8",
+        "timestamp": null,
+        "metadata": {
+          "origin": "pasted-text"
+        },
+        "byteLength": 15,
+        "hash": "sha256:d137d7338abb45f5c4ddbb49a04e8bbce54054add05622655a27c9684c645e35"
+      },
+      "classification": {
+        "method": "deterministic-v1",
+        "status": "unknown",
+        "type": "unknown",
+        "candidates": [],
+        "reason": "No supported structural signals matched. The exact source remains available as unknown."
+      },
+      "tokenCount": {
+        "count": 4,
+        "tokenizer": {
+          "name": "utf8-bytes-div-4",
+          "version": "1",
+          "modelFamily": "unspecified",
+          "method": "estimate",
+          "limitations": [
+            "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+            "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+          ]
+        }
+      }
+    }
+  ]
+}

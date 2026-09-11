@@ -15,6 +15,7 @@
     "node": ">=24.13.1 <25"
   },
   "dependencies": {
+    "@context-overflow/classifiers": "0.1.0",
     "@context-overflow/core": "0.1.0"
   }
 }
