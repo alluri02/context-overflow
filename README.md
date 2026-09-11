@@ -527,6 +527,56 @@ payload.
 After rebuilding, reinstall the local plugin so Copilot does not use a cached
 copy.
 
+### Two limits worth knowing before you demo
+
+**You cannot paste a log into chat and have the plugin pick it up.** Sources are
+pre-registered by ID in the configuration and resolved relative to the pinned
+workspace. That is deliberate: tools accept IDs, never arbitrary paths, so the
+plugin cannot be talked into reading a file the owner did not select.
+
+**The MCP server has no `ask` tool.** `ask` is the one-command CLI path; the
+server exposes the ten tools listed in `.mcp.json`, which drive the
+prepare-review-approve workflow instead. For a paste-driven demo use `ask` in a
+terminal. Use the plugin when the point is that Copilot itself withholds a
+confident root cause.
+
+### A ready-made demo configuration
+
+The two `ask` fixtures work unchanged through the plugin. Copy them into a
+workspace and point the configuration at them:
+
+```powershell
+$demo = "C:\work\context-overflow-demo"
+New-Item -ItemType Directory -Force -Path "$demo\logs", "$demo\state" | Out-Null
+Copy-Item .\fixtures\ask\full-test-run.tap, .\fixtures\ask\missing-the-cause.tap "$demo\logs"
+```
+
+`C:\work\context-overflow-demo\context-config.json`:
+
+```json
+{
+  "schemaVersion": 1,
+  "workspace": "C:\\work\\context-overflow-demo\\logs",
+  "store": "C:\\work\\context-overflow-demo\\state\\case-a",
+  "sources": [
+    { "id": "complete", "path": "full-test-run.tap" },
+    { "id": "incomplete", "path": "missing-the-cause.tap" }
+  ],
+  "allowContentTools": false
+}
+```
+
+Ask the agent to prepare the `incomplete` source. It reports the same verdicts the
+CLI does, because both call the same deterministic scorer:
+
+| Source | Evidence sufficiency | Gate decision |
+| --- | --- | --- |
+| `incomplete` | 28% (insufficient) | `gather-more-evidence` |
+| `complete` | 64% (partial) | `gather-more-evidence`, naming `RateTable.cs` and `BatchSettler.cs` as absent |
+
+The result to demonstrate is not the percentage. It is that the agent declines to
+name a root cause and says which evidence class is missing instead.
+
 ## Test with Agency CLI
 
 For development, load the bundle directly without installing it:
