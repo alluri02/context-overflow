@@ -3,11 +3,15 @@ import test from "node:test";
 import {
   ContractError,
   EvidenceGateSchema,
+  countTokens,
   evaluateEvidenceGate,
   isPermitted,
   scoreSufficiency,
+  utf8EstimateTokenizer,
 } from "@context-overflow/core";
 import type { EvidenceSpan, Intent, Readiness } from "@context-overflow/core";
+import { classifyArtifact, classifyIntent } from "@context-overflow/classifiers";
+import { extractEvidence } from "@context-overflow/evidence";
 import { sampleArtifact, sampleEvidence } from "./helpers.ts";
 
 const READY: Readiness = { status: "ready" };
@@ -49,7 +53,80 @@ test("the same weak evidence informs a question and withholds a durable action",
   assert.equal(asked.decision, "gather-more-evidence");
   assert.equal(written.decision, "gather-more-evidence");
   assert.equal(asked.enforcement, "advisory", "a question is never refused");
-  assert.equal(written.enforcement, "blocking", "a durable action on weak evidence is withheld");
+  assert.equal(written.enforcement, "blocking", "a durable action on insufficient evidence is withheld");
+  assert.equal(written.sufficiency.verdict, "insufficient");
+});
+
+/**
+ * Enforcement is graduated by verdict. Blocking a case whose cause is present but
+ * incomplete would train people to reach for the override, which is how a control
+ * becomes noise.
+ */
+function partialCase(action: "read" | "write") {
+  const content = [
+    "2026-03-14T09:14:41.883Z INFO  $ dotnet test --filter Settlement",
+    "2026-03-14T09:14:41.961Z ERROR settlement batch 88213 failed",
+    "System.InvalidOperationException: Settlement failed for batch 88213",
+    "   at Payments.Settlement.BatchSettler.Settle(Batch batch) in /src/Payments.Settlement/BatchSettler.cs:line 142",
+    "   at Payments.Settlement.RateTable.Parse(String raw) in /src/Payments.Settlement/RateTable.cs:line 87",
+    "   at Payments.Worker.CheckoutWorker.Run() in /src/Payments.Worker/CheckoutWorker.cs:line 51",
+    " ---> Caused by: System.FormatException: The input string was not in a correct format.",
+    "   at Payments.Settlement.RateTable.Parse(String raw) in /src/Payments.Settlement/RateTable.cs:line 87",
+    "",
+  ].join("\n");
+  const artifact = sampleArtifact(content, "worker");
+  const ledger = extractEvidence({
+    schemaVersion: 1,
+    request: "Diagnose this settlement failure",
+    intent: classifyIntent("Diagnose this settlement failure"),
+    sources: [{
+      artifact,
+      classification: classifyArtifact(content),
+      tokenCount: countTokens(content, utf8EstimateTokenizer),
+    }],
+  });
+  return evaluateEvidenceGate({
+    integrity: "validated",
+    readiness: READY,
+    sourceTypes: ["stack-trace"],
+    sources: [{ id: artifact.id, name: artifact.name, content: artifact.content }],
+    evidence: ledger.evidence,
+    estimatedContextTokens: 256,
+    intent: "diagnose",
+    requestedAction: action,
+  });
+}
+
+test("a durable action on a partial case proceeds with caution rather than being withheld", () => {
+  const written = partialCase("write");
+  assert.equal(written.sufficiency.verdict, "partial", "the cause is present but the case is incomplete");
+  assert.equal(written.enforcement, "caution");
+  assert.equal(written.decision, "gather-more-evidence", "caution never manufactures a proceed decision");
+  assert.equal(isPermitted(written), true, "a cautioned action is allowed without an override");
+});
+
+test("a cautioned action states plainly that it was allowed and why", () => {
+  const written = partialCase("write");
+  assert.ok(written.reasons.some((reason) => /Proceed with caution/i.test(reason)));
+  assert.ok(written.reasons.some((reason) => /recorded rather than withheld/i.test(reason)));
+});
+
+test("a partial case is still merely advisory when only a question is asked", () => {
+  assert.equal(partialCase("read").enforcement, "advisory");
+});
+
+test("an override is refused on a cautioned action, because nothing was withheld", () => {
+  const written = partialCase("write");
+  assert.equal(written.override, null);
+  assert.throws(
+    () => EvidenceGateSchema.parse({ ...written, override: OVERRIDE }),
+    ContractError,
+  );
+});
+
+test("only an insufficient verdict blocks; a partial one never does", () => {
+  assert.equal(gate({ action: "write" }).enforcement, "blocking");
+  assert.equal(partialCase("write").enforcement, "caution");
 });
 
 test("a withheld action is permitted only by an explicit human override", () => {

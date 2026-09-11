@@ -47,6 +47,25 @@ jobs:
           fi
       - name: Confirm a recorded override lets the caller proceed
         run: npm run --silent cli -- gate --action write --override ci --reason "Documented CI check" --request "Fix this failing build" --source-id build fixtures/foundation/build.log
+      - name: Confirm a partial case proceeds with caution rather than being withheld
+        shell: bash
+        run: |
+          printf '%s\n' \
+            '2026-03-14T09:14:41.883Z INFO  $ dotnet test --filter Settlement' \
+            '2026-03-14T09:14:41.961Z ERROR settlement batch 88213 failed' \
+            'System.InvalidOperationException: Settlement failed for batch 88213' \
+            '   at Payments.Settlement.BatchSettler.Settle(Batch batch) in /src/Payments.Settlement/BatchSettler.cs:line 142' \
+            '   at Payments.Settlement.RateTable.Parse(String raw) in /src/Payments.Settlement/RateTable.cs:line 87' \
+            '   at Payments.Worker.CheckoutWorker.Run() in /src/Payments.Worker/CheckoutWorker.cs:line 51' \
+            ' ---> Caused by: System.FormatException: The input string was not in a correct format.' \
+            '   at Payments.Settlement.RateTable.Parse(String raw) in /src/Payments.Settlement/RateTable.cs:line 87' \
+            > "$RUNNER_TEMP/partial.log"
+          output=$(npm run --silent cli -- gate --action write --request "Diagnose this settlement failure" --source-id worker "$RUNNER_TEMP/partial.log")
+          echo "$output"
+          case "$output" in
+            *"(caution)"*) ;;
+            *) echo "Expected a partial case to be cautioned, not withheld" >&2; exit 1 ;;
+          esac
       - name: Exercise every synthetic evaluation fixture without inference
         run: npm run --silent eval -- --repeat 1
       - name: Retain the private portable plugin bundle

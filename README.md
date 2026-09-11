@@ -24,6 +24,35 @@ Everyone else compresses context. Context Overflow tells you when the answer
 **isn't in there** — before an agent answers confidently from evidence it never
 had. A stronger model cannot compensate for missing evidence.
 
+## Why compressing is not enough
+
+An oversized paste is one of three problems, and a developer cannot tell them
+apart by looking at it. They demand **opposite** remedies, which is why a tool
+that only compresses is unsafe: it applies the noise remedy to every input.
+
+```mermaid
+flowchart TD
+    A["Developer pastes — unchanged habit"] --> B{"Sufficiency check<br/>deterministic, outside the model"}
+    B -->|"Required evidence present, buried"| C["CASE 1 · Noise"]
+    B -->|"Required evidence absent"| D["CASE 2 · Gap"]
+    B -->|"Evidence contradicts itself"| E["CASE 3 · Conflict"]
+    C --> F["Reduce + protect<br/><b>Gate: ANSWER</b>"]
+    D --> G["Name the missing artifact<br/><b>Gate: ASK → BLOCK</b>"]
+    E --> H["Surface the contradiction<br/><b>Gate: ASK</b>"]
+    F --> I["Case File"]
+    G --> I
+    H --> I
+```
+
+| Case | What is true | Wrong remedy | What this does |
+| --- | --- | --- | --- |
+| **Noise** | The cause is in the paste, buried under repetition and successful output | — | Reduce the surroundings, protect the evidence, answer |
+| **Gap** | The cause is **not in the paste at all** | Compressing. It deletes the sparseness that signalled the absence and leaves the model *more* confident while still wrong | Name the artifact that would supply it, and withhold a durable action |
+| **Conflict** | The paste contradicts itself — a stale trace beside current code, two interleaved runs | Silently picking one | Surface both occurrences; never resolve them for you |
+
+Compressors cannot tell case 1 from case 2, because telling them apart requires
+knowing what the task *needs*, not what the text *contains*.
+
 ## Run the demo
 
 ```powershell
@@ -47,11 +76,13 @@ flowchart TD
     D --> E["Evidence sufficiency score<br/>6 weighted evidence classes, summing to 100"]
     E --> F{"Evidence gate"}
     F -->|"sufficient"| G["proceed"]
-    F -->|"insufficient · action=read"| H["advisory<br/>answers anyway · exit 0"]
+    F -->|"action=read"| H["advisory<br/>answers anyway · exit 0"]
+    F -->|"partial · action=write"| I2["caution<br/>allowed, gaps recorded · exit 0"]
     F -->|"insufficient · action=write"| I["blocking<br/>action withheld · exit 2"]
     I -.->|"--override actor"| J["Override recorded<br/>decision unchanged"]
     H --> K["namedButAbsent<br/>files the failure names<br/>that were never supplied"]
     I --> K
+    I2 --> K
     K -.->|"fetch one file and re-run"| C
     G --> L["Conservative reduction and fail-closed validation"]
     L --> M[("Local case store")]
@@ -126,6 +157,25 @@ npm run --silent cli -- gate --action write --override "$env:USERNAME" --reason 
 echo $LASTEXITCODE   # 0 — permitted, but still recorded as blocking
 ```
 
+### When the cause is present but the case is incomplete
+
+A `partial` verdict is not blocked. The cause *is* there; only the surrounding
+case is thin, so the action proceeds and the gaps travel with it:
+
+```text
+Evidence sufficiency: 76% — the failure names 3 file(s) and none of them are in
+the context you provided, starting with /src/Payments.Settlement/RateTable.cs.
+[###############.....] 76% (partial); profile diagnose (declared-intent).
+
+Requested action: write
+Decision: gather-more-evidence (caution)
+PROCEED WITH CAUTION — the cause is present but the case is incomplete. This
+action is allowed; the gaps below travel with it.
+```
+
+Exit `0`, no override needed. Only an **insufficient** verdict — the cause absent
+entirely — withholds the action.
+
 ### Score your own log
 
 Point it at any file you have, or pipe from stdin:
@@ -171,17 +221,23 @@ There is no model tier, no router, and no automatic model switch anywhere in thi
 tool. Sufficiency is evidence coverage, not a probability, a confidence score, a
 correctness guarantee, or approval to send anything.
 
-**The gate is advisory on read and blocking on write.** Asking a question with
-weak evidence returns the same `gather-more-evidence` decision and answers anyway;
-editing files or opening a pull request on that evidence is *withheld*, and the
-command exits `2` so a caller can observe the refusal. Nobody is interrupted for
-asking a question — the brakes engage only when an agent is about to take a
-durable action, which is what keeps the control usable rather than resented.
+**The gate is advisory on read and enforced only on write.** Asking a question
+with weak evidence returns the same `gather-more-evidence` decision and answers
+anyway. A durable action — editing files or opening a pull request — is enforced,
+and *how* depends on what is actually missing. Nobody is interrupted for asking a
+question; the brakes engage only when an agent is about to act.
 
-| `--action` | Evidence sufficient | Evidence insufficient |
-| --- | --- | --- |
-| `read` — ask a question | `proceed`, exit `0` | `gather-more-evidence` (**advisory**), answers anyway, exit `0` |
-| `write` — edit files, open a PR | `proceed`, exit `0` | `gather-more-evidence` (**blocking**), withheld, exit `2` |
+| `--action` | Evidence sufficient | Evidence **partial** (cause present, case incomplete) | Evidence **insufficient** (cause absent) |
+| --- | --- | --- | --- |
+| `read` — ask a question | `proceed`, exit `0` | **advisory**, answers anyway, exit `0` | **advisory**, answers anyway, exit `0` |
+| `write` — edit files, open a PR | `proceed`, exit `0` | **caution** — allowed, gaps recorded, exit `0` | **blocking** — withheld, exit `2` |
+
+Enforcement is graduated on purpose. Blocking and warning answer different
+failures: `blocking` means the cause is **not present at all**, so a change
+grounded in it would be a guess; `caution` means the cause *is* present but the
+case is incomplete, so the action proceeds and its incompleteness travels with
+it. Blocking a 92-percent case would train people to reach for the override,
+which is exactly how a control decays into noise.
 
 `--override <actor> [--reason <text>]` records that a human accepted the risk. An
 override **never changes the decision or the enforcement** — only the audit trail
@@ -480,3 +536,12 @@ prepared-case findings, read [EVALUATION.md](EVALUATION.md).
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+Built for the **Microsoft Global Hackathon 2026**. This is a prototype: not a
+Microsoft product, not an official offering, and not supported or serviced by any
+product team. Interfaces, schemas, scoring weights and stored case formats may
+change without notice. See [NOTICE](NOTICE) for project status, scope limits and
+third-party attributions.
+
+It processes whatever content you give it. It does not classify, redact or protect
+sensitive data, and it is not a data-loss-prevention boundary.

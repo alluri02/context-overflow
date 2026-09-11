@@ -1,0 +1,59 @@
+Context Overflow
+Copyright 2026 Microsoft Corporation
+
+This product is licensed under the Apache License, Version 2.0. See the LICENSE
+file in the root of this repository for the full terms.
+
+--------------------------------------------------------------------------------
+Hackathon project status
+--------------------------------------------------------------------------------
+
+Context Overflow was built for the Microsoft Global Hackathon 2026.
+
+It is a prototype. It is not a Microsoft product, it is not an official Microsoft
+offering, and it is not supported, serviced, or monitored by any Microsoft
+product team. There is no service-level agreement, no security response process,
+and no commitment to maintain, update, or preserve compatibility. Interfaces,
+schemas, scoring weights, and stored case formats may change without notice.
+
+It is provided "AS IS", without warranties or conditions of any kind, as stated
+in the Apache License, Version 2.0.
+
+--------------------------------------------------------------------------------
+Scope and limitations
+--------------------------------------------------------------------------------
+
+The evidence sufficiency score is deterministic coverage of required evidence
+classes. It is not a probability, a confidence score, a correctness guarantee, or
+approval to send anything. The evidence gate is an evidence-coverage decision,
+not an approval, a model choice, or a guarantee of diagnostic accuracy.
+
+This project processes whatever content a user supplies to it. It does not
+classify, redact, or protect sensitive data, and it is not a data-loss-prevention
+boundary. Do not use it to handle regulated, customer, or otherwise restricted
+data without an independent review appropriate to that data.
+
+Content already pasted into an existing agent conversation cannot be retroactively
+removed by this tool.
+
+--------------------------------------------------------------------------------
+Third-party components
+--------------------------------------------------------------------------------
+
+This repository includes license texts for third-party components it depends on:
+
+  licenses/copilot-sdk-LICENSE.txt    GitHub Copilot SDK
+
+Runtime dependencies are declared in package.json and package-lock.json and are
+governed by their own licenses.
+
+--------------------------------------------------------------------------------
+Trademarks
+--------------------------------------------------------------------------------
+
+This project may contain trademarks or logos for projects, products, or services.
+Authorized use of Microsoft trademarks or logos is subject to and must follow
+Microsoft's Trademark & Brand Guidelines. Use of Microsoft trademarks or logos in
+modified versions of this project must not cause confusion or imply Microsoft
+sponsorship. Any use of third-party trademarks or logos is subject to those
+third parties' policies.
