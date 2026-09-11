@@ -40,21 +40,118 @@ https://github.com/alluri02/context-overflow/raw/main/docs/context-overflow-demo
 ![The evidence sufficiency score flipping from 43% to 92% after one named file is supplied](docs/demo-sufficiency.png)
 
 ```mermaid
-flowchart LR
-    A[User-selected local files] --> B[Intake and classification]
-    B --> C[Evidence extraction]
-    C --> D[Evidence sufficiency score]
-    D --> E{Evidence gate}
-    E -->|gather more evidence| F[Named but absent files]
-    F -->|fetch and re-prepare| C
-    E -->|proceed| G[Conservative reduction and validation]
-    G --> H[(Local case store)]
-    H --> I[CLI or loopback review UI]
-    I -->|Explicit human approval| J[Bound approval receipt]
-    H --> K[Portable, hash-verified case file]
-    K --> L[GitHub issue · replay · diff]
-    J --> M[Copilot or Agency plugin]
+flowchart TD
+    A["Pasted log, test output, or local files"] --> B["Intake and family classification"]
+    B --> C["Deterministic evidence extraction"]
+    C --> D["Resolve scoring profile<br/>explicit intent wins · 'fix this' plus failure evidence<br/>escalates to diagnose · no intent defaults to diagnose"]
+    D --> E["Evidence sufficiency score<br/>6 weighted evidence classes, summing to 100"]
+    E --> F{"Evidence gate"}
+    F -->|"sufficient"| G["proceed"]
+    F -->|"insufficient · action=read"| H["advisory<br/>answers anyway · exit 0"]
+    F -->|"insufficient · action=write"| I["blocking<br/>action withheld · exit 2"]
+    I -.->|"--override actor"| J["Override recorded<br/>decision unchanged"]
+    H --> K["namedButAbsent<br/>files the failure names<br/>that were never supplied"]
+    I --> K
+    K -.->|"fetch one file and re-run"| C
+    G --> L["Conservative reduction and fail-closed validation"]
+    L --> M[("Local case store")]
+    M --> N["CLI or loopback review UI"]
+    N -->|"explicit human approval"| O["Bound approval receipt"]
+    M --> P["Portable hash-verified case file"]
+    P --> Q["GitHub issue · replay · diff · verify"]
+    O --> R["Copilot or Agency plugin"]
 ```
+
+Nothing in that flow calls a model. The score, the gate and the contract are all
+deterministic, because a model asked whether it has enough evidence answers from
+the same distribution that produced the confident wrong answer — it cannot report
+an absence it is unable to perceive.
+
+## Score a log in 30 seconds
+
+The fastest way to see what this does. No store, no review, no plugin:
+
+```powershell
+npm ci
+npm run build
+
+npm run --silent cli -- gate --action read `
+  --request "Fix this failing build" `
+  --source-id build .\fixtures\foundation\build.log
+```
+
+```text
+Evidence sufficiency: 49% — only an outermost failure is present; no causal link
+is declared, so a deeper cause cannot be ruled in or out.
+[##########..........] 49% (insufficient); profile diagnose (escalated-to-diagnose).
+  + An observed failure signal (20 pts): present - 1 observed error or failing-test line(s) are present.
+  ! The declared failure type (15 pts): absent - no error or exception type is declared anywhere in the context you provided.
+  ~ The code location of the failure (16 pts): partial - file and line coordinates are present, but no stack frame ties them to the failure.
+  ~ The cause the failure points at (25 pts): partial - only an outermost failure is present; ...
+  ! The source files the failure names (16 pts): absent - the failure names 1 file(s) and none of them are in the context you provided, starting with src/example.ts.
+  + A command that reproduces the failure (8 pts): present - 1 recorded command(s) show how the failure was produced.
+  Named in the evidence but absent from the context:
+    - src/example.ts (1 reference(s))
+
+Requested action: read
+Decision: gather-more-evidence (advisory)
+```
+
+Note `escalated-to-diagnose`: the request said *fix*, which classifies as
+`implement`, but a fix cannot be grounded without first diagnosing the failure.
+
+Now ask for the same thing as a **durable action** and watch it be withheld:
+
+```powershell
+npm run --silent cli -- gate --action write `
+  --request "Fix this failing build" `
+  --source-id build .\fixtures\foundation\build.log
+echo $LASTEXITCODE   # 2
+```
+
+```text
+Requested action: write
+Decision: gather-more-evidence (blocking)
+  - ...
+  - This is a durable action, so it is withheld until the named evidence is
+    supplied. Asking a question with the same context is never refused.
+```
+
+Record a human accepting the risk, and watch the refusal stay on the record:
+
+```powershell
+npm run --silent cli -- gate --action write --override "$env:USERNAME" --reason "Known flake" `
+  --request "Fix this failing build" `
+  --source-id build .\fixtures\foundation\build.log
+echo $LASTEXITCODE   # 0 — permitted, but still recorded as blocking
+```
+
+### Score your own log
+
+Point it at any file you have, or pipe from stdin:
+
+```powershell
+npm run --silent cli -- gate --action write --request "Why did this fail?" --source-id mine .\my-failure.log
+
+Get-Content .\my-failure.log | npm run --silent cli -- gate --action write --request "Why did this fail?" --source-id mine -
+```
+
+Add `--json` for the machine-readable gate, including `requestedAction`,
+`enforcement`, `override` and the full sufficiency report.
+
+### Command reference
+
+| Command | What it is for |
+| --- | --- |
+| `gate` | Score supplied context and decide what the agent may do with it |
+| `demo` | The full offline story, end to end, in about ten seconds |
+| `attack` | Prove the evidence contract refuses six kinds of tampering |
+| `ingest` / `extract` | Intake and protected-evidence extraction, as JSON |
+| `prep` / `retrieve` | Durable reversible preparation and exact-byte retrieval |
+| `review` / `preview` | Inspect, restore and explicitly approve a prepared case |
+| `casefile` | `export`, `verify`, `diff`, `issue`, `replay` a portable case |
+| `eval` | Offline paired evaluation over synthetic fixtures |
+| `handoff` | Send an approved case to a fresh, tool-denied Copilot session |
 
 ## The three things this does
 
@@ -81,22 +178,27 @@ command exits `2` so a caller can observe the refusal. Nobody is interrupted for
 asking a question — the brakes engage only when an agent is about to take a
 durable action, which is what keeps the control usable rather than resented.
 
-```powershell
-npm run --silent cli -- gate --action read  --request "Fix this failing build" --source-id build fixtures/foundation/build.log  # exits 0
-npm run --silent cli -- gate --action write --request "Fix this failing build" --source-id build fixtures/foundation/build.log  # exits 2
-```
+| `--action` | Evidence sufficient | Evidence insufficient |
+| --- | --- | --- |
+| `read` — ask a question | `proceed`, exit `0` | `gather-more-evidence` (**advisory**), answers anyway, exit `0` |
+| `write` — edit files, open a PR | `proceed`, exit `0` | `gather-more-evidence` (**blocking**), withheld, exit `2` |
 
 `--override <actor> [--reason <text>]` records that a human accepted the risk. An
 override **never changes the decision or the enforcement** — only the audit trail
-— so the refusal stays on the record and remains reviewable months later.
+— so the refusal stays on the record and remains reviewable months later. The
+contract rejects an override on a gate that did not actually withhold anything.
 
 **"Fix this error" is scored as a diagnosis.** That phrasing is the most common a
 developer uses and it classifies as `implement`, whose profile weights the source
-files a change touches far above the causal chain — which a pasted stack trace
-trivially satisfies. A fix for a failure cannot be grounded without first
-diagnosing it, so an *inferred* non-diagnostic intent escalates to the diagnose
-profile when failure evidence is present, and reports `escalated-to-diagnose`
-rather than escalating silently. An explicit `--intent` is always honoured.
+files a change touches at **47** against **10** for the causal chain — and a
+pasted stack trace names files, so it trivially satisfies the heavy requirement. A
+failure with no recoverable cause would have scored as sufficient and permitted a
+code change. An *inferred* non-diagnostic intent therefore escalates to the
+diagnose profile when failure evidence is present, and reports
+`escalated-to-diagnose` rather than escalating silently. An explicit `--intent` is
+always honoured, and absent intent still defaults to diagnose.
+
+See [Score a log in 30 seconds](#score-a-log-in-30-seconds) to run all of this.
 
 ### 2. A case file, not a prompt
 
@@ -353,10 +455,10 @@ instructions.
 
 | Path | Purpose |
 | --- | --- |
-| `packages\core` | Contracts, provenance, evidence sufficiency and the evidence gate |
+| `packages\core` | Contracts, provenance, evidence sufficiency, profile escalation and the evidence gate |
 | `packages` | Intake, classification, evidence, reduction, retrieval, review, and evaluation libraries |
 | `packages\casefile` | Portable, hash-verified case files: export, verify, diff, issue, replay |
-| `apps\cli` | Local command-line workflow, `demo` and the `attack` harness |
+| `apps\cli` | Local command-line workflow, the `gate` command, `demo` and the `attack` harness |
 | `apps\preview` | Loopback review UI |
 | `apps\plugin` | MCP server and approved Copilot handoff |
 | `skills\prepare-context` | Instructions used by Copilot and Agency |
