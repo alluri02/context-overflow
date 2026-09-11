@@ -32,6 +32,27 @@ jobs:
         run: npm run --silent cli -- extract --request "Diagnose the failing test." --source-id build fixtures/foundation/build.log --source-id change fixtures/intake/change.diff
       - name: Exercise durable reversible preparation
         run: npm run --silent cli -- prep --request "Diagnose the failing test." --source-id build fixtures/foundation/build.log --source-id tests fixtures/intake/test-output.tap
+      - name: Exercise the one-command ask path on a complete paste
+        run: npm run --silent cli -- ask "Fix this failing test" --log fixtures/ask/full-test-run.tap
+      - name: Confirm an ask whose cause is absent sends nothing
+        shell: bash
+        run: |
+          set +e
+          npm run --silent cli -- ask "Fix this failing test" --log fixtures/ask/missing-the-cause.tap >/dev/null
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "Expected an ask with an absent cause to exit 2, got $status" >&2
+            exit 1
+          fi
+      - name: Confirm autopilot sends with an incomplete-evidence banner
+        shell: bash
+        run: |
+          output=$(npm run --silent cli -- ask "Fix this failing test" --log fixtures/ask/missing-the-cause.tap --autopilot)
+          case "$output" in
+            *"CONTEXT OVERFLOW - INCOMPLETE EVIDENCE"*) ;;
+            *) echo "Expected autopilot to prepend an incomplete-evidence banner" >&2; exit 1 ;;
+          esac
       - name: Exercise the evidence gate on a question
         run: npm run --silent cli -- gate --action read --request "Fix this failing build" --source-id build fixtures/foundation/build.log
       - name: Confirm a durable action on weak evidence is withheld with an observable status
