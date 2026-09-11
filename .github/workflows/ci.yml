@@ -48,7 +48,8 @@ jobs:
       - name: Confirm a recorded override lets the caller proceed
         run: npm run --silent cli -- gate --action write --override ci --reason "Documented CI check" --request "Fix this failing build" --source-id build fixtures/foundation/build.log
       - name: Exercise every synthetic evaluation fixture without inference
-        run: npm run --silent eval -- --repeat 1      - name: Retain the private portable plugin bundle
+        run: npm run --silent eval -- --repeat 1
+      - name: Retain the private portable plugin bundle
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
