@@ -14,17 +14,31 @@ import { StoreError } from "@context-overflow/retrieval";
 import { ReviewError } from "@context-overflow/review";
 import { PluginError, publicError } from "@context-overflow/plugin/errors";
 import { EvaluationError } from "@context-overflow/eval";
+import { CaseFileError } from "@context-overflow/casefile";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError, readSource } from "./input.js";
 import { prepare, retrieve } from "./preparation.js";
 import { previewCommand, reviewCommand } from "./review.js";
 
-const HELP = `Context Overflow - local reversible context preparation
+const HELP = `Context Overflow - the evidence layer for coding agents
+
+Know whether the answer is even in the context before you trust it.
 
 Usage:
+  context-overflow demo [--out <local-directory>] [--json] [--keep-workspace]
+  context-overflow attack [--store <directory>] --case <saved-case-handle>
+    [--vector <elide-protected-span|rewrite-protected-span|tamper-source-blob|
+      tamper-omission-blob|tamper-case-root|forge-package-record>] ... [--json]
+  context-overflow casefile export [--store <directory>] --case <saved-case-handle>
+    [--out <local JSON path>]
+  context-overflow casefile verify <case-file> [--json]
+  context-overflow casefile diff <earlier-case-file> <later-case-file> [--json]
+  context-overflow casefile issue <case-file> [--attachment <name>] [--out <markdown path>]
+  context-overflow casefile replay <case-file>
   context-overflow eval [--repeat <1-3>] [--fixture <bundled-id>] [--output <local-directory>] [--json]
     [--model <concrete-model>] [--max-calls <1-24>]
     [--live --cli-path <absolute Copilot executable> --consent <exact-offline-plan-fingerprint>]
+  context-overflow eval finding <report.json> <report.json> [...] [--json]
   context-overflow handoff [--config <absolute JSON path>] --anchor <saved-review-anchor>
     --receipt <absolute saved CLI/MCP receipt JSON path>
   context-overflow preview [--store <directory>] --case <saved-case-handle> [--port <0-65535>]
@@ -41,6 +55,24 @@ Usage:
     --source-id <id> <file|-> [--source-id <id> --text <text>] ...
   context-overflow artifact --source-id <id> <file>
   context-overflow --help
+
+Evidence sufficiency is the headline result of prep, review and the plugin. It is a
+deterministic percentage of the evidence classes a task requires, with an explicit list of
+files the failure names but the context does not contain. It is not a probability, a
+confidence score, a correctness guarantee, or approval to send anything.
+The evidence gate has exactly two outcomes: proceed, or gather more evidence. There is no
+model tier, no router and no automatic model switch anywhere in this tool.
+
+demo runs the bundled red-herring scenario end to end, offline and deterministically. Model
+answers in the demo are authored recorded transcripts, clearly labeled, never live calls.
+attack copies a case into a private workspace, tampers it, and proves the pipeline refuses.
+It never modifies the case you point it at, and exits nonzero if any tampered case is accepted.
+
+casefile export produces a portable, hash-verified evidence bundle: the sufficiency report,
+every protected occurrence with exact provenance and SHA-256, every omission handle, the
+prepared payload digest and a replay prompt digest. verify recomputes all of it and fails
+closed on any mismatch. diff compares two exports. issue renders a GitHub-ready body. replay
+prints the exact prompt any agent or model can rerun later without the original files.
 
 ingest and extract read sources in argument order; each input needs a preceding --source-id.
 Use - once for raw UTF-8 stdin, --text for pasted text, or a regular local file.
@@ -66,6 +98,7 @@ Default stdout is the complete rendered payload, including task, warnings, sourc
 --json explicitly emits LOCAL diagnostics with original snapshots, not reduced model input.
 Counts compare complete original/prepared rendered payloads using the same declared estimator.
 Unique evidence, code/diffs, mixed/unknown sources and configurable neighbors are kept conservatively.
+Sources whose family is not confidently recognized are never reduced at all.
 Readiness (ready, needs-evidence, blocked) is not user approval or diagnostic completeness.
 The default store is .context-overflow; custom stores also contain their own Git exclusion.
 retrieve requires the independently saved case handle and revalidates the package and all blobs.
@@ -93,7 +126,9 @@ Live eval is a SEPARATE evaluation-only consent boundary for immutable bundled s
 It requires explicit access/model, total max-calls and the exact output-bound offline consent fingerprint.
 Durable reservations count possibly sent/failed/interrupted attempts; restarts do not reset the allowance or retry a side.
 There is no --yes, arbitrary dataset, paid judge, model switch, MCP evaluation/approval tool or inference in default eval/CI.
-Model-tier guidance is metadata after readiness: missing facts always favor Gather More Evidence over Deep.
+eval finding compares saved live reports for different models and states whether a prepared case
+closed the gap between them. It is an observation over these fixtures, never a recommendation,
+and it refuses to produce a finding from offline, simulated or non-comparable reports.
 `;
 
 class CliError extends Error {
@@ -121,6 +156,21 @@ async function main(args: string[]): Promise<void> {
     await evaluationCommand(args.slice(1));
     return;
   }
+  if (args[0] === "demo") {
+    const { demoCommand } = await import("./demo.js");
+    await demoCommand(args.slice(1));
+    return;
+  }
+  if (args[0] === "attack") {
+    const { attackCommand } = await import("./attack.js");
+    await attackCommand(args.slice(1));
+    return;
+  }
+  if (args[0] === "casefile") {
+    const { caseFileCommand } = await import("./casefile.js");
+    await caseFileCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "preview" || args[0] === "review") {
     await (args[0] === "preview" ? previewCommand(args.slice(1)) : reviewCommand(args.slice(1)));
     return;
@@ -130,7 +180,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, preview, handoff, or eval. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, preview, casefile, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),
@@ -170,7 +220,7 @@ try {
   if (process.argv[2] === "handoff") {
     const details = publicError(error);
     message = `[${details.code}] ${details.message}`;
-  } else if (error instanceof PluginError || error instanceof EvaluationError) {
+  } else if (error instanceof PluginError || error instanceof EvaluationError || error instanceof CaseFileError) {
     message = `[${error.code}] ${error.message}`;
   } else if (error instanceof ContractError) {
     message = error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ");

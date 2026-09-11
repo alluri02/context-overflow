@@ -18,6 +18,7 @@
     "packages/retrieval",
     "packages/reducer",
     "packages/review",
+    "packages/casefile",
     "packages/eval",
     "apps/preview",
     "apps/cli",
@@ -29,6 +30,8 @@
     "typecheck": "tsc -b && tsc -p tests/tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.ts",
     "cli": "node apps/cli/bin/context-overflow.js",
+    "demo": "node apps/cli/bin/context-overflow.js demo",
+    "demo:video": "node scripts/demo-video.mjs",
     "eval": "node apps/cli/bin/context-overflow.js eval"
   },
   "devDependencies": {

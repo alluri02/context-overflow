@@ -3,3 +3,5 @@ dist/
 *.tsbuildinfo
 coverage/
 .context-overflow/
+.demo-out/
+demo-run/

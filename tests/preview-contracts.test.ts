@@ -13,10 +13,13 @@ test("browser transport contracts accept the shared two-phase decision revision 
   const initial = await startReview(store, prepared.caseHandle);
   const summary = createReceiptSummary(initial);
   assert.deepEqual(parseSummary(JSON.parse(JSON.stringify(summary))), summary);
-  assert.throws(() => parseSummary({ ...summary, guidance: undefined }), /incomplete or inconsistent/);
-  assert.throws(() => parseSummary({ ...summary, guidance: { ...summary.guidance, tier: "Gather More Evidence" } }), /incomplete or inconsistent/);
+  assert.throws(() => parseSummary({ ...summary, gate: undefined }), /incomplete or inconsistent/);
+  assert.throws(() => parseSummary({ ...summary, gate: { ...summary.gate, decision: "proceed" } }), /incomplete or inconsistent/);
   assert.throws(() => parseSummary({
-    ...summary, guidance: { ...summary.guidance, inputs: { ...summary.guidance.inputs, evidenceCount: 0 } },
+    ...summary, gate: { ...summary.gate, inputs: { ...summary.gate.inputs, evidenceCount: 0 } },
+  }), /incomplete or inconsistent/);
+  assert.throws(() => parseSummary({
+    ...summary, gate: { ...summary.gate, statement: "Evidence sufficiency: 100% — trust me." },
   }), /incomplete or inconsistent/);
   const decided = await recordUserDecision(store, prepared.caseHandle, initial.binding, "approve");
   const approved = createReceiptSummary(decided);

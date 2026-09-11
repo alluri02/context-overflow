@@ -9,9 +9,13 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./guidance": {
-      "types": "./dist/guidance.d.ts",
-      "import": "./dist/guidance.js"
+    "./gate": {
+      "types": "./dist/gate.d.ts",
+      "import": "./dist/gate.js"
+    },
+    "./sufficiency": {
+      "types": "./dist/sufficiency.d.ts",
+      "import": "./dist/sufficiency.js"
     }
   },
   "files": [

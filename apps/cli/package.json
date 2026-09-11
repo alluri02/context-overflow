@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@context-overflow/classifiers": "0.1.0",
+    "@context-overflow/casefile": "0.1.0",
     "@context-overflow/core": "0.1.0",
     "@context-overflow/eval": "0.1.0",
     "@context-overflow/intake": "0.1.0",

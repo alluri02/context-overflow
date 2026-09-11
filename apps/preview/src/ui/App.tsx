@@ -8,10 +8,51 @@ import type { SourceView } from "./TextPanel";
 import { useReceipt } from "./useReceipt";
 import type { ReceiptSession } from "./useReceipt";
 
+function SufficiencyPanel({ summary }: { summary: ReceiptSummary }) {
+  const { sufficiency, decision, reasons } = summary.gate;
+  const tone = sufficiency.verdict === "sufficient" ? "success" : sufficiency.verdict === "partial" ? "warning" : "danger";
+  return <section className={`sufficiency-card is-${sufficiency.verdict}`} aria-labelledby="sufficiency-title">
+    <div className="card-title-row">
+      <h3 id="sufficiency-title">Evidence sufficiency</h3>
+      <span className={`badge ${tone}`}>{decision === "proceed" ? "Proceed" : "Gather more evidence"}</span>
+    </div>
+    <div className="sufficiency-gauge">
+      <strong className="sufficiency-percent">{number(sufficiency.percent)}%</strong>
+      <div className="sufficiency-track" role="img"
+        aria-label={`Evidence sufficiency ${sufficiency.percent} percent, ${sufficiency.verdict}`}>
+        <span className={`sufficiency-fill is-${sufficiency.verdict}`} style={{ width: `${sufficiency.percent}%` }} />
+      </div>
+    </div>
+    <p className="sufficiency-statement">{display(sufficiency.statement)}</p>
+    <ul className="sufficiency-requirements">
+      {sufficiency.requirements.map((requirement) => <li key={requirement.id} className={`is-${requirement.status}`}>
+        <span className="requirement-mark" aria-hidden="true">{requirement.status === "present" ? "✓" : requirement.status === "partial" ? "~" : "✕"}</span>
+        <span className="requirement-label">{display(requirement.label)}</span>
+        <span className="requirement-weight">{number(requirement.weight)} pts · {humanize(requirement.status)}</span>
+        <span className="requirement-finding">{display(requirement.finding)}</span>
+        {requirement.nextAction && <span className="requirement-action">{display(requirement.nextAction)}</span>}
+      </li>)}
+    </ul>
+    {sufficiency.namedButAbsent.length > 0 && <div className="named-absent">
+      <strong>Named in the evidence, absent from this context:</strong>
+      <ul>{sufficiency.namedButAbsent.map((entry) => <li key={entry.reference}>
+        <code>{display(entry.reference)}</code> · {number(entry.occurrences)} reference{entry.occurrences === 1 ? "" : "s"}
+      </li>)}</ul>
+    </div>}
+    <details className="token-limitations">
+      <summary>How this score is computed</summary>
+      <ul>{reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>
+      <p>{summary.gate.uncertainty}</p>
+      <Metadata value={summary.gate.inputs} label="Deterministic gate inputs" />
+    </details>
+  </section>;
+}
+
 function ReceiptOverview({ summary, onWarnings }: { summary: ReceiptSummary; onWarnings: () => void }) {
   const tokenizer = summary.tokenChange.after.tokenizer;
   const delta = summary.tokenChange.delta;
   return <>
+    <SufficiencyPanel summary={summary} />
     <div className="metrics-grid">
       <div className="metric"><span className="field-label">Original rendered tokens</span><strong>{number(summary.tokenChange.before.count)}</strong>
         <span>{number(summary.original.utf8Bytes)} original source bytes</span><small>UTF-8 · source content only</small></div>
@@ -54,12 +95,6 @@ function ReceiptOverview({ summary, onWarnings }: { summary: ReceiptSummary; onW
         <button type="button" className="text-button" onClick={onWarnings}>Inspect warnings & source ranges →</button>
       </section>
     </div>
-    <details className="token-limitations">
-      <summary>Model-tier guidance: {summary.guidance.tier}</summary>
-      <ul>{summary.guidance.reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>
-      <p>{summary.guidance.uncertainty}</p>
-      <Metadata value={summary.guidance.inputs} label="Deterministic guidance inputs" />
-    </details>
     <details className="identity-panel">
       <summary><span>Exact review identity</span><span className="identity-summary">Case, digests & generation · revision {number(summary.binding.revision)}</span></summary>
       <p>Actions bind to every value below, including both preparation epochs. A new generation or revision invalidates the previous acknowledgment, even when the bytes are unchanged.</p>
@@ -184,8 +219,8 @@ export function App() {
     </header>
     <main id="main-content">
       <section className="hero" aria-labelledby="page-title">
-        <div><span className="eyebrow">Inspect first. Decide deliberately.</span><h1 id="page-title">Less context.<br /><span>Nothing hidden.</span></h1>
-          <p className="hero-description">See what was kept, what was omitted, and why.<br className="wide-only" /> Restore exact blocks. Approve only what you’ve reviewed.</p></div>
+        <div><span className="eyebrow">Know before you trust.</span><h1 id="page-title">Is the answer<br /><span>even in here?</span></h1>
+          <p className="hero-description">One number, before the agent answers.<br className="wide-only" /> See what is present, what is cited, and what the failure names but you never supplied.</p></div>
         <div className="hero-receipt" aria-hidden="true"><span>LOCAL CONTEXT RECEIPT</span><div className="receipt-art-line" /><div className="receipt-art-line short" /><div className="receipt-art-rule" /><div className="receipt-art-line" /><strong>you decide<span>✓</span></strong><small>NOTHING SENT</small></div>
       </section>
       <aside className="privacy-note" aria-label="Local-only privacy guarantee">

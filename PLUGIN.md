@@ -229,9 +229,10 @@ ambiguous events are never added to those counts. Absent cache counts remain
 null; absent input/output or attribution makes usage unavailable. SDK API-call
 duration is not inference-only latency and is not relabeled as such.
 
-Receipts additionally expose pure evidence-first model-tier guidance with the
-readiness/complexity inputs and reasons. It grants no approval and never changes
-the exact model configured for handoff.
+Receipts additionally expose the deterministic evidence sufficiency score and the
+two-outcome evidence gate, with their inputs, reasons and uncertainty. The gate
+grants no approval, selects no model, and never changes the exact model
+configured for handoff.
 
 ## Separate paired evaluation CLI
 

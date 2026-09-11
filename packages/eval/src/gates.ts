@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
-  countTokens, hashBytes, hashText, recommendModelTier, utf8EstimateTokenizer,
+  countTokens, hashBytes, hashText, evaluateEvidenceGate, utf8EstimateTokenizer,
 } from "@context-overflow/core";
 import type { Readiness } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
@@ -156,11 +156,11 @@ export async function prepareFixture(fixture: SyntheticFixture, store: ContentSt
     sourceBytes, reconstructedBytes, omissionCount, exactOmissions, reductionFraction,
     minimumReduction: fixture.minimumReduction, assertions, failures,
   };
-  const guidance = recommendModelTier({
+  const evidenceGate = evaluateEvidenceGate({
     integrity: integrity === "validated" ? "validated" : "failed", readiness,
     sourceTypes: intake.sources.map(({ artifact }) => artifact.type),
-    evidenceCount: document.context.evidenceManifest.length,
-    requiredEvidenceMissing: retainedVisibleEvidence !== expectedVisibleEvidence || gate.status !== "passed",
+    sources: intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content })),
+    evidence: document.context.evidenceManifest,
     estimatedContextTokens: after.count, intent: intake.intent.intent,
   });
   const report = FixtureReportSchema.parse({
@@ -170,7 +170,7 @@ export async function prepareFixture(fixture: SyntheticFixture, store: ContentSt
     caseHandle,
     original: { handle: await store.putBlob(Buffer.from(originalText)), hash: hashText(originalText), utf8Bytes: Buffer.byteLength(originalText), contextTokens: before },
     prepared: { handle: await store.putBlob(Buffer.from(preparedText)), hash: hashText(preparedText), utf8Bytes: Buffer.byteLength(preparedText), contextTokens: after },
-    tokenChange: document.tokenChange, readiness, guidance, gate,
+    tokenChange: document.tokenChange, readiness, evidenceGate, gate,
     liveEligible: gate.status === "passed" && readiness.status === "ready" && integrity === "validated",
   });
   return { fixture, preparation, originalText, preparedText, report };

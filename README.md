@@ -1,26 +1,125 @@
 # Context Overflow
 
+**The evidence layer for coding agents.**
+Know whether the answer is even in the context before you trust it.
+
+```text
+Evidence sufficiency: 43% — the inner exception this failure points at
+is not present in the context you provided.
+
+  + An observed failure signal      (20 pts)  present
+  + The declared failure type       (15 pts)  present
+  ~ The code location of the failure(16 pts)  partial
+  ! The cause the failure points at (25 pts)  absent
+  ! The source files it names       (16 pts)  absent
+  ! A reproduction command          ( 8 pts)  absent
+
+  Named in the evidence but absent from the context:
+    - /var/log/payments/settlement-inner-8f2c1.txt
+
+Gate: gather-more-evidence
+```
+
+Everyone else compresses context. Context Overflow tells you when the answer
+**isn't in there** — before an agent answers confidently from evidence it never
+had. A stronger model cannot compensate for missing evidence.
+
+## Run the demo
+
+```powershell
+npm ci
+npm run build
+npm run demo
+```
+
+It runs offline and deterministically in about ten seconds, with no model call
+and no network. See [DEMO.md](DEMO.md) for what each step proves.
+
+https://github.com/alluri02/context-overflow/raw/main/docs/context-overflow-demo.mp4
+
+![The evidence sufficiency score flipping from 43% to 92% after one named file is supplied](docs/demo-sufficiency.png)
+
 ```mermaid
 flowchart LR
     A[User-selected local files] --> B[Intake and classification]
     B --> C[Evidence extraction]
-    C --> D[Conservative reduction and validation]
-    D --> E[(Local case store)]
-    E --> F[CLI or loopback review UI]
-    F -->|Restore or reprepare| D
-    F -->|Explicit human approval| G[Bound approval receipt]
-    G --> H[Copilot or Agency plugin]
-    H --> I[Fresh isolated Copilot session<br/>Approved context only, zero tools]
+    C --> D[Evidence sufficiency score]
+    D --> E{Evidence gate}
+    E -->|gather more evidence| F[Named but absent files]
+    F -->|fetch and re-prepare| C
+    E -->|proceed| G[Conservative reduction and validation]
+    G --> H[(Local case store)]
+    H --> I[CLI or loopback review UI]
+    I -->|Explicit human approval| J[Bound approval receipt]
+    H --> K[Portable, hash-verified case file]
+    K --> L[GitHub issue · replay · diff]
+    J --> M[Copilot or Agency plugin]
 ```
 
-Context Overflow prepares smaller, evidence-preserving troubleshooting context
-before a coding agent reasons over it. Selected files stay local while you inspect
-the prepared result, restore omitted content, and explicitly approve the exact
-payload.
+## The three things this does
 
-The project does not host a service, approve content automatically, or edit target
-code. It also cannot remove content that was already pasted into an existing agent
-conversation.
+### 1. Evidence sufficiency, before the agent answers
+
+A deterministic weighted score of the evidence classes a task actually requires:
+an observed failure, its declared type, its location in code, the cause it points
+at, the files it names, and a way to reproduce it. Weights depend only on the
+declared intent and always sum to 100. Partially satisfied classes earn half
+weight.
+
+The actionable output is `namedButAbsent`: files the protected evidence refers to
+that you never supplied. That is the list that tells you what to fetch next.
+
+The gate has exactly **two** outcomes — `proceed` or `gather-more-evidence`.
+There is no model tier, no router, and no automatic model switch anywhere in this
+tool. Sufficiency is evidence coverage, not a probability, a confidence score, a
+correctness guarantee, or approval to send anything.
+
+### 2. A case file, not a prompt
+
+`casefile export` produces a portable, hash-verified evidence bundle: the
+sufficiency report, every protected occurrence with exact provenance and SHA-256,
+every omission handle, the prepared payload digest, a stable evidence digest and a
+replay-prompt digest.
+
+```powershell
+npm run --silent cli -- casefile export --store $store --case $case --out bug.case.json
+npm run --silent cli -- casefile verify bug.case.json
+npm run --silent cli -- casefile issue  bug.case.json --out bug.md
+npm run --silent cli -- casefile replay bug.case.json
+npm run --silent cli -- casefile diff   before.case.json after.case.json
+```
+
+It attaches to a GitHub issue or an ADO bug, replays on any agent and any model
+later, verifies independently, and diffs against a future run. Every failing CI
+run can produce one, so a bug arrives with a verified repro instead of a log dump.
+
+We didn't shrink the prompt. We created the repro case that never existed.
+
+### 3. An evidence contract that fails closed
+
+`attack` copies a case into a private workspace, tampers it six ways, and proves
+the pipeline refuses each one. It never touches the case you point it at, and it
+exits nonzero if any tampered case is accepted.
+
+```powershell
+npm run --silent cli -- attack --store $store --case $case
+```
+
+| Attack | Contract |
+| --- | --- |
+| `elide-protected-span` | Protected evidence must survive byte-exact in the payload that claims to cover it |
+| `rewrite-protected-span` | An occurrence must still hash to its recorded protected bytes |
+| `tamper-source-blob` | A stored blob must hash to the handle that names it |
+| `tamper-omission-blob` | An omission must return exactly the bytes that were removed |
+| `tamper-case-root` | The stored root must be the canonical case the caller named |
+| `forge-package-record` | The persisted package encoding must be canonical and unduplicated |
+
+## What it does not do
+
+It does not host a service, approve content automatically, select or switch
+models, edit target code, or remove content that was already pasted into an
+existing agent conversation. Sources whose family is not confidently recognized
+are never reduced at all.
 
 ## Prerequisites
 
@@ -28,6 +127,7 @@ conversation.
 - npm **11.8 or newer in the 11.x line**
 - Windows or Linux
 - GitHub Copilot CLI or Agency only when testing the plugin integration
+- `ffmpeg` only when rendering the demo video
 
 ## Build
 
@@ -70,7 +170,7 @@ npm run --silent cli -- ingest `
   --source-id build .\fixtures\foundation\build.log
 ```
 
-Prepare a case and open the local review UI:
+Prepare a case, read its sufficiency, and open the local review UI:
 
 ```powershell
 $store = ".\.context-overflow"
@@ -79,12 +179,15 @@ $result = npm run --silent cli -- prep --json --store $store `
   --source-id build .\fixtures\foundation\build.log
 
 $case = ($result | ConvertFrom-Json).caseHandle
+npm run --silent cli -- review start --store $store --case $case
 npm run --silent cli -- preview --store $store --case $case
 ```
 
-Open the printed `http://127.0.0.1:<port>` URL. Review the evidence, omissions,
-warnings, and prepared text before approving. Approval records a local decision;
-it does not send anything by itself.
+`review start` prints the sufficiency score, every requirement and every named
+but absent file. Open the printed `http://127.0.0.1:<port>` URL to see the same
+score as the headline of the review UI, above the evidence, omissions and
+warnings. Approval records a local decision; it does not send anything by itself,
+at any sufficiency percentage.
 
 ## Configure the plugin
 
@@ -142,7 +245,9 @@ Start a new session and use a prompt such as:
 
 ```text
 Use the prepare-context skill. List the configured source IDs, then prepare the
-build source for diagnosing the failing build. Do not open the review until I ask.
+build source for diagnosing the failing build. Report the evidence sufficiency
+score and anything the failure names that I did not supply. Do not open the
+review until I ask.
 ```
 
 Then ask the agent to open the local review. Open the returned loopback URL
@@ -180,7 +285,8 @@ agency --no-aec plugin list --engine copilot
 A successful local smoke test should confirm that:
 
 1. `context_sources` returns only the configured source IDs.
-2. `context_prepare` creates a pending receipt without returning the raw files.
+2. `context_prepare` creates a pending receipt with an evidence sufficiency score
+   and gate decision, without returning the raw files.
 3. `context_open_review` returns a loopback URL.
 4. Approval requires a real action in the review UI or interactive CLI.
 5. `context_receipt` reports the exact current decision and binding.
@@ -223,16 +329,21 @@ instructions.
 
 | Path | Purpose |
 | --- | --- |
+| `packages\core` | Contracts, provenance, evidence sufficiency and the evidence gate |
 | `packages` | Intake, classification, evidence, reduction, retrieval, review, and evaluation libraries |
-| `apps\cli` | Local command-line workflow |
+| `packages\casefile` | Portable, hash-verified case files: export, verify, diff, issue, replay |
+| `apps\cli` | Local command-line workflow, `demo` and the `attack` harness |
 | `apps\preview` | Loopback review UI |
 | `apps\plugin` | MCP server and approved Copilot handoff |
 | `skills\prepare-context` | Instructions used by Copilot and Agency |
+| `scripts\demo-video.mjs` | Renders the recorded demo to MP4 with ffmpeg (`npm run demo:video`) |
+| `docs\context-overflow-demo.mp4` | Recording of the offline demo |
 | `dist\context-overflow` | Generated distributable plugin |
 
-For security boundaries, configuration details, approval behavior, and handoff
-limitations, read [PLUGIN.md](PLUGIN.md). For the offline and optional live
-evaluation workflow, read [EVALUATION.md](EVALUATION.md).
+For the demo script, read [DEMO.md](DEMO.md). For security boundaries,
+configuration details, approval behavior, and handoff limitations, read
+[PLUGIN.md](PLUGIN.md). For the offline and optional live evaluation workflow and
+prepared-case findings, read [EVALUATION.md](EVALUATION.md).
 
 ## References
 

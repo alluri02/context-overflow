@@ -1,4 +1,4 @@
-# Paired evaluation and evidence-first guidance
+# Paired evaluation and evidence sufficiency
 
 ## Offline is the default
 
@@ -211,25 +211,53 @@ Deleting/relocating an allowance is not permission to spend again. A new live
 comparison requires explicit new authorization. It is a small conservative call
 guard, not a currency budget or guarantee about unobservable provider retries.
 
-## Guidance and telemetry
+## Evidence sufficiency and the evidence gate
 
-`recommendModelTier` is pure `evidence-first-v1` metadata, shared by evaluation
-reports, CLI receipts, the receipt preview and MCP receipt projections. It does not pull SDK/server
-code into the browser and never changes the configured model used by a pair.
+`scoreSufficiency` and `evaluateEvidenceGate` are pure `evidence-sufficiency-v1`
+and `evidence-gate-v1` metadata, shared by evaluation reports, CLI receipts, the
+receipt preview and MCP receipt projections. They do not pull SDK/server code
+into the browser and never change the configured model used by a pair.
 
-| Recommendation | Deterministic rationale |
+Sufficiency is a deterministic weighted percentage of the evidence classes a task
+requires. Weights depend only on the declared intent and always sum to 100.
+
+| Required evidence class | Satisfied when |
 | --- | --- |
-| Gather More Evidence | Unvalidated/failed integrity, non-ready evidence, zero protected evidence, or a known missing required fact; always outranks Deep |
-| Fast | Ready single-source diagnose/explain task, at most 16 protected occurrences and 4096 estimated payload tokens |
-| Deep | Ready multi-source/code/diff task, review/implement intent, or over 8192 estimated payload tokens |
-| Auto | Ready default when those simple/complex thresholds do not justify a more specific tier |
+| An observed failure signal | At least one `error-message` or `failing-test` occurrence is present |
+| The declared failure type | At least one `exception-type` occurrence is present |
+| The code location of the failure | Stack frames are present and the trace is not elided before the failing frame |
+| The cause the failure points at | Every declared causal link (`--->`, `Caused by:`, inner-exception markers) resolves to a failure type that is actually present |
+| The source files the failure names | Every file named by the protected evidence is supplied as a source |
+| A command that reproduces the failure | At least one `command` occurrence is present |
 
-Every recommendation exposes its inputs, reasons and uncertainty. Readiness is
-only a basic evidence check; it is not completeness, approval or proof that a
-stronger model can recover missing facts. Tiers are not provider prices.
+Partially satisfied classes earn half weight. Files that the evidence names but
+the context does not contain are listed explicitly in `namedButAbsent`, which is
+the actionable output: it tells the user exactly what to fetch next.
 
-`TelemetryEventSchema` is a strict allowlist of mode, pair side/outcome, tier,
-numeric estimated/actual counts, monotonic latency and a counted-attempt flag.
+The gate has exactly two outcomes. `proceed` requires validated integrity, ready
+readiness, recognized sources and a `sufficient` verdict. Everything else is
+`gather-more-evidence`. There is no model tier, no router and no automatic model
+switch. A stronger model cannot compensate for missing evidence.
+
+Sufficiency is a coverage measure, not a probability, a confidence score, a
+correctness guarantee or approval to send anything.
+
+## Prepared-case findings
+
+`context-overflow eval finding <report.json> <report.json> [...]` compares saved
+reports and states whether a prepared case closed the gap between two models. It
+is an observation over this small curated fixture set and one explicit rubric,
+never a recommendation or a ranking. It refuses to produce a finding unless every
+report is a live measured run over the same fixture set, selection and repeat
+count, with distinct concrete models and both sides scored. Offline, simulated or
+non-comparable reports return an explicit `unavailable` status and a reason, and
+the CLI exits nonzero rather than asserting a comparison.
+
+## Telemetry
+
+`TelemetryEventSchema` is a strict allowlist of mode, pair side/outcome, gate
+decision, sufficiency percentage and verdict, numeric estimated/actual counts,
+monotonic latency and a counted-attempt flag.
 It has **no source/fixture/model/session/user IDs, paths, hashes, timestamps,
 prompts, snippets, responses, secrets, exception text or arbitrary metadata**.
 Nothing uploads telemetry. Raw synthetic prompt/answer blobs and bounded local

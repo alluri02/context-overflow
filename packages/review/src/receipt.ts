@@ -1,7 +1,7 @@
-import { createSourceIndex, hashText, recommendModelTier } from "@context-overflow/core";
+import { createSourceIndex, hashText, evaluateEvidenceGate, formatSufficiency } from "@context-overflow/core";
 import type {
   ArtifactType, ContextWarning, EvidenceCoverage, EvidencePriority, EvidenceSpan,
-  ModelGuidance, Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord,
+  EvidenceGate, Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord,
 } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
 import type { ReviewStore } from "@context-overflow/retrieval";
@@ -32,7 +32,7 @@ export interface ReceiptSummary {
   packageId: string;
   summary: string;
   readiness: Readiness;
-  guidance: ModelGuidance;
+  gate: EvidenceGate;
   tokenChange: TokenChange;
   original: { utf8Bytes: number; utf16Units: number };
   prepared: { utf8Bytes: number; utf16Units: number };
@@ -67,10 +67,11 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
     packageId: document.context.id,
     summary: "Local, validated context for inspection. All source bytes remain retrievable. Approval is separate from readiness and from explicit agent handoff.",
     readiness: document.context.readiness, tokenChange: document.tokenChange,
-    guidance: recommendModelTier({
+    gate: evaluateEvidenceGate({
       integrity: review.preparation.integrity, readiness: document.context.readiness,
       sourceTypes: root.intake.sources.map(({ artifact }) => artifact.type),
-      evidenceCount: document.context.evidenceManifest.length,
+      sources: root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content })),
+      evidence: document.context.evidenceManifest,
       estimatedContextTokens: document.tokenChange.after.count, intent: root.intake.intent.intent,
     }),
     original: {
@@ -239,11 +240,16 @@ export async function reviewText(store: ReviewStore, expectedAnchor: string, bin
 
 export function formatReceipt(summary: ReceiptSummary): string {
   const count = summary.tokenChange;
+  const sufficiency = summary.gate.sufficiency;
   return safeDisplay([
     "Context Overflow - local context receipt",
     summary.summary,
+    "",
+    sufficiency.statement,
+    ...formatSufficiency(sufficiency).split("\n").slice(1),
+    `Gate: ${summary.gate.decision}. ${summary.gate.reasons.join(" ")}`,
+    "",
     `Review: ${summary.status}; readiness: ${summary.readiness.status}`,
-    `Guidance: ${summary.guidance.tier}. ${summary.guidance.reasons.join(" ")} ${summary.guidance.uncertainty}`,
     `Anchor: ${summary.binding.anchorCaseHandle}`,
     `Case: ${summary.binding.caseHandle}`,
     `Generation: ${summary.binding.generation}; revision: ${summary.binding.revision}`,

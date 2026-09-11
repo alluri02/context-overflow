@@ -9,6 +9,21 @@ import { PluginError } from "@context-overflow/plugin/errors";
 import { safeDisplay } from "@context-overflow/review";
 
 export async function evaluationCommand(args: string[]): Promise<void> {
+  if (args[0] === "finding") {
+    const { readFile } = await import("node:fs/promises");
+    const { comparePreparedCase, formatFinding } = await import("@context-overflow/eval");
+    const paths = args.slice(1).filter((argument) => argument !== "--json");
+    if (paths.length < 2) {
+      throw new EvaluationError("invalid-evaluation-report", "eval finding compares at least two saved evaluation report JSON files.");
+    }
+    const reports = await Promise.all(paths.map(async (path) => JSON.parse(await readFile(path, "utf8"))));
+    const finding = comparePreparedCase(reports);
+    process.stdout.write(args.includes("--json") ? `${JSON.stringify(finding, null, 2)}\n` : safeDisplay(formatFinding(finding)));
+    if (finding.status !== "measured") {
+      process.exitCode = 2;
+    }
+    return;
+  }
   const { values, tokens } = parseArgs({
     args, strict: true, allowPositionals: false, tokens: true,
     options: {

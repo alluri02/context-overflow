@@ -8,6 +8,7 @@
     { "path": "packages/retrieval" },
     { "path": "packages/reducer" },
     { "path": "packages/review" },
+    { "path": "packages/casefile" },
     { "path": "packages/eval" },
     { "path": "apps/preview" },
     { "path": "apps/cli" },
