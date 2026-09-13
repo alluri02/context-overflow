@@ -25,6 +25,7 @@ const HELP = `Context Overflow - the evidence layer for coding agents
 Know whether the answer is even in the context before you trust it.
 
 Usage:
+  context-overflow ask "<your question>" [--log <file|->] [--autopilot] [--json]
   context-overflow demo [--out <local-directory>] [--json] [--keep-workspace]
   context-overflow attack [--store <directory>] --case <saved-case-handle>
     [--vector <elide-protected-span|rewrite-protected-span|tamper-source-blob|
@@ -58,8 +59,13 @@ Usage:
   context-overflow artifact --source-id <id> <file>
   context-overflow --help
 
-Evidence sufficiency is the headline result of prep, review and the plugin. It is a
-deterministic percentage of the evidence classes a task requires, with an explicit list of
+ask is the one-command path: paste a log, get the prompt that should be sent instead.
+It scores the evidence, reduces the noise, and prints the prepared prompt. When the cause
+is absent it sends nothing and exits 2, naming what to supply. --autopilot sends anyway
+with an explicit incomplete-evidence banner prepended, telling the model to name what is
+missing rather than infer it.
+
+Evidence sufficiency is the headline result of prep, review and the plugin. It is adeterministic percentage of the evidence classes a task requires, with an explicit list of
 files the failure names but the context does not contain. It is not a probability, a
 confidence score, a correctness guarantee, or approval to send anything.
 The evidence gate has exactly two outcomes: proceed, or gather more evidence. There is no
@@ -189,6 +195,11 @@ async function main(args: string[]): Promise<void> {
     await gateCommand(args.slice(1));
     return;
   }
+  if (args[0] === "ask") {
+    const { askCommand } = await import("./ask.js");
+    await askCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "preview" || args[0] === "review") {
     await (args[0] === "preview" ? previewCommand(args.slice(1)) : reviewCommand(args.slice(1)));
     return;
@@ -198,7 +209,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ingest, extract, prep, retrieve, review, preview, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ask, ingest, extract, prep, retrieve, review, preview, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),
