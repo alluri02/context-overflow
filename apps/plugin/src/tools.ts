@@ -1,11 +1,10 @@
 import { z } from "zod";
 import { ToolSchema } from "@modelcontextprotocol/sdk/types.js";
-import { ingest, isWithin } from "@context-overflow/intake";
+import { ingest } from "@context-overflow/intake";
 import { prepareContext } from "@context-overflow/reducer";
-import { FileSystemStore } from "@context-overflow/retrieval";
 import { startPreview } from "@context-overflow/preview";
 import {
-  createReceiptSummary, inspectReceipt, receiptPage, reprepareReview, restoreReview, revokeReview,
+  addEvidenceReview, createReceiptSummary, inspectReceipt, receiptPage, reprepareReview, restoreReview, revokeReview,
   reviewText, safeDisplay, startReview,
 } from "@context-overflow/review";
 import {
@@ -18,6 +17,7 @@ import { cancellableStore } from "./cancellation.js";
 import { PluginError, publicError } from "./errors.js";
 import { approvedHandoff } from "./handoff.js";
 import type { FreshContextAdapter } from "./handoff.js";
+import { openConfiguredStore } from "./store.js";
 
 const ObjectResult = z.record(z.string(), z.unknown());
 
@@ -65,14 +65,7 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
   const shutdown = new AbortController();
 
   async function openStore(signal: AbortSignal, create = false) {
-    signal.throwIfAborted();
-    await config.storeParent.check();
-    const store = await FileSystemStore.open(config.value.store, { create });
-    if (isWithin(config.pluginRoot, store.directory)) {
-      throw new PluginError("unsafe-store-location", "Case state must remain outside the installed plugin.");
-    }
-    signal.throwIfAborted();
-    return store;
+    return openConfiguredStore(config, signal, create);
   }
   async function scopedStore(signal: AbortSignal, create = false) {
     return cancellableStore(await openStore(signal, create), signal);
@@ -110,7 +103,12 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
           preview = undefined;
         }
         const store = await openStore(signal);
-        const opened = await startPreview({ store, caseHandle: anchor, onError });
+        const opened = await startPreview({
+          store,
+          caseHandle: anchor,
+          onError,
+          addEvidence: (binding, evidence) => addEvidenceReview(store, anchor, binding, evidence),
+        });
         preview = opened;
         if (signal.aborted) {
           await preview.close();

@@ -9,6 +9,8 @@ Use the `context-overflow` MCP server's advertised tool names (the host may add 
 namespace prefix). The owner must first configure the built plugin as described
 in `PLUGIN.md`. Do not read arbitrary local files to work around missing tools or
 configuration. Do not run a model or edit target code as part of preparation.
+In the GitHub Copilot app, this skill is invoked as
+`/context-overflow:prepare-context`.
 
 1. Prefer **local files explicitly selected by the user**. Call `context_sources`
    for their configured IDs, not paths or contents. Never use file-reading tools
@@ -32,8 +34,12 @@ configuration. Do not run a model or edit target code as part of preparation.
    readiness, estimator labels, warnings and approval state. Use `context_inspect`
    only for paginated metadata. Do not dump original sources, package roots,
    diagnostic JSON or the prepared payload into this conversation.
-6. At the user's request, call `context_open_review` once and show its exact
-   loopback URL. Opening/reopening is a mutation and invalidates approval.
+6. In the GitHub Copilot app, prefer the `context-overflow-review` canvas and
+   open it with only the returned `anchorCaseHandle`. The canvas has no
+   agent-callable actions. Its evidence picker is human-operated; never automate
+   file selection or upload. If the canvas is unavailable or the user explicitly
+   requests a browser URL, call `context_open_review` once and show its exact
+   loopback URL. That fallback starts/reopens a review and invalidates approval.
    **The human must inspect and click Approve, or use the real interactive CLI.**
    Never automate approval through a browser, HTTP, shell, TTY fabrication,
    journal writes or the interactive adapter. There is no MCP approval tool.
@@ -59,16 +65,6 @@ configuration. Do not run a model or edit target code as part of preparation.
 To produce a portable, hash-verified record of a case that others can verify and
 replay later, tell the user to run `context-overflow casefile export` in their own
 terminal. The MCP server deliberately has no case-file, attack or evaluation tool.
-
-`context_retrieve` is disabled unless the local owner explicitly enabled content
-tools. Even then, use it only for a specific user-requested bounded source,
-evidence or omission page. It copies those bytes into this conversation and does
-not approve them for handoff. Prefer private preview/CLI inspection instead.
-
-Do not publish, submit to a marketplace, run evaluations, self-approve, restore
-credentials, or automatically modify the user's project. The original CLI
-fallback and the installed runtime/authentication limitations are in `PLUGIN.md`.
-
 
 `context_retrieve` is disabled unless the local owner explicitly enabled content
 tools. Even then, use it only for a specific user-requested bounded source,

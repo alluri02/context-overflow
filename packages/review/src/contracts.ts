@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { EvidenceIdSchema, HashSchema, IdentifierSchema, RetrievalHandleSchema } from "@context-overflow/core";
+import {
+  DescriptionSchema, EvidenceIdSchema, HashSchema, IdentifierSchema, INTAKE_LIMITS,
+  RetrievalHandleSchema, TextSchema,
+} from "@context-overflow/core";
 import { JOURNAL_LIMITS } from "@context-overflow/retrieval";
 
 export const REVIEW_LIMITS = Object.freeze({
@@ -49,7 +52,7 @@ export const ReviewStateSchema = z.strictObject({
   revision: RevisionSchema,
   generation: z.uuid(),
   status: z.enum(["pending", "approved", "rejected", "invalidated"]),
-  reason: z.enum(["opened", "restoring", "reprepared", "approved", "rejected", "revoked", "validation-failed"]),
+  reason: z.enum(["opened", "restoring", "reprepared", "evidence-added", "approved", "rejected", "revoked", "validation-failed"]),
   subject: ReviewSubjectSchema.nullable(),
   decision: DecisionSchema.nullable(),
 }).superRefine((state, context) => {
@@ -60,6 +63,17 @@ export const ReviewStateSchema = z.strictObject({
   }
 });
 export type ReviewState = z.infer<typeof ReviewStateSchema>;
+
+export const AddedEvidenceSchema = z.strictObject({
+  id: IdentifierSchema,
+  name: DescriptionSchema.max(512),
+  content: TextSchema.refine(
+    (content) => Buffer.byteLength(content, "utf8") > 0
+      && Buffer.byteLength(content, "utf8") <= INTAKE_LIMITS.maxSourceBytes,
+    "Evidence must be nonempty UTF-8 text no larger than 1 MiB.",
+  ),
+});
+export type AddedEvidence = z.infer<typeof AddedEvidenceSchema>;
 
 export const ReviewSectionSchema = z.enum(["evidence", "transformations", "warnings", "mappings", "retrieval", "restorations"]);
 export type ReviewSection = z.infer<typeof ReviewSectionSchema>;

@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { RetrievalHandleSchema, SourceError, decodeUtf8, hashText } from "@context-overflow/core";
-import { loadPreparedContext, reprepareContext, restoreOmission } from "@context-overflow/reducer";
+import {
+  INTAKE_LIMITS, IntakeOutputSchema, RetrievalHandleSchema, SourceError, countTokens,
+  createArtifact, decodeUtf8, hashText, utf8EstimateTokenizer,
+} from "@context-overflow/core";
+import { classifyArtifact } from "@context-overflow/classifiers";
+import { loadPreparedContext, prepareContext, reprepareContext, restoreOmission } from "@context-overflow/reducer";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
 import type { JournalHead, JournalVersion, ReviewStore } from "@context-overflow/retrieval";
-import { ReviewBindingSchema, ReviewError, ReviewStateSchema } from "./contracts.js";
-import type { ReviewBinding, ReviewState, ReviewSubject } from "./contracts.js";
+import { AddedEvidenceSchema, ReviewBindingSchema, ReviewError, ReviewStateSchema } from "./contracts.js";
+import type { AddedEvidence, ReviewBinding, ReviewState, ReviewSubject } from "./contracts.js";
 
 // One active review per trusted store. A second CLI/server supersedes the first,
 // even when it opens a restored case under a different anchor.
@@ -201,6 +205,59 @@ export async function reprepareReview(store: ReviewStore, expectedAnchor: string
   const subject = await subjectFor(store, expectedAnchor, result);
   const pending = await writeReview(store, changing, {
     ...changing.state, revision: changing.state.revision + 1, status: "pending", subject,
+  });
+  return loadReview(store, expectedAnchor, bindingFor(pending.state));
+}
+
+function intakeWithEvidence(preparation: ValidatedPreparation, input: AddedEvidence) {
+  const evidence = AddedEvidenceSchema.parse(input);
+  const current = preparation.root.intake;
+  if (current.sources.some(({ artifact }) => artifact.id === evidence.id)) {
+    throw new ReviewError("invalid-request", `Source ID "${evidence.id}" already belongs to this review. Choose a distinct ID.`);
+  }
+  if (current.sources.length >= INTAKE_LIMITS.maxSources) {
+    throw new ReviewError("invalid-request", `This review already contains the maximum of ${INTAKE_LIMITS.maxSources} sources.`);
+  }
+  const classification = classifyArtifact(evidence.content);
+  const artifact = createArtifact({
+    id: evidence.id,
+    name: evidence.name,
+    type: classification.type,
+    content: evidence.content,
+    timestamp: null,
+    metadata: { origin: "local-review-upload", fileName: evidence.name },
+  });
+  const totalBytes = current.sources.reduce((sum, source) => sum + source.artifact.byteLength, 0) + artifact.byteLength;
+  if (totalBytes > INTAKE_LIMITS.maxTotalBytes) {
+    throw new ReviewError("invalid-request", "Adding this file would exceed the 4 MiB combined source limit.");
+  }
+  return IntakeOutputSchema.parse({
+    ...current,
+    sources: [
+      ...current.sources,
+      { artifact, classification, tokenCount: countTokens(evidence.content, utf8EstimateTokenizer) },
+    ],
+  });
+}
+
+export async function addEvidenceReview(
+  store: ReviewStore,
+  expectedAnchor: string,
+  binding: ReviewBinding,
+  input: AddedEvidence,
+): Promise<ValidatedReview> {
+  const candidate = await loadReview(store, expectedAnchor, binding);
+  intakeWithEvidence(candidate.preparation, input);
+  const { previous, changing } = await beginReviewChange(store, expectedAnchor, binding, "evidence-added");
+  const preparation = await validateReviewChange(store, previous, changing);
+  const result = await prepareContext(intakeWithEvidence(preparation, input), store, preparation.root.options);
+  const subject = await subjectFor(store, expectedAnchor, result);
+  const pending = await writeReview(store, changing, {
+    ...changing.state,
+    caseHandle: result.caseHandle,
+    revision: changing.state.revision + 1,
+    status: "pending",
+    subject,
   });
   return loadReview(store, expectedAnchor, bindingFor(pending.state));
 }

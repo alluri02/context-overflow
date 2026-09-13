@@ -3,9 +3,11 @@ import type {
   ReviewRetrievalTarget, TextPage, TextRequest,
 } from "@context-overflow/review";
 import { EvidenceGateSchema } from "@context-overflow/core/gate";
+import { SufficiencyDeltaSchema } from "@context-overflow/core/sufficiency";
+import type { SufficiencyDelta } from "@context-overflow/core/sufficiency";
 
 type JsonRecord = Record<string, unknown>;
-type Route = "/api/receipt" | "/api/page" | "/api/text" | "/api/retrieve"
+type JsonRoute = "/api/receipt" | "/api/page" | "/api/text" | "/api/retrieve"
   | "/api/restore" | "/api/reprepare" | "/api/reopen" | "/api/decision";
 
 const JSON_LIMIT = 256 * 1024;
@@ -345,7 +347,7 @@ function httpError(status: number, body: unknown): ReceiptError {
   return new ReceiptError(suppliedCode, messages[status] ?? "The local request failed. Refresh the current receipt before taking another action.");
 }
 
-async function request(route: Route | "/api/bootstrap", signal: AbortSignal, csrf?: string, body?: unknown): Promise<Response> {
+async function request(route: JsonRoute | "/api/bootstrap", signal: AbortSignal, csrf?: string, body?: unknown): Promise<Response> {
   if (window.location.hostname !== "127.0.0.1" || !["http:", "https:"].includes(window.location.protocol)) {
     throw new ReceiptError("unsafe-origin", "Open the 127.0.0.1 address printed by the local preview command. No API request is sent from other hosts.");
   }
@@ -384,13 +386,14 @@ async function request(route: Route | "/api/bootstrap", signal: AbortSignal, csr
   return response;
 }
 
-export async function bootstrap(signal: AbortSignal): Promise<string> {
+export async function bootstrap(signal: AbortSignal): Promise<{ csrfToken: string; evidenceUploadEnabled: boolean }> {
   const value = await readJson(await request("/api/bootstrap", signal));
-  assert(record(value) && text(value.csrfToken) && value.csrfToken.length > 0 && value.csrfToken.length <= 512);
-  return value.csrfToken;
+  assert(record(value) && text(value.csrfToken) && value.csrfToken.length > 0 && value.csrfToken.length <= 512
+    && typeof value.evidenceUploadEnabled === "boolean");
+  return { csrfToken: value.csrfToken, evidenceUploadEnabled: value.evidenceUploadEnabled };
 }
 
-export async function postJson(route: Exclude<Route, "/api/retrieve">, body: unknown, csrf: string, signal: AbortSignal): Promise<unknown> {
+export async function postJson(route: Exclude<JsonRoute, "/api/retrieve">, body: unknown, csrf: string, signal: AbortSignal): Promise<unknown> {
   return readJson(await request(route, signal, csrf, body));
 }
 
@@ -398,4 +401,61 @@ export async function retrieve(binding: ReviewBinding, target: ReviewRetrievalTa
   const response = await request("/api/retrieve", signal, csrf, { binding, target });
   if (!response.headers.get("Content-Type")?.toLowerCase().startsWith("application/octet-stream")) throw invalidResponse();
   return new Blob([await readBytes(response, 1024 * 1024)], { type: "application/octet-stream" });
+}
+
+export interface EvidenceAddition {
+  receipt: ReceiptSummary;
+  delta: SufficiencyDelta;
+}
+
+export function parseEvidenceAddition(value: unknown): EvidenceAddition {
+  assert(record(value));
+  const receipt = parseSummary(value.receipt);
+  const delta = SufficiencyDeltaSchema.parse(value.delta);
+  assert(delta.after === receipt.gate.sufficiency.percent);
+  return { receipt, delta };
+}
+
+export async function uploadEvidence(
+  binding: ReviewBinding,
+  sourceId: string,
+  file: File,
+  csrf: string,
+  signal: AbortSignal,
+): Promise<unknown> {
+  if (!identifier(sourceId) || file.size < 1 || file.size > 1024 * 1024 || !file.name || file.name.length > 512) {
+    throw new ReceiptError("invalid-request", "Choose one nonempty UTF-8 text file up to 1 MiB and a distinct 1-128 character source ID.");
+  }
+  const encodedBinding = encodeURIComponent(JSON.stringify(binding));
+  const encodedName = encodeURIComponent(file.name);
+  if (encodedBinding.length > 4_096 || encodedName.length > 2_048) throw invalidResponse();
+  const response = await fetch("/api/evidence", {
+    method: "POST",
+    body: file,
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/octet-stream",
+      "X-Context-Overflow-CSRF": csrf,
+      "X-Context-Overflow-Binding": encodedBinding,
+      "X-Context-Overflow-Source-Id": sourceId,
+      "X-Context-Overflow-File-Name": encodedName,
+    },
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    credentials: "omit",
+    mode: "same-origin",
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+  });
+  if (!response.ok) {
+    let errorBody: unknown;
+    try {
+      errorBody = await readJson(response);
+    } catch (error) {
+      if (error instanceof ReceiptError) throw httpError(response.status, null);
+      throw error;
+    }
+    throw httpError(response.status, errorBody);
+  }
+  return readJson(response);
 }

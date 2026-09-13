@@ -12,6 +12,7 @@
   "files": ["dist"],
   "engines": { "node": ">=24.13.1 <25" },
   "dependencies": {
+    "@context-overflow/classifiers": "0.1.0",
     "@context-overflow/core": "0.1.0",
     "@context-overflow/evidence": "0.1.0",
     "@context-overflow/reducer": "0.1.0",

@@ -1,9 +1,9 @@
 # Local Copilot / Agency plugin
 
-This is a private, local **built-artifact** integration. It wraps the same intake,
-classifiers, evidence, reducer, retrieval and review code as the CLI. There is no
-hosted service, marketplace registration, release publication or automatic
-target-code editing.
+This is a private, local **Agent Plugins 1.0 built-artifact** integration. It
+wraps the same intake, classifiers, evidence, reducer, retrieval and review code
+as the CLI. The repository includes a local development marketplace; there is no
+hosted service, public marketplace publication or automatic target-code editing.
 
 **It cannot remove originals already pasted/read into the host conversation.**
 Select local files before the host reads them. Private inspection stays in the
@@ -20,29 +20,27 @@ npm ci
 npm run build
 ```
 
-The complete distributable is `dist\context-overflow`. Copy **that entire
-directory**, including `runtime`, `client`, manifests, skill and license notices,
-to an ordinary owner-controlled directory, for example `C:\tools\context-overflow`.
-It needs neither checkout sources nor `node_modules` nor an npm install at first
+The complete distributable is `dist\context-overflow`. It contains the root
+Agent Plugins manifests, `runtime`, `client`, `skills`, the Copilot extension
+under `com.github.copilot\extensions\context-overflow`, and license notices. It
+needs neither checkout sources nor `node_modules` nor an npm install at first
 tool call. CI also uploads this directory as a private workflow artifact.
-Do not install `OWNER/REPO`, the repository root or a remote repository subpath:
-those source paths do not contain the built `runtime` files.
 
-Direct Copilot:
+For local Copilot development, run from the repository root:
 
 ```powershell
 $env:CONTEXT_OVERFLOW_CONFIG = 'C:\work\context-config.json'
-copilot --no-auto-update plugin install 'C:\tools\context-overflow'
-copilot --no-auto-update plugins list --kind mcp --kind skill --scope plugin --json
+copilot --no-auto-update plugin marketplace add .
+copilot --no-auto-update plugin install context-overflow@context-overflow-local
+copilot --no-auto-update plugin list
 ```
 
-For an uncached local development load, use
-`copilot --no-auto-update --plugin-dir 'C:\tools\context-overflow'`.
-After rebuilding, explicitly reinstall the local artifact or use `--plugin-dir`;
-do not assume an installed cached copy updates itself.
-Copilot 1.0.81-14 accepts local installs but prints a deprecation warning: future
-versions may require marketplace installation. This document does not promise
-future local-install support or authorize marketplace publication.
+Close all GitHub Copilot app processes and restart the app after setting
+`CONTEXT_OVERFLOW_CONFIG`, because extension and MCP children inherit the app
+environment. After rebuilding, run the same marketplace install command again
+and restart rather than assuming an installed copy updates itself. The
+repository-local marketplace is for development only and is not a public
+publication.
 
 Agency Copilot uses the same artifact:
 
@@ -59,10 +57,9 @@ authentication and enterprise policies still apply. The plugin never grants
 `--allow-all-tools`. Installing/configuring a user's real host is a user-driven
 step; automated smoke installs use isolated disposable host homes only.
 
-On Linux use native absolute paths and the same commands, for example
-`export CONTEXT_OVERFLOW_CONFIG=/home/me/context/config.json` and
-`copilot --no-auto-update plugin install /home/me/tools/context-overflow`.
-Windows and Linux are the supported/tested bundle platforms; macOS is not claimed.
+On Linux use native absolute paths and the same marketplace commands after
+`export CONTEXT_OVERFLOW_CONFIG=/home/me/context/config.json`. Windows and Linux
+are the supported/tested bundle platforms; macOS is not claimed.
 
 ## Owner-selected files and stable writable state
 
@@ -114,15 +111,16 @@ Starting another preview is an explicit new review.
 
 ## Skill, receipt and real approval
 
-Ask the loaded `prepare-context` skill to prepare selected source IDs for the
-separate task. Preparation returns only receipt metadata; it does not return the
-full payload, originals, source paths, root or diagnostic document.
+In the GitHub Copilot app, invoke the loaded skill as
+`/context-overflow:prepare-context`, then ask it to prepare selected source IDs
+for the separate task. Preparation returns only receipt metadata; it does not
+return the full payload, originals, source paths, root or diagnostic document.
 
 | Tool | Boundary |
 | --- | --- |
 | `context_sources` | List configured IDs/capabilities without reading content or creating state |
 | `context_prepare` | Explicit shared preparation plus a new pending review |
-| `context_open_review` | Explicit new/reopened loopback preview; returns URL and new receipt, never approval |
+| `context_open_review` | Browser fallback that explicitly starts/reopens a loopback preview; returns URL and new receipt, never approval |
 | `context_receipt` | Read-only current bounded receipt, binding and user decision |
 | `context_inspect` | Read-only paginated evidence/provenance/omission/warning metadata |
 | `context_retrieve` | Opt-in, explicitly selected bounded content page; disabled by default |
@@ -131,12 +129,32 @@ full payload, originals, source paths, root or diagnostic document.
 | `context_revoke` | Explicit invalidation; cannot retract an in-flight transmitted prompt |
 | `context_handoff` | Verify the human decision and send only approved context to a fresh tool-denied session |
 
-Open the exact returned `http://127.0.0.1:<port>` URL yourself. Inspect sources,
-evidence, omissions, framing, counts and warnings; restore if needed; click
-**Approve** only for the desired current payload. Existing Host/Origin/CSRF,
-loopback, safe-rendering and readiness protections apply unchanged to packaged
-assets. There is no MCP approve tool, `--yes`, writable approval flag or automated
-browser approval. An agent opening the URL is not a human decision.
+The preferred app flow opens canvas ID `context-overflow-review` with only the
+`anchorCaseHandle` returned by `context_prepare`. The canvas exposes no
+agent-callable actions. Its file picker is operated by the human and sends only
+the explicitly selected bytes to the same-origin loopback server; adding evidence
+creates a fresh prepared case under the stable anchor and invalidates prior
+approval. Each embedded canvas URL also carries a fresh high-entropy local
+capability, so another origin cannot guess and frame the approval document. If
+the canvas is unavailable, use `context_open_review` and open its exact
+`http://127.0.0.1:<port>` URL yourself.
+
+Inspect sources, evidence, omissions, framing, counts and warnings; restore if
+needed; click **Approve** only for the desired current payload. Existing
+Host/Origin/CSRF, loopback, safe-rendering and readiness protections apply
+unchanged to packaged assets. There is no MCP approve tool, `--yes`, writable
+approval flag or automated browser approval. An agent opening the canvas or URL
+is not a human decision.
+
+The packaged Copilot extension also installs a pre-tool evidence gate. It becomes
+active in a session after the slash command, a Context Overflow MCP call, or the
+review canvas is opened. File writes, repository mutations, canvas/browser
+actions, shell commands not proven read-only, unknown tools, and scripted calls
+to the decision/evidence endpoints are denied when the current gate is
+insufficient or unavailable, receive an explicit caution when partial, and
+retain normal host permission handling when sufficient.
+The gate is not an OS sandbox and its activation state is in-memory; after an
+extension process restart, invoke Context Overflow again before relying on it.
 
 After the user decides, `context_receipt` obtains the current binding without
 resetting it. Handoff requires the independently saved anchor, complete current
@@ -279,24 +297,22 @@ One tool operation runs at a time; additional calls get an explicit busy error,
 not an unbounded queue. Original prepared payloads up to 8 MiB use worker IPC and
 SDK stdio, never process command-line arguments.
 
-This intentionally uses the **legacy shared plugin format**: root `plugin.json`
-with `skills`/`mcpServers`, root `.mcp.json`, and root `agency.json` with
-`engines: ["copilot"]`. The exact Agent Plugins 1.0 `$schema` URL is intentionally
-absent. Opting into 1.0 would require its closed manifest, root `mcp.json`, fixed
-layout and client-specific agent locations; mixing that schema with these legacy
-fields would be wrong. `${PLUGIN_ROOT}` is the shared legacy launcher variable;
-`${PLUGIN_DATA}` is not assumed. There is no duplicate plugin manifest or
-`.claude-plugin` directory and no claim of Claude support.
+The bundle uses **Agent Plugins 1.0**: root `plugin.json` and `mcp.json` use the
+1.0 schemas, the skill remains under `skills`, and Copilot-specific canvas/hook
+wiring is packaged under
+`com.github.copilot\extensions\context-overflow`. Root `agency.json` remains
+separate Agency marketplace metadata. `${PLUGIN_ROOT}` resolves the bundled MCP
+launcher; `${PLUGIN_DATA}` is not assumed. There is no duplicate plugin manifest
+or `.claude-plugin` directory and no claim of Claude support.
 
-Host research observed Copilot **1.0.81-14** and Agency **2026.9.8.3** on Windows
-ARM64. The SDK's reference bundled runtime is **1.0.83**; installed-runtime
-compatibility is determined by the fail-closed preflight, not npm package metadata
-or a version guess. Host loader smoke checks are separate from model inference.
-An isolated direct Copilot install discovered this MCP and skill as enabled.
-Agency's `copilot --plugin local:<bundle> -- plugin list` recognized the same
-artifact. In this Copilot version, plural `plugins list` omits ephemeral
-`--plugin-dir` components; use the installed route for component discovery and
-singular `plugin list` to check an ephemeral plugin load.
+Host loader smoke checks are separate from model inference. An isolated Copilot
+local-marketplace install discovered the MCP server and skill as enabled, and the
+project extension registered the `context-overflow-review` canvas with no
+agent-callable actions. An isolated Agency `local:<bundle>` launch completed, but
+its in-session plugin listing did not expose the ephemeral component inventory;
+that smoke is therefore evidence of bundle loading only, not full Agency
+component compatibility. Installed-runtime compatibility is determined by the
+fail-closed preflight, not npm package metadata or a version guess.
 
 One explicitly authorized **non-inference** installed-host preflight also
 completed SDK connect/builtin-plugin registration, existing gh-cli auth status,

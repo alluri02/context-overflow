@@ -10,7 +10,12 @@ await rm(destination, { recursive: true, force: true });
 await mkdir(join(destination, "runtime"), { recursive: true });
 const result = await build({
   absWorkingDir: root,
-  entryPoints: { mcp: "apps/plugin/dist/main.js", cli: "apps/cli/dist/main.js", "copilot-worker": "apps/plugin/dist/copilot-worker.js" },
+  entryPoints: {
+    mcp: "apps/plugin/dist/main.js",
+    cli: "apps/cli/dist/main.js",
+    "copilot-worker": "apps/plugin/dist/copilot-worker.js",
+    "extension-runtime": "apps/plugin/dist/extension-runtime.js",
+  },
   outdir: join(destination, "runtime"),
   outExtension: { ".js": ".mjs" },
   bundle: true, platform: "node", format: "esm", target: "node24",
@@ -43,12 +48,17 @@ for (const output of Object.values(result.metafile.outputs)) {
     }
   }
 }
-for (const name of ["plugin.json", "agency.json", ".mcp.json", "LICENSE", "PLUGIN.md", "EVALUATION.md", "DEMO.md", "skills"]) {
+for (const name of ["plugin.json", "agency.json", "mcp.json", "LICENSE", "PLUGIN.md", "EVALUATION.md", "DEMO.md", "skills"]) {
   await cp(join(root, name), join(destination, name), { recursive: true, errorOnExist: true, force: false });
 }
+await cp(
+  join(root, ".github", "extensions", "context-overflow"),
+  join(destination, "com.github.copilot", "extensions", "context-overflow"),
+  { recursive: true, errorOnExist: true, force: false },
+);
 await cp(join(root, "apps", "preview", "dist", "client"), join(destination, "client"), { recursive: true });
 await writeFile(join(destination, "package.json"), `${JSON.stringify({
-  name: "context-overflow-local-plugin", version: "0.1.0", private: true,
+  name: "context-overflow-local-plugin", version: "0.2.0", private: true,
   type: "module", license: "Apache-2.0", engines: { node: ">=24.13.1 <25" },
 }, null, 2)}\n`);
 
@@ -103,4 +113,4 @@ for (const [id, { directory, manifest }] of [...packages].sort(([left], [right])
 }
 await writeFile(join(destination, "THIRD_PARTY_NOTICES.txt"), `${notices.join("\n")}\n`);
 await writeFile(join(destination, "runtime-dependencies.json"), `${JSON.stringify(inventory, null, 2)}\n`);
-process.stdout.write("Built private local plugin: dist/context-overflow (Node 24; no npm install at runtime).\n");
+process.stdout.write("Built Agent Plugins 1.0 artifact: dist/context-overflow (Node 24; no npm install at runtime).\n");

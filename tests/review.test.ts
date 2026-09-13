@@ -3,10 +3,12 @@ import test from "node:test";
 import { hashText } from "@context-overflow/core";
 import { prepareContext } from "@context-overflow/reducer";
 import {
-  REVIEW_LIMITS, ReviewError, consumeApprovedReview, createReceiptSummary, formatReceipt, inspectReceipt,
-  receiptPage, reprepareReview, restoreReview, retrieveReviewContent, reviewText, revokeReview, safeDisplay, startReview,
+  REVIEW_LIMITS, ReviewError, addEvidenceReview, consumeApprovedReview, createReceiptSummary, formatReceipt,
+  inspectReceipt, receiptPage, reprepareReview, restoreReview, retrieveReviewContent, reviewText, revokeReview,
+  safeDisplay, startReview,
 } from "@context-overflow/review";
 import { recordUserDecision } from "@context-overflow/review/interactive";
+import { DEMO_SCENARIO } from "@context-overflow/eval";
 import { intakeOf } from "./evidence-helpers.ts";
 import { MemoryReviewStore } from "./review-helpers.ts";
 
@@ -103,6 +105,50 @@ test("restore, identical re-preparation, explicit restart, rejection and revocat
   current = await recordUserDecision(store, anchor, current.binding, "approve");
   await revokeReview(store, anchor, current.binding);
   await assert.rejects(() => inspectReceipt(store, anchor), /changed/);
+});
+
+test("human-added evidence creates a fresh pending case, invalidates approval and reports a stronger gate", async () => {
+  const store = new MemoryReviewStore();
+  const preparation = await prepareContext(intakeOf([
+    { id: DEMO_SCENARIO.dump.id, content: DEMO_SCENARIO.dump.text },
+    { id: DEMO_SCENARIO.tests.id, content: DEMO_SCENARIO.tests.text },
+  ], "diagnose"), store, { neighborLines: 0 });
+  const review = await startReview(store, preparation.caseHandle);
+  const before = createReceiptSummary(review);
+  const added = await addEvidenceReview(store, preparation.caseHandle, review.binding, {
+    id: DEMO_SCENARIO.missing.id,
+    name: DEMO_SCENARIO.missing.filename,
+    content: DEMO_SCENARIO.missing.text,
+  });
+  const after = createReceiptSummary(added);
+  assert.equal(after.status, "pending");
+  assert.equal(after.counts.sources, before.counts.sources + 1);
+  assert.ok(after.gate.sufficiency.percent > before.gate.sufficiency.percent);
+  assert.ok(!after.gate.sufficiency.namedButAbsent.some((entry) => entry.basename === DEMO_SCENARIO.missing.filename.toLowerCase()));
+  assert.equal(added.preparation.root.schemaVersion, 1, "Adding evidence starts a fresh case rather than carrying old restorations.");
+  assert.equal(added.preparation.root.intake.sources.at(-1)?.artifact.metadata.origin, "local-review-upload");
+  await assert.rejects(() => recordUserDecision(store, preparation.caseHandle, review.binding, "reject"), /changed/);
+
+  const approvable = await ready(new MemoryReviewStore());
+  const approved = await recordUserDecision(approvable.store, approvable.anchor, approvable.review.binding, "approve");
+  assert.ok(approved.state.decision);
+  await addEvidenceReview(approvable.store, approvable.anchor, approved.binding, {
+    id: "extra",
+    name: "extra.log",
+    content: "ERROR additional evidence\n",
+  });
+  await assert.rejects(
+    () => consumeApprovedReview(approvable.store, approvable.anchor, approved.binding, approved.state.decision!.id),
+    /changed/,
+  );
+  await assert.rejects(
+    () => addEvidenceReview(store, preparation.caseHandle, after.binding, {
+      id: DEMO_SCENARIO.missing.id,
+      name: "duplicate.txt",
+      content: "ERROR duplicate\n",
+    }),
+    /already belongs/,
+  );
 });
 
 test("ordinary prep with identical bytes advances the durable epoch, including after a restored-case review", async () => {
