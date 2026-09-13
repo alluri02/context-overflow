@@ -36,6 +36,7 @@ test("write gate fails closed for unknown tools and shell commands while preserv
     ["powershell", { command: "Get-Content .\\input.txt" }],
     ["bash", { command: "git --no-pager status --short" }],
     ["powershell", { command: "node --version" }],
+    ["skill", { skill: "prepare-context" }],
     ["open_canvas", { canvasId: "context-overflow-review" }],
     ["invoke_canvas_action", { actionName: "read_page", input: { page_id: "review" } }],
   ] as const) {

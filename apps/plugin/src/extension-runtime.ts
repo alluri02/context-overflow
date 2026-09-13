@@ -8,11 +8,23 @@ export {
   enforceWriteGate,
   readWriteGate,
 } from "./write-gate.js";
+export {
+  AUTOMATIC_PASTE_MIN_LINES,
+  AUTOMATIC_PASTE_PROMPT_PREFIX,
+  AutomaticPasteWorkflow,
+  createAutomaticPasteWorkflow,
+  isAutomaticPaste,
+} from "./paste-workflow.js";
 export type {
   DurableToolClassification,
   WriteGateEnforcement,
   WriteGateStatus,
 } from "./write-gate.js";
+export type {
+  AutomaticPastePromptResult,
+  AutomaticPasteState,
+  AutomaticPasteSummary,
+} from "./paste-workflow.js";
 
 export async function openCanvasReview(anchor: string) {
   const config = await loadConfig(process.env.CONTEXT_OVERFLOW_CONFIG);

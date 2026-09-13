@@ -5,13 +5,13 @@
   },
   "metadata": {
     "description": "Local development marketplace for the built Context Overflow plugin.",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "plugins": [
     {
       "name": "context-overflow",
-      "description": "Evidence sufficiency, human review, guarded writes, and approved-only isolated Copilot handoff.",
-      "version": "0.2.0",
+      "description": "Automatic paste interception, evidence sufficiency, human review, guarded writes, and approved Copilot execution.",
+      "version": "0.3.0",
       "source": "dist/context-overflow"
     }
   ]

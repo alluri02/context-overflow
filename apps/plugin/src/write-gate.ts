@@ -52,6 +52,7 @@ const READ_ONLY_TOOLS = new Set([
   "render_widget",
   "rg",
   "session_store_sql",
+  "skill",
   "view",
   "web_fetch",
   "web_search",

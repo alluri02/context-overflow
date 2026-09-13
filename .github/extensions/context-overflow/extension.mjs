@@ -1,7 +1,9 @@
 import { access } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import { startAutomaticPasteCanvas } from "./paste-canvas.mjs";
 
 const extensionDirectory = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(extensionDirectory, "../../..");
@@ -11,7 +13,12 @@ const runtimeCandidates = [
 ];
 const openReviews = new Map();
 let runtimePromise;
-let gateActive = false;
+let session;
+let manualGateActive = false;
+let automaticWorkflowPromise;
+let automaticGateActive = false;
+const automaticCanvasId = "context-overflow-paste-review";
+const automaticInstanceId = "context-overflow-paste-review";
 
 async function runtime() {
     if (!runtimePromise) {
@@ -30,10 +37,26 @@ async function runtime() {
     return runtimePromise;
 }
 
+async function automaticWorkflow() {
+    if (!automaticWorkflowPromise) {
+        automaticWorkflowPromise = (async () => {
+            const activeSession = session;
+            if (!activeSession) throw new Error("The extension session is not ready.");
+            const base = activeSession.workspacePath
+                ? resolve(activeSession.workspacePath, "files", "context-overflow-paste")
+                : resolve(tmpdir(), "context-overflow-paste", activeSession.sessionId);
+            return (await runtime()).createAutomaticPasteWorkflow(base);
+        })();
+    }
+    return automaticWorkflowPromise;
+}
+
 function isContextOverflowTool(serverName, toolName) {
     const server = String(serverName ?? "").toLowerCase();
     const tool = String(toolName ?? "").toLowerCase();
-    return server.includes("context-overflow") || /(?:^|[-_.:/])context_(?:sources|prepare|open_review|receipt|inspect|retrieve|restore|reprepare|revoke|handoff)$/.test(tool);
+    return server.includes("context-overflow")
+        || /(?:^|[-_.:/])context_(?:sources|prepare|open_review|receipt|inspect|retrieve|restore|reprepare|revoke|handoff)$/.test(tool)
+        || /(?:^|[-_.:/])context_overflow_/.test(tool);
 }
 
 async function closeReview(instanceId) {
@@ -61,7 +84,7 @@ const reviewCanvas = createCanvas({
     },
     actions: [],
     open: async (ctx) => {
-        gateActive = true;
+        manualGateActive = true;
         const anchor = ctx.input?.anchor;
         if (typeof anchor !== "string") {
             throw new CanvasError("invalid_anchor", "Open this canvas with the anchorCaseHandle returned by context_prepare.");
@@ -84,27 +107,126 @@ const reviewCanvas = createCanvas({
     },
 });
 
-await joinSession({
-    canvases: [reviewCanvas],
+const automaticPasteCanvas = createCanvas({
+    id: automaticCanvasId,
+    displayName: "Context Overflow paste review",
+    description: "Review an automatically intercepted large paste, add evidence, continue with reduced context, or cancel.",
+    inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+            mode: { const: "automatic-paste" },
+        },
+        required: ["mode"],
+    },
+    actions: [],
+    open: async (ctx) => {
+        const current = openReviews.get(ctx.instanceId);
+        if (current?.automatic === true) {
+            return { title: "Context Overflow paste review", status: "Awaiting your decision", url: current.url };
+        }
+        if (current) await closeReview(ctx.instanceId);
+        try {
+            const workflow = await automaticWorkflow();
+            const opened = await startAutomaticPasteCanvas({
+                workflow,
+                onContinue: async (prompt) => {
+                    await session.send({ prompt });
+                },
+                onCancel: async () => {
+                    automaticGateActive = false;
+                    try {
+                        await session.rpc.canvas.close({ instanceId: ctx.instanceId });
+                    } catch {
+                        // The user may already have closed the panel.
+                    }
+                },
+            });
+            openReviews.set(ctx.instanceId, { automatic: true, ...opened });
+            return { title: "Context Overflow paste review", status: "Awaiting your decision", url: opened.url };
+        } catch {
+            throw new CanvasError("paste_review_unavailable", "The automatic paste review could not be opened. Build the plugin and retry the paste.");
+        }
+    },
+    onClose: async (ctx) => {
+        await closeReview(ctx.instanceId);
+    },
+});
+
+function openAutomaticReview() {
+    setTimeout(() => {
+        void session.rpc.canvas.open({
+            canvasId: automaticCanvasId,
+            instanceId: automaticInstanceId,
+            input: { mode: "automatic-paste" },
+        }).catch((error) => {
+            void session.log(error instanceof Error ? error.message : "The automatic paste review could not be opened.", { level: "error" });
+        });
+    }, 0);
+}
+
+function lineCount(prompt) {
+    return prompt.length === 0 ? 0 : prompt.split(/\r\n|\n|\r/).length;
+}
+
+session = await joinSession({
+    canvases: [reviewCanvas, automaticPasteCanvas],
     hooks: {
-        onUserPromptSubmitted: (input) => {
+        onUserPromptSubmitted: async (input) => {
             if (/(?:^|\s)\/context-overflow:prepare-context(?:\s|$)/i.test(input.prompt)) {
-                gateActive = true;
+                manualGateActive = true;
+            }
+            try {
+                const result = await (await automaticWorkflow()).handlePrompt(input.prompt);
+                if (result.kind === "pass") return;
+                automaticGateActive = true;
+                openAutomaticReview();
+                return {
+                    modifiedPrompt: result.modifiedPrompt,
+                    additionalContext: result.additionalContext,
+                };
+            } catch (error) {
+                if (lineCount(input.prompt) < 40) return;
+                const message = error instanceof Error ? error.message : "Automatic paste preparation failed.";
+                void session.log(message, { level: "error" });
+                return {
+                    modifiedPrompt: [
+                        "[CONTEXT OVERFLOW - AUTOMATIC PASTE WITHHELD]",
+                        "The large paste could not be prepared safely and was not forwarded to the model.",
+                        "Tell the user that preparation failed and to use the configured file-based prepare-context workflow.",
+                    ].join("\n"),
+                    additionalContext: "Do not reconstruct or infer the withheld paste. Report the preparation failure without performing durable actions.",
+                };
             }
         },
         onPreMcpToolCall: (input) => {
-            if (isContextOverflowTool(input.serverName, input.toolName)) gateActive = true;
+            if (isContextOverflowTool(input.serverName, input.toolName)) manualGateActive = true;
         },
         onPreToolUse: async (input) => {
             if (isContextOverflowTool("", input.toolName)) {
-                gateActive = true;
                 return;
             }
-            if (!gateActive) return;
             try {
                 const extensionRuntime = await runtime();
                 const classification = extensionRuntime.classifyDurableToolCall(input.toolName, input.toolArgs);
                 if (!classification.durable) return;
+                if (automaticGateActive) {
+                    const automatic = await (await automaticWorkflow()).writeGate();
+                    if (automatic !== null) {
+                        if (automatic.decision === "deny") {
+                            return {
+                                permissionDecision: "deny",
+                                permissionDecisionReason: automatic.message,
+                            };
+                        }
+                        if (automatic.decision === "caution") {
+                            return { additionalContext: automatic.message };
+                        }
+                        return;
+                    }
+                    automaticGateActive = false;
+                }
+                if (!manualGateActive) return;
                 const enforcement = extensionRuntime.enforceWriteGate(await extensionRuntime.readWriteGate());
                 if (enforcement.decision === "deny") {
                     return {
@@ -123,4 +245,31 @@ await joinSession({
             }
         },
     },
+});
+
+setTimeout(() => {
+    void automaticWorkflow().then(async (workflow) => {
+        const state = await workflow.current();
+        automaticGateActive = state?.stage === "awaiting-decision" || state?.stage === "active";
+        if (state?.stage === "awaiting-decision") openAutomaticReview();
+    }).catch(() => {
+        // Automatic paste remains dormant until a qualifying prompt is submitted.
+    });
+}, 0);
+
+session.on("session.idle", () => {
+    if (!automaticGateActive) return;
+    void automaticWorkflow().then(async (workflow) => {
+        const state = await workflow.current();
+        if (state?.stage !== "active") return;
+        await workflow.completeActiveTurn();
+        automaticGateActive = false;
+        try {
+            await session.rpc.canvas.close({ instanceId: automaticInstanceId });
+        } catch {
+            // The panel may already be closed.
+        }
+    }).catch((error) => {
+        void session.log(error instanceof Error ? error.message : "Automatic paste cleanup failed.", { level: "error" });
+    });
 });
