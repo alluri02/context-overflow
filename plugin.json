@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "context-overflow",
-  "version": "0.2.0",
-  "description": "Local evidence-preserving preparation, human review and approved-only isolated Copilot handoff.",
+  "version": "0.3.0",
+  "description": "Automatic paste interception, evidence-preserving reduction, human review, and guarded Copilot execution.",
   "author": { "name": "Context Overflow contributors" },
   "license": "Apache-2.0",
   "repository": "https://github.com/alluri02/context-overflow",

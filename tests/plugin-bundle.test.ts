@@ -121,7 +121,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   const plugin = JSON.parse(await readFile(join(bundle, "plugin.json"), "utf8"));
   assert.equal(plugin.$schema, "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
   assert.equal(plugin.name, "context-overflow");
-  assert.equal(plugin.version, "0.2.0");
+  assert.equal(plugin.version, "0.3.0");
   assert.equal(plugin.mcpServers, undefined);
   const agency = JSON.parse(await readFile(join(bundle, "agency.json"), "utf8"));
   assert.deepEqual(agency.engines, ["copilot"]);
@@ -130,8 +130,12 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.deepEqual(mcp.mcpServers["context-overflow"].args, ["${PLUGIN_ROOT}/runtime/mcp.mjs"]);
   assert.equal(mcp.mcpServers["context-overflow"].cwd, "${PLUGIN_ROOT}");
   assert.equal(mcp.mcpServers["context-overflow"].tools, undefined);
-  assert.match(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"), "utf8"),
-    /context-overflow-review/);
+  const extension = await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"), "utf8");
+  assert.match(extension, /context-overflow-review/);
+  assert.match(extension, /context-overflow-paste-review/);
+  assert.doesNotMatch(extension, /\bgateActive\b/);
+  assert.match(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "paste-canvas.mjs"), "utf8"),
+    /Continue with reduced context/);
   await import(pathToFileURL(join(bundle, "runtime", "extension-runtime.mjs")).href);
   assert.ok(!(await readdir(bundle)).includes(".claude-plugin"));
   assert.ok(!(await readdir(bundle)).includes(".mcp.json"));

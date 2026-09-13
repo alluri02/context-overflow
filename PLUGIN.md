@@ -5,10 +5,13 @@ wraps the same intake, classifiers, evidence, reducer, retrieval and review code
 as the CLI. The repository includes a local development marketplace; there is no
 hosted service, public marketplace publication or automatic target-code editing.
 
-**It cannot remove originals already pasted/read into the host conversation.**
-Select local files before the host reads them. Private inspection stays in the
-loopback preview or real CLI. Handoff creates a separate Copilot conversation,
-not a continuation/compaction of the original assistant conversation.
+The packaged Copilot extension intercepts submitted text prompts containing at
+least 40 physical lines in `onUserPromptSubmitted`, before the transformed prompt
+is persisted or sent to the model. It stores the original in the current
+session's private workspace, replaces the model-facing turn with a bounded
+receipt, and opens an app-native review canvas. This pre-submit boundary is what
+makes real context reduction possible; content read by the model through another
+path cannot be retroactively removed.
 
 ## Build and install the artifact, not the source folder
 
@@ -111,6 +114,32 @@ Starting another preview is an explicit new review.
 
 ## Skill, receipt and real approval
 
+### Automatic app paste workflow
+
+When an enabled extension sees a prompt with at least 40 lines, it prepares the
+paste as a session-local source without requiring `CONTEXT_OVERFLOW_CONFIG`.
+Canvas ID `context-overflow-paste-review` opens automatically and displays the
+evidence score, readiness, missing classes, named-but-absent files, and
+original/prepared/saved token estimates.
+
+The human chooses one of three actions:
+
+- **Continue with reduced context** sends only the prepared payload to the current
+  Copilot conversation. Partial and insufficient cases include a warning in the
+  model-facing prompt and in the write-gate context.
+- **Add more evidence** accepts up to 1 MiB of additional text directly in the
+  loopback canvas, adds it as a distinct source, and produces a fresh score and
+  binding without exposing those bytes to the outer conversation first.
+- **Cancel** records cancellation and sends no source or prepared payload.
+
+Until Continue is selected, the extension denies durable tools. The Continue
+decision applies only to the generated agent turn; when that turn becomes idle,
+the session-local automatic gate is completed and the canvas closes. The
+automatic decision is separate from the stronger journal approval required by
+`context_handoff`.
+
+### Configured-file skill and isolated handoff
+
 In the GitHub Copilot app, invoke the loaded skill as
 `/context-overflow:prepare-context`, then ask it to prepare selected source IDs
 for the separate task. Preparation returns only receipt metadata; it does not
@@ -147,14 +176,15 @@ approval flag or automated browser approval. An agent opening the canvas or URL
 is not a human decision.
 
 The packaged Copilot extension also installs a pre-tool evidence gate. It becomes
-active in a session after the slash command, a Context Overflow MCP call, or the
-review canvas is opened. File writes, repository mutations, canvas/browser
-actions, shell commands not proven read-only, unknown tools, and scripted calls
-to the decision/evidence endpoints are denied when the current gate is
-insufficient or unavailable, receive an explicit caution when partial, and
-retain normal host permission handling when sufficient.
-The gate is not an OS sandbox and its activation state is in-memory; after an
-extension process restart, invoke Context Overflow again before relying on it.
+active after an automatic paste, the slash command, a Context Overflow MCP call,
+or the configured-file review canvas is opened. File writes, repository
+mutations, canvas/browser actions, shell commands not proven read-only, unknown
+tools, and scripted calls to decision/evidence endpoints are denied while an
+automatic paste awaits a decision. After Continue, incomplete evidence adds a
+caution and sufficient evidence preserves the host's normal permission flow.
+Configured-file cases retain their existing insufficient/partial/sufficient
+enforcement. The gate is not an OS sandbox; automatic state is persisted in the
+session workspace, while configured-file activation is session-local.
 
 After the user decides, `context_receipt` obtains the current binding without
 resetting it. Handoff requires the independently saved anchor, complete current
@@ -307,8 +337,9 @@ or `.claude-plugin` directory and no claim of Claude support.
 
 Host loader smoke checks are separate from model inference. An isolated Copilot
 local-marketplace install discovered the MCP server and skill as enabled, and the
-project extension registered the `context-overflow-review` canvas with no
-agent-callable actions. An isolated Agency `local:<bundle>` launch completed, but
+project extension registered the `context-overflow-review` and
+`context-overflow-paste-review` canvases with no agent-callable actions. An
+isolated Agency `local:<bundle>` launch completed, but
 its in-session plugin listing did not expose the ephemeral component inventory;
 that smoke is therefore evidence of bundle loading only, not full Agency
 component compatibility. Installed-runtime compatibility is determined by the

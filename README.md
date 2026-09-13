@@ -457,11 +457,12 @@ score as the headline of the review UI, above the evidence, omissions and
 warnings. Approval records a local decision; it does not send anything by itself,
 at any sufficiency percentage.
 
-## Configure the plugin
+## Configure the file-based plugin workflow
 
-The MCP plugin only reads files selected in an owner-controlled JSON file. Create
-the workspace, store parent, and configuration file before starting Copilot or
-Agency.
+Automatic chat-paste interception uses a session-local store and does not require
+pre-registering source files. The MCP workflow still reads only files selected in
+an owner-controlled JSON file. Create the workspace, store parent, and
+configuration file before using `/context-overflow:prepare-context`.
 
 Example `C:\work\context-config.json`:
 
@@ -505,9 +506,31 @@ copilot --no-auto-update plugin install context-overflow@context-overflow-local
 copilot --no-auto-update plugin list
 ```
 
-Close any existing GitHub Copilot app process so the new process inherits
-`CONTEXT_OVERFLOW_CONFIG`, then restart the app. In a new project session, invoke
-the installed skill by its exact slash command:
+Close any existing GitHub Copilot app process, then restart the app. In a new
+project session, paste any prompt containing at least 40 lines. The
+`onUserPromptSubmitted` hook intercepts it before model processing, prepares a
+validated reduced case in the session workspace, and automatically opens the
+`context-overflow-paste-review` canvas.
+
+The canvas shows:
+
+- evidence sufficiency, verdict, readiness, and missing evidence;
+- original, prepared, and saved estimated token counts;
+- **Continue with reduced context**, **Add more evidence**, and **Cancel**.
+
+Continue records the user's decision and sends only the prepared payload back to
+the current app conversation. Partial or insufficient cases carry an explicit
+warning telling the agent not to infer missing facts. Additional evidence is
+pasted into the canvas, rescored locally, and never enters the outer conversation
+before reduction. Cancel sends neither the original nor prepared payload.
+
+The automatic path intentionally replaces the submitted prompt before it is
+persisted or sent to the model. The visible receipt turn is therefore small even
+when the original paste is large. Token counts remain deterministic estimates,
+not measured provider usage.
+
+For preconfigured local files, invoke the installed skill by its exact slash
+command:
 
 ```text
 /context-overflow:prepare-context
@@ -549,18 +572,18 @@ If you use Agency Mode, launch it with:
 agency gh-app
 ```
 
-### Two limits worth knowing before you demo
+### Automatic-paste limits worth knowing before you demo
 
-**You cannot paste a log into chat and have the plugin pick it up.** Sources are
-pre-registered by ID in the configuration and resolved relative to the pinned
-workspace. That is deliberate: tools accept IDs, never arbitrary paths, so the
-plugin cannot be talked into reading a file the owner did not select.
+The app extension intercepts any text prompt with at least 40 physical lines.
+Each pasted source remains bounded to 1 MiB and the accumulated case to 4 MiB.
+Prompts below that threshold continue normally. The conservative reducer folds
+exact repetition, explicit successful output, blanks, and separators outside
+protected evidence; it does not claim that every semantically irrelevant unique
+line can be removed.
 
-**The MCP server has no `ask` tool.** `ask` is the one-command CLI path; the
-server exposes the ten tools declared by `mcp.json`, which drive the
-prepare-review-approve workflow instead. For a paste-driven demo use `ask` in a
-terminal. Use the plugin when the point is that Copilot itself withholds a
-confident root cause.
+The MCP server still has no `ask` tool. `ask` remains the standalone terminal
+path, while the app extension provides the automatic pre-model paste workflow
+and the MCP tools provide the configured-file prepare/review/handoff workflow.
 
 ### A ready-made demo configuration
 

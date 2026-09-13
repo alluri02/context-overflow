@@ -58,7 +58,7 @@ await cp(
 );
 await cp(join(root, "apps", "preview", "dist", "client"), join(destination, "client"), { recursive: true });
 await writeFile(join(destination, "package.json"), `${JSON.stringify({
-  name: "context-overflow-local-plugin", version: "0.2.0", private: true,
+  name: "context-overflow-local-plugin", version: "0.3.0", private: true,
   type: "module", license: "Apache-2.0", engines: { node: ">=24.13.1 <25" },
 }, null, 2)}\n`);
 

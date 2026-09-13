@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  AUTOMATIC_PASTE_PROMPT_PREFIX,
+  createAutomaticPasteWorkflow,
+  isAutomaticPaste,
+} from "../apps/plugin/dist/paste-workflow.js";
+import { temporaryDirectory } from "./cli-helpers.ts";
+
+test("automatic paste detection uses the configured forty-line boundary", () => {
+  const lines = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n");
+  assert.equal(isAutomaticPaste(lines(39)), false);
+  assert.equal(isAutomaticPaste(lines(40)), true);
+  assert.equal(isAutomaticPaste(`${AUTOMATIC_PASTE_PROMPT_PREFIX}\n${lines(80)}`), false);
+});
+
+test("a large paste is withheld until Continue and only the reduced context is released", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const source = await readFile("fixtures/ask/full-test-run.tap", "utf8");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
+  const result = await workflow.handlePrompt(`Fix this failing test\n\n${source}`);
+  assert.equal(result.kind, "review");
+  if (result.kind !== "review") throw new Error("Expected an automatic review.");
+  assert.match(result.modifiedPrompt, /AUTOMATIC PASTE REVIEW/);
+  assert.match(result.modifiedPrompt, /Estimated tokens: original \d+, prepared \d+, saved \d+/);
+  assert.doesNotMatch(result.modifiedPrompt, /not ok 421/);
+  assert.ok(result.summary.savedTokens > 0);
+
+  const pendingGate = await workflow.writeGate();
+  assert.equal(pendingGate?.decision, "deny");
+
+  const continued = await workflow.continueWithPreparedContext();
+  assert.ok(continued.prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX));
+  assert.match(continued.prompt, /not ok 421/);
+  assert.match(continued.prompt, /RateTable\.cs:87/);
+  assert.doesNotMatch(continued.prompt, /ok 200 - /);
+
+  const activeGate = await workflow.writeGate();
+  assert.notEqual(activeGate?.decision, "deny");
+  await workflow.completeActiveTurn();
+  assert.equal(await workflow.writeGate(), null);
+});
+
+test("additional pasted evidence is added locally and rescored before continuation", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  const evidence = await readFile("fixtures/intake/stack-trace.txt", "utf8");
+  const root = join(directory, "automatic-paste");
+  const workflow = createAutomaticPasteWorkflow(root);
+  const result = await workflow.handlePrompt(`Diagnose this failure\n\n${source}`);
+  assert.equal(result.kind, "review");
+  const before = await workflow.current();
+  assert.equal(before?.sourceCount, 1);
+
+  const after = await workflow.addEvidence(evidence);
+  assert.equal(after.stage, "awaiting-decision");
+  assert.equal(after.sourceCount, 2);
+  assert.ok(after.lineCount > (before?.lineCount ?? 0));
+
+  const reloaded = createAutomaticPasteWorkflow(root);
+  assert.deepEqual(await reloaded.current(), after);
+});
+
+test("cancelling an automatic paste removes the write gate without releasing content", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const source = await readFile("fixtures/ask/full-test-run.tap", "utf8");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
+  await workflow.handlePrompt(source);
+  const cancelled = await workflow.cancel();
+  assert.equal(cancelled.stage, "cancelled");
+  assert.equal(await workflow.writeGate(), null);
+  await assert.rejects(() => workflow.continueWithPreparedContext(), /awaiting a Continue decision/);
+});
