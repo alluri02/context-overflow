@@ -8,7 +8,81 @@ import type { SourceView } from "./TextPanel";
 import { useReceipt } from "./useReceipt";
 import type { ReceiptSession } from "./useReceipt";
 
-function SufficiencyPanel({ summary }: { summary: ReceiptSummary }) {
+function suggestedSourceId(fileName: string, summary: ReceiptSummary): string {
+  const stem = fileName.replace(/\.[^.]*$/, "");
+  const base = stem.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 96) || "evidence";
+  const used = new Set(summary.sources.map((source) => source.id));
+  if (!used.has(base)) return base;
+  for (let suffix = 2; suffix < 1_000; suffix += 1) {
+    const candidate = `${base.slice(0, 123 - String(suffix).length)}-${suffix}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return `evidence-${Date.now()}`;
+}
+
+function EvidenceUploadPanel({ summary, session }: { summary: ReceiptSummary; session: ReceiptSession }) {
+  const fileId = useId();
+  const sourceId = useId();
+  const [file, setFile] = useState<File | null>(null);
+  const [id, setId] = useState("");
+  const [validation, setValidation] = useState("");
+  if (!session.evidenceUploadEnabled) return null;
+  const add = async () => {
+    if (file === null) {
+      setValidation("Choose a local UTF-8 text file first.");
+      return;
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) || summary.sources.some((source) => source.id === id)) {
+      setValidation("Use a distinct 1-128 character source ID containing only letters, digits, dots, underscores, or hyphens.");
+      return;
+    }
+    if (file.size < 1 || file.size > 1024 * 1024) {
+      setValidation("Choose a nonempty file no larger than 1 MiB.");
+      return;
+    }
+    setValidation("");
+    if (await session.addEvidence(summary.binding, file, id)) {
+      setFile(null);
+      setId("");
+      const input = document.getElementById(fileId);
+      if (input instanceof HTMLInputElement) input.value = "";
+    }
+  };
+  return <section className="evidence-upload" aria-labelledby="evidence-upload-title">
+    <div className="card-title-row">
+      <div><span className="eyebrow">Human-selected evidence</span><h3 id="evidence-upload-title">Add the missing file without exposing a path to the agent</h3></div>
+      <span className="badge neutral">UTF-8 · 1 MiB max</span>
+    </div>
+    <p>The browser sends only the file bytes you select to this loopback review server. A fresh case is prepared, any prior approval is invalidated, and manual omission restorations must be reviewed again.</p>
+    <div className="evidence-upload-fields">
+      <label htmlFor={fileId}><span>Local evidence file</span><input id={fileId} type="file"
+        disabled={session.busy}
+        onChange={(event) => {
+          const selected = event.target.files?.[0] ?? null;
+          setFile(selected);
+          setValidation("");
+          if (selected !== null) setId(suggestedSourceId(selected.name, summary));
+        }} /></label>
+      <label htmlFor={sourceId}><span>Source ID recorded in the receipt</span><input id={sourceId} type="text"
+        value={id} maxLength={128} disabled={session.busy || file === null}
+        placeholder="missing-evidence"
+        onChange={(event) => { setId(event.target.value); setValidation(""); }} /></label>
+      <button type="button" className="button restore" disabled={session.busy || file === null}
+        onClick={() => { void add(); }}>Add evidence and prepare again</button>
+    </div>
+    {file && <p className="evidence-file">Selected: <strong>{display(file.name)}</strong> · {number(file.size)} bytes. No filesystem path is available to this page.</p>}
+    {validation && <p className="evidence-validation" role="alert">{validation}</p>}
+    {session.evidenceDelta && <div className="evidence-delta" role="status">
+      <strong>Evidence sufficiency: {number(session.evidenceDelta.before)}% → {number(session.evidenceDelta.after)}%
+        {" "}({session.evidenceDelta.delta >= 0 ? "+" : ""}{number(session.evidenceDelta.delta)})</strong>
+      {session.evidenceDelta.resolved.length > 0 && <span>Improved: {session.evidenceDelta.resolved.map(humanize).join(", ")}.</span>}
+      {session.evidenceDelta.suppliedReferences.length > 0 && <span>Now supplied: {session.evidenceDelta.suppliedReferences.map(display).join(", ")}.</span>}
+      {session.evidenceDelta.regressed.length > 0 && <span>Regressed: {session.evidenceDelta.regressed.map(humanize).join(", ")}.</span>}
+    </div>}
+  </section>;
+}
+
+function SufficiencyPanel({ summary, session }: { summary: ReceiptSummary; session: ReceiptSession }) {
   const { sufficiency, decision, reasons } = summary.gate;
   const tone = sufficiency.verdict === "sufficient" ? "success" : sufficiency.verdict === "partial" ? "warning" : "danger";
   return <section className={`sufficiency-card is-${sufficiency.verdict}`} aria-labelledby="sufficiency-title">
@@ -39,6 +113,7 @@ function SufficiencyPanel({ summary }: { summary: ReceiptSummary }) {
         <code>{display(entry.reference)}</code> · {number(entry.occurrences)} reference{entry.occurrences === 1 ? "" : "s"}
       </li>)}</ul>
     </div>}
+    <EvidenceUploadPanel summary={summary} session={session} />
     <details className="token-limitations">
       <summary>How this score is computed</summary>
       <ul>{reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>
@@ -48,11 +123,11 @@ function SufficiencyPanel({ summary }: { summary: ReceiptSummary }) {
   </section>;
 }
 
-function ReceiptOverview({ summary, onWarnings }: { summary: ReceiptSummary; onWarnings: () => void }) {
+function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSummary; session: ReceiptSession; onWarnings: () => void }) {
   const tokenizer = summary.tokenChange.after.tokenizer;
   const delta = summary.tokenChange.delta;
   return <>
-    <SufficiencyPanel summary={summary} />
+    <SufficiencyPanel summary={summary} session={session} />
     <div className="metrics-grid">
       <div className="metric"><span className="field-label">Original rendered tokens</span><strong>{number(summary.tokenChange.before.count)}</strong>
         <span>{number(summary.original.utf8Bytes)} original source bytes</span><small>UTF-8 · source content only</small></div>
@@ -181,7 +256,7 @@ function LoadedReceipt({ summary, session }: { summary: ReceiptSummary; session:
       </div>
       <p className="receipt-summary">{display(summary.summary)}</p>
       <nav className="section-links" aria-label="Receipt sections"><a href="#text-inspection">01 Inspect text</a><a href="#receipt-ledger">02 Provenance ledger</a><a href="#local-decision">03 Local decision</a></nav>
-      <ReceiptOverview summary={summary} onWarnings={() => {
+      <ReceiptOverview summary={summary} session={session} onWarnings={() => {
         setSection("warnings");
         setLedgerFilter("");
         ledgerHeading.current?.focus({ preventScroll: true });
@@ -215,17 +290,17 @@ export function App() {
     <a className="skip-link" href="#main-content">Skip to receipt</a>
     <header className="site-header">
       <div className="brand"><span className="brand-mark" aria-hidden="true">c<span>o</span></span><div>context overflow<span className="brand-caption">LOCAL RECEIPT & APPROVAL</span></div></div>
-      <span className="local-indicator"><span aria-hidden="true" /> Local only</span>
+      <span className="local-indicator"><span aria-hidden="true" /> Local review</span>
     </header>
     <main id="main-content">
       <section className="hero" aria-labelledby="page-title">
         <div><span className="eyebrow">Know before you trust.</span><h1 id="page-title">Is the answer<br /><span>even in here?</span></h1>
           <p className="hero-description">One number, before the agent answers.<br className="wide-only" /> See what is present, what is cited, and what the failure names but you never supplied.</p></div>
-        <div className="hero-receipt" aria-hidden="true"><span>LOCAL CONTEXT RECEIPT</span><div className="receipt-art-line" /><div className="receipt-art-line short" /><div className="receipt-art-rule" /><div className="receipt-art-line" /><strong>you decide<span>✓</span></strong><small>NOTHING SENT</small></div>
+        <div className="hero-receipt" aria-hidden="true"><span>LOCAL CONTEXT RECEIPT</span><div className="receipt-art-line" /><div className="receipt-art-line short" /><div className="receipt-art-rule" /><div className="receipt-art-line" /><strong>you decide<span>✓</span></strong><small>REVIEW SENDS NOTHING</small></div>
       </section>
-      <aside className="privacy-note" aria-label="Local-only privacy guarantee">
+      <aside className="privacy-note" aria-label="Local review privacy boundary">
         <span className="privacy-icon" aria-hidden="true">⌂</span>
-        <div><strong>Your context stays on this machine.</strong><p>Data access uses only this page’s same-origin <code>127.0.0.1</code> server. No off-machine requests, models, agents, analytics, telemetry, remote fonts or services. Approval records a local decision; it sends nothing.</p></div>
+        <div><strong>Preparation, inspection, evidence addition and approval stay local.</strong><p>This page talks only to its same-origin <code>127.0.0.1</code> server and makes no model, analytics, telemetry, font or remote-service requests. Approval records a local decision and sends nothing. Only a later explicit <code>context_handoff</code> sends the frozen approved payload to the owner-configured Copilot runtime.</p></div>
       </aside>
       <p className="store-note"><strong>One active review per trusted store.</strong> Other tabs and processes can supersede it. Opening or refreshing this page is read-only; it never starts or reopens a review.</p>
       <div className="review-toolbar">
@@ -257,6 +332,6 @@ export function App() {
       {session.summary ? <LoadedReceipt key={bindingKey(session.summary.binding)} summary={session.summary} session={session} />
         : session.loading && <div className="receipt-skeleton" aria-label="Loading current receipt" aria-busy="true"><span /><span /><span /><span /><p>The local server is validating the current snapshot. No decision is actionable while it loads.</p></div>}
     </main>
-    <footer className="site-footer"><span>Context Overflow <span aria-hidden="true">/</span> local review surface</span><span>Bounded inspection. Exact retrieval. No handoff.</span></footer>
+    <footer className="site-footer"><span>Context Overflow <span aria-hidden="true">/</span> local review surface</span><span>Bounded inspection. Exact retrieval. No automatic handoff.</span></footer>
   </div>;
 }

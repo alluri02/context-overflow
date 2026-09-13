@@ -119,14 +119,22 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.equal(denied.stdout, "");
   assert.match(denied.stderr, /not-approved/);
   const plugin = JSON.parse(await readFile(join(bundle, "plugin.json"), "utf8"));
-  assert.equal(plugin.$schema, undefined);
-  assert.equal(plugin.mcpServers, ".mcp.json");
+  assert.equal(plugin.$schema, "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
+  assert.equal(plugin.name, "context-overflow");
+  assert.equal(plugin.version, "0.2.0");
+  assert.equal(plugin.mcpServers, undefined);
   const agency = JSON.parse(await readFile(join(bundle, "agency.json"), "utf8"));
   assert.deepEqual(agency.engines, ["copilot"]);
-  const mcp = JSON.parse(await readFile(join(bundle, ".mcp.json"), "utf8"));
+  const mcp = JSON.parse(await readFile(join(bundle, "mcp.json"), "utf8"));
+  assert.equal(mcp.$schema, "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json");
   assert.deepEqual(mcp.mcpServers["context-overflow"].args, ["${PLUGIN_ROOT}/runtime/mcp.mjs"]);
-  assert.equal(mcp.mcpServers["context-overflow"].tools.length, 10);
+  assert.equal(mcp.mcpServers["context-overflow"].cwd, "${PLUGIN_ROOT}");
+  assert.equal(mcp.mcpServers["context-overflow"].tools, undefined);
+  assert.match(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"), "utf8"),
+    /context-overflow-review/);
+  await import(pathToFileURL(join(bundle, "runtime", "extension-runtime.mjs")).href);
   assert.ok(!(await readdir(bundle)).includes(".claude-plugin"));
+  assert.ok(!(await readdir(bundle)).includes(".mcp.json"));
   assert.ok(!(await readdir(bundle)).includes("node_modules"));
   assert.equal(await readFile(join(bundle, "LICENSE"), "utf8"), await readFile(new URL("../LICENSE", import.meta.url), "utf8"));
   const notices = await readFile(join(bundle, "THIRD_PARTY_NOTICES.txt"), "utf8");

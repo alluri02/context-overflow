@@ -494,38 +494,60 @@ setup.
 
 ## Test from the GitHub Copilot app
 
-Install the built artifact and confirm that its MCP server and skill are visible:
+This repository includes a local development marketplace at
+`.github\plugin\marketplace.json`. Build the Agent Plugins 1.0 artifact, register
+that marketplace, and install the plugin from the repository root:
 
 ```powershell
-copilot --no-auto-update plugin install $plugin
-copilot --no-auto-update plugins list --kind mcp --kind skill --scope plugin
+npm run build
+copilot --no-auto-update plugin marketplace add .
+copilot --no-auto-update plugin install context-overflow@context-overflow-local
+copilot --no-auto-update plugin list
 ```
 
 Close any existing GitHub Copilot app process so the new process inherits
-`CONTEXT_OVERFLOW_CONFIG`, then restart the app. If you use Agency Mode, launch it
-with:
+`CONTEXT_OVERFLOW_CONFIG`, then restart the app. In a new project session, invoke
+the installed skill by its exact slash command:
+
+```text
+/context-overflow:prepare-context
+
+Use the configured build and tests sources to diagnose the failing build.
+Report evidence sufficiency and any named-but-absent files. Do not open the
+review until I ask.
+```
+
+The preparation result includes an `anchorCaseHandle`. To use the app-native
+review surface, ask:
+
+```text
+Open the Context Overflow review canvas for anchor
+blob:sha256:<anchorCaseHandle>.
+```
+
+The `context-overflow-review` canvas takes only that anchor and exposes no
+agent-callable actions. Select any additional evidence yourself in the canvas;
+the browser uploads only the chosen bytes to the loopback server, creates a fresh
+review binding, and invalidates any prior approval. Inspect the prepared context,
+approve or reject it yourself, then ask the agent to read the current receipt.
+`context_open_review` remains a browser-URL fallback when the canvas is
+unavailable, but opening that fallback starts or reopens a review.
+
+After the skill, MCP server, or canvas is used, the Copilot extension guards
+recognized durable writes. Insufficient or unverifiable evidence blocks them,
+partial evidence adds a caution, and sufficient evidence preserves the host's
+normal permission flow. This is an additional evidence gate, not a replacement
+for Copilot permissions. Test `context_handoff` only when the optional Copilot
+configuration is present and you explicitly want to send the approved payload.
+
+After rebuilding, run the same marketplace install command again and restart the
+app so Copilot does not keep a stale installed copy.
+
+If you use Agency Mode, launch it with:
 
 ```powershell
 agency gh-app
 ```
-
-Start a new session and use a prompt such as:
-
-```text
-Use the prepare-context skill. List the configured source IDs, then prepare the
-build source for diagnosing the failing build. Report the evidence sufficiency
-score and anything the failure names that I did not supply. Do not open the
-review until I ask.
-```
-
-Then ask the agent to open the local review. Open the returned loopback URL
-yourself, inspect the prepared context, and approve or reject it. Finally, ask the
-agent to read the current receipt. Test `context_handoff` only when the optional
-Copilot configuration is present and you explicitly want to send the approved
-payload.
-
-After rebuilding, reinstall the local plugin so Copilot does not use a cached
-copy.
 
 ### Two limits worth knowing before you demo
 
@@ -535,7 +557,7 @@ workspace. That is deliberate: tools accept IDs, never arbitrary paths, so the
 plugin cannot be talked into reading a file the owner did not select.
 
 **The MCP server has no `ask` tool.** `ask` is the one-command CLI path; the
-server exposes the ten tools listed in `.mcp.json`, which drive the
+server exposes the ten tools declared by `mcp.json`, which drive the
 prepare-review-approve workflow instead. For a paste-driven demo use `ask` in a
 terminal. Use the plugin when the point is that Copilot itself withholds a
 confident root cause.
@@ -616,8 +638,9 @@ repository contribution workflow; there is no `agency publish` command.
 
 1. Choose a release version, update the source metadata consistently, and run
    `npm ci`, `npm run build`, `npm run typecheck`, and `npm test`.
-2. Confirm that `dist\context-overflow` contains `plugin.json`, `agency.json`,
-   `.mcp.json`, `skills`, `runtime`, `client`, `LICENSE`, and
+2. Confirm that `dist\context-overflow` contains `plugin.json`, `mcp.json`,
+   `agency.json`, `skills`, `runtime`, `client`,
+   `com.github.copilot\extensions\context-overflow`, `LICENSE`, and
    `THIRD_PARTY_NOTICES.txt`.
 3. Obtain contributor access to the Agency playground marketplace repository.
 4. Copy the complete built plugin into `plugins\context-overflow` in that
@@ -655,6 +678,8 @@ instructions.
 | `apps\plugin` | MCP server and approved Copilot handoff (optional; `ask` needs none of it) |
 | `fixtures\ask` | The two `ask` demo pastes: one noisy but complete, one missing its cause |
 | `skills\prepare-context` | Instructions used by Copilot and Agency |
+| `.github\extensions\context-overflow` | App-native review canvas and durable-write evidence gate |
+| `.github\plugin\marketplace.json` | Local Copilot marketplace pointing at the built artifact |
 | `scripts\demo-video.mjs` | Renders the recorded demo to MP4 with ffmpeg (`npm run demo:video`) |
 | `docs\context-overflow-demo.mp4` | Recording of the offline demo |
 | `dist\context-overflow` | Generated distributable plugin |

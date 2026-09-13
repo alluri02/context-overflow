@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   PageRequest, ReceiptSummary, ReviewBinding, ReviewRetrievalTarget, ReviewSection, TextRequest,
 } from "@context-overflow/review";
+import type { SufficiencyDelta } from "@context-overflow/core/sufficiency";
 import {
   asReceiptError, assertDecisionTransition, bindingKey, bootstrap, invalidResponse, parsePage, parseSummary,
-  parseText, postJson, ReceiptError, retrieve,
+  parseEvidenceAddition, parseText, postJson, ReceiptError, retrieve, uploadEvidence,
 } from "./api";
 
 type Change =
@@ -21,6 +22,7 @@ interface LiveState {
   requests: Map<number, AbortController>;
   acknowledgment: string | null;
   nextRequest: number;
+  evidenceUploadEnabled: boolean;
 }
 
 function superseded(): DOMException {
@@ -35,10 +37,12 @@ export function useReceipt() {
   const [acknowledgment, setAcknowledgment] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [initialSection, setInitialSection] = useState<ReviewSection>("evidence");
+  const [evidenceDelta, setEvidenceDelta] = useState<SufficiencyDelta | null>(null);
+  const [evidenceUploadEnabled, setEvidenceUploadEnabled] = useState(false);
   const alive = useRef(true);
   const live = useRef<LiveState>({
     summary: null, csrf: "", epoch: 0, error: null, operation: null,
-    requests: new Map(), acknowledgment: null, nextRequest: 0,
+    requests: new Map(), acknowledgment: null, nextRequest: 0, evidenceUploadEnabled: false,
   });
 
   const invalidate = useCallback(() => {
@@ -54,6 +58,7 @@ export function useReceipt() {
       setSummary(null);
       setAcknowledgment(null);
       setPending(0);
+      setEvidenceDelta(null);
     }
   }, []);
 
@@ -106,20 +111,26 @@ export function useReceipt() {
 
   const refresh = useCallback(async () => {
     await replaceSummary("Reading the current receipt…", async (signal) => {
-      const csrf = await bootstrap(signal);
+      const bootstrapState = await bootstrap(signal);
       signal.throwIfAborted();
-      live.current.csrf = csrf;
-      return parseSummary(await postJson("/api/receipt", {}, csrf, signal));
+      live.current.csrf = bootstrapState.csrfToken;
+      live.current.evidenceUploadEnabled = bootstrapState.evidenceUploadEnabled;
+      setEvidenceUploadEnabled(bootstrapState.evidenceUploadEnabled);
+      return parseSummary(await postJson("/api/receipt", {}, bootstrapState.csrfToken, signal));
     }, "Current receipt loaded. Refresh only reads; it does not start or reopen a review.");
   }, [replaceSummary]);
 
   const reopen = useCallback(async () => {
     if (live.current.requests.size > 0) return;
     await replaceSummary("Explicitly opening a fresh local review…", async (signal) => {
-      const csrf = live.current.csrf || await bootstrap(signal);
+      const bootstrapState = live.current.csrf === "" ? await bootstrap(signal) : null;
       signal.throwIfAborted();
-      live.current.csrf = csrf;
-      const next = parseSummary(await postJson("/api/reopen", {}, csrf, signal));
+      if (bootstrapState !== null) {
+        live.current.csrf = bootstrapState.csrfToken;
+        live.current.evidenceUploadEnabled = bootstrapState.evidenceUploadEnabled;
+        setEvidenceUploadEnabled(bootstrapState.evidenceUploadEnabled);
+      }
+      const next = parseSummary(await postJson("/api/reopen", {}, live.current.csrf, signal));
       if (next.status !== "pending") throw invalidResponse();
       return next;
     }, "A fresh pending review is open. It supersedes the previous active review for this trusted store.");
@@ -247,6 +258,44 @@ export function useReceipt() {
     }
   }, [current, fail, read]);
 
+  const addEvidence = useCallback(async (binding: ReviewBinding, file: File, sourceId: string): Promise<boolean> => {
+    if (!current(binding) || live.current.requests.size > 0 || !live.current.evidenceUploadEnabled) return false;
+    const previous = live.current.summary;
+    if (previous === null) return false;
+    invalidate();
+    const state = live.current;
+    const epoch = state.epoch;
+    const controller = new AbortController();
+    state.operation = controller;
+    state.error = null;
+    setError(null);
+    setLoading("Adding the selected local evidence and validating a fresh pending review…");
+    setNotice("");
+    try {
+      const result = parseEvidenceAddition(await uploadEvidence(binding, sourceId, file, state.csrf, controller.signal));
+      const next = result.receipt;
+      if (controller.signal.aborted || live.current.epoch !== epoch || !alive.current) return false;
+      if (next.binding.anchorCaseHandle !== binding.anchorCaseHandle
+        || bindingKey(next.binding) === bindingKey(binding)
+        || next.status !== "pending"
+        || next.counts.sources !== previous.counts.sources + 1
+        || result.delta.before !== previous.gate.sufficiency.percent) {
+        throw invalidResponse();
+      }
+      state.summary = next;
+      state.operation = null;
+      setSummary(next);
+      setInitialSection(next.counts.warnings > 0 ? "warnings" : "evidence");
+      setEvidenceDelta(result.delta);
+      setNotice(`Added ${file.name} as ${sourceId}. This is a new pending review; prior approval and restorations are not carried forward.`);
+      setLoading(null);
+      return true;
+    } catch (failure) {
+      if (!controller.signal.aborted && live.current.epoch === epoch && alive.current) fail(failure);
+      return false;
+    }
+  }, [current, fail, invalidate]);
+
   const busy = loading !== null || pending > 0;
   const acknowledged = summary !== null && acknowledgment === bindingKey(summary.binding);
   const canApprove = summary !== null && error === null && !busy && acknowledged
@@ -254,7 +303,8 @@ export function useReceipt() {
 
   return {
     summary, error, loading, pending, notice, initialSection, busy, acknowledged, canApprove,
-    refresh, reopen, readPage, readText, change, download, acknowledge,
+    evidenceDelta, evidenceUploadEnabled,
+    refresh, reopen, readPage, readText, change, download, acknowledge, addEvidence,
   };
 }
 

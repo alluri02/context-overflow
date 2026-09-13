@@ -4,14 +4,15 @@ import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { prepareContext } from "@context-overflow/reducer";
-import { inspectReceipt } from "@context-overflow/review";
+import { addEvidenceReview, inspectReceipt } from "@context-overflow/review";
 import type { ReceiptSummary } from "@context-overflow/review";
 import { startPreview } from "@context-overflow/preview";
+import { DEMO_SCENARIO } from "@context-overflow/eval";
 import { intakeOf } from "./evidence-helpers.ts";
 import { MemoryReviewStore } from "./review-helpers.ts";
 
 interface Response { status: number; headers: IncomingHttpHeaders; bytes: Buffer }
-function http(url: string, path: string, method = "GET", body?: string, headers: OutgoingHttpHeaders = {}): Promise<Response> {
+function http(url: string, path: string, method = "GET", body?: string | Uint8Array, headers: OutgoingHttpHeaders = {}): Promise<Response> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const outgoing = request({ hostname: "127.0.0.1", port: parsed.port, path, method,
@@ -36,13 +37,14 @@ async function setup(context: TestContext, content = "ERROR synthetic repeat\n".
   context.after(preview.close);
   const bootstrap = await http(preview.url, "/api/bootstrap");
   assert.equal(bootstrap.status, 200);
-  const csrf: string = JSON.parse(bootstrap.bytes.toString()).csrfToken;
+  const bootstrapState: { csrfToken: string; evidenceUploadEnabled: boolean } = JSON.parse(bootstrap.bytes.toString());
+  const csrf = bootstrapState.csrfToken;
   const headers = { Origin: preview.url, "Content-Type": "application/json", "X-Context-Overflow-CSRF": csrf };
   const post = (path: string, value: unknown, custom: OutgoingHttpHeaders = {}) => http(preview.url, path, "POST", JSON.stringify(value), { ...headers, ...custom });
   const receiptResponse = await post("/api/receipt", {});
   assert.equal(receiptResponse.status, 200);
   const receipt: ReceiptSummary = JSON.parse(receiptResponse.bytes.toString());
-  return { ...preview, store, preparation, receipt, post, csrf, headers, errors };
+  return { ...preview, store, preparation, receipt, post, csrf, headers, errors, bootstrapState };
 }
 
 test("local server serves only self-contained assets and read-only receipt access never resets approval", async (context) => {
@@ -54,6 +56,7 @@ test("local server serves only self-contained assets and read-only receipt acces
   assert.match(String(page.headers["content-security-policy"]), /default-src 'none'.*frame-ancestors 'none'/);
   assert.equal(page.headers["access-control-allow-origin"], undefined);
   assert.equal(page.bytes.includes("ERROR synthetic"), false);
+  assert.equal(fixture.bootstrapState.evidenceUploadEnabled, false);
   const approvedResponse = await fixture.post("/api/decision", { binding: fixture.receipt.binding, choice: "approve" });
   assert.equal(approvedResponse.status, 200);
   const approved: ReceiptSummary = JSON.parse(approvedResponse.bytes.toString());
@@ -69,6 +72,71 @@ test("local server serves only self-contained assets and read-only receipt acces
     assert.equal(response.status, 404);
   }
   assert.deepEqual(fixture.store.snapshotJournals(), before);
+});
+
+test("human-only evidence upload prepares a fresh case and returns the sufficiency delta", async (context) => {
+  const store = new MemoryReviewStore();
+  const preparation = await prepareContext(intakeOf([
+    { id: DEMO_SCENARIO.dump.id, content: DEMO_SCENARIO.dump.text },
+    { id: DEMO_SCENARIO.tests.id, content: DEMO_SCENARIO.tests.text },
+  ], "diagnose"), store, { neighborLines: 0 });
+  const preview = await startPreview({
+    store,
+    caseHandle: preparation.caseHandle,
+    addEvidence: (binding, evidence) => addEvidenceReview(store, preparation.caseHandle, binding, evidence),
+  });
+  context.after(preview.close);
+  const bootstrap = await http(preview.url, "/api/bootstrap");
+  const state: { csrfToken: string; evidenceUploadEnabled: boolean } = JSON.parse(bootstrap.bytes.toString());
+  assert.equal(state.evidenceUploadEnabled, true);
+  const before = await inspectReceipt(store, preparation.caseHandle);
+  const response = await http(preview.url, "/api/evidence", "POST", Buffer.from(DEMO_SCENARIO.missing.text), {
+    Origin: preview.url,
+    "Content-Type": "application/octet-stream",
+    "X-Context-Overflow-CSRF": state.csrfToken,
+    "X-Context-Overflow-Binding": encodeURIComponent(JSON.stringify(before.binding)),
+    "X-Context-Overflow-Source-Id": DEMO_SCENARIO.missing.id,
+    "X-Context-Overflow-File-Name": encodeURIComponent(DEMO_SCENARIO.missing.filename),
+  });
+  assert.equal(response.status, 200, response.bytes.toString());
+  const result: { receipt: ReceiptSummary; delta: { before: number; after: number; delta: number; suppliedReferences: string[] } }
+    = JSON.parse(response.bytes.toString());
+  assert.equal(result.receipt.status, "pending");
+  assert.equal(result.receipt.counts.sources, before.counts.sources + 1);
+  assert.equal(result.delta.before, before.gate.sufficiency.percent);
+  assert.equal(result.delta.after, result.receipt.gate.sufficiency.percent);
+  assert.ok(result.delta.delta > 0);
+  assert.ok(result.delta.suppliedReferences.some((reference) => reference.endsWith(DEMO_SCENARIO.missing.filename)));
+  const stale = await http(preview.url, "/api/evidence", "POST", Buffer.from("ERROR stale\n"), {
+    Origin: preview.url,
+    "Content-Type": "application/octet-stream",
+    "X-Context-Overflow-CSRF": state.csrfToken,
+    "X-Context-Overflow-Binding": encodeURIComponent(JSON.stringify(before.binding)),
+    "X-Context-Overflow-Source-Id": "stale",
+    "X-Context-Overflow-File-Name": encodeURIComponent("stale.log"),
+  });
+  assert.equal(stale.status, 409);
+});
+
+test("embedded preview requires an unguessable canvas URL and does not reopen the review", async (context) => {
+  const store = new MemoryReviewStore();
+  const preparation = await prepareContext(intakeOf([{ id: "x", content: "ERROR synthetic\n" }], "diagnose"), store);
+  const first = await startPreview({ store, caseHandle: preparation.caseHandle });
+  await first.close();
+  const before = await inspectReceipt(store, preparation.caseHandle);
+  const embedded = await startPreview({ store, caseHandle: preparation.caseHandle, openReview: false, embedded: true });
+  context.after(embedded.close);
+  const entry = new URL(embedded.url);
+  assert.match(entry.search, /^\?canvas=[A-Za-z0-9_-]{43}$/);
+  const page = await http(embedded.url, `${entry.pathname}${entry.search}`, "GET", undefined, { "Sec-Fetch-Site": "cross-site" });
+  assert.equal(page.status, 200);
+  assert.equal(page.headers["x-frame-options"], undefined);
+  assert.doesNotMatch(String(page.headers["content-security-policy"]), /frame-ancestors/);
+  assert.deepEqual((await inspectReceipt(store, preparation.caseHandle)).binding, before.binding);
+  assert.equal((await http(embedded.url, "/", "GET", undefined, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await http(embedded.url, "/?canvas=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "GET", undefined,
+    { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal((await http(embedded.url, "/api/bootstrap", "GET", undefined, { "Sec-Fetch-Site": "cross-site" })).status, 403);
 });
 
 test("preview API retrieves/restores an exact omitted occurrence into a new validated package and rejects stale controls", async (context) => {

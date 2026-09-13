@@ -3,5 +3,6 @@ dist/
 *.tsbuildinfo
 coverage/
 .context-overflow/
+.playwright-mcp/
 .demo-out/
 demo-run/
