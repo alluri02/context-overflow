@@ -157,6 +157,10 @@ export type WriteGateStatus =
   }
   | { status: "unavailable"; code: string };
 
+export function isMissingReviewGate(status: WriteGateStatus): boolean {
+  return status.status === "unavailable" && status.code === "missing-review";
+}
+
 export async function readWriteGate(configPath = process.env.CONTEXT_OVERFLOW_CONFIG): Promise<WriteGateStatus> {
   try {
     const config = await loadConfig(configPath);

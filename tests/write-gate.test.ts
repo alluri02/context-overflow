@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   classifyDurableToolCall,
   enforceWriteGate,
+  isMissingReviewGate,
   readWriteGate,
 } from "../apps/plugin/dist/write-gate.js";
 import { pluginFixture } from "./plugin-helpers.ts";
@@ -48,10 +49,13 @@ test("write gate blocks unavailable and insufficient evidence, cautions on parti
   const fixture = await pluginFixture(context);
   const unavailable = await readWriteGate(fixture.configPath);
   assert.deepEqual(unavailable, { status: "unavailable", code: "missing-review" });
+  assert.equal(isMissingReviewGate(unavailable), true);
+  assert.equal(isMissingReviewGate({ status: "unavailable", code: "invalid-config" }), false);
   assert.equal(enforceWriteGate(unavailable).decision, "deny");
   const receipt = await fixture.prepare();
   const current = await readWriteGate(fixture.configPath);
   assert.equal(current.status, "ready");
+  assert.equal(isMissingReviewGate(current), false);
   assert.equal(current.status === "ready" && current.percent, receipt.gate.sufficiency.percent);
   assert.equal(enforceWriteGate(current).decision, receipt.gate.sufficiency.verdict === "insufficient" ? "deny"
     : receipt.gate.sufficiency.verdict === "partial" ? "caution" : "allow");

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { classifyArtifact } from "@context-overflow/classifiers";
 import { RetrievalHandleSchema } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
 import { prepareContext } from "@context-overflow/reducer";
@@ -19,6 +20,15 @@ export const AUTOMATIC_PASTE_MIN_LINES = 40;
 export const AUTOMATIC_PASTE_PROMPT_PREFIX = "[CONTEXT OVERFLOW - APPROVED PREPARED CONTEXT]";
 
 const DEFAULT_REQUEST = "Diagnose the failure represented by the pasted content.";
+const AUTOMATIC_ARTIFACT_TYPES: ReadonlySet<string> = new Set([
+  "test-output",
+  "build-output",
+  "stack-trace",
+  "log",
+  "source",
+  "diff",
+  "issue",
+]);
 
 const SummarySchema = z.strictObject({
   lineCount: z.number().int().positive(),
@@ -63,8 +73,11 @@ function countLines(text: string): number {
 }
 
 export function isAutomaticPaste(prompt: string): boolean {
-  return !prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)
-    && countLines(prompt) >= AUTOMATIC_PASTE_MIN_LINES;
+  if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) return false;
+  const { content } = splitRequestAndContent(prompt);
+  if (countLines(content) < AUTOMATIC_PASTE_MIN_LINES) return false;
+  return classifyArtifact(content).candidates
+    .some((candidate) => AUTOMATIC_ARTIFACT_TYPES.has(candidate.type));
 }
 
 function splitRequestAndContent(prompt: string): { request: string; content: string } {
@@ -126,15 +139,16 @@ function reviewPrompt(summary: AutomaticPasteSummary, request: string): string {
     "[CONTEXT OVERFLOW - AUTOMATIC PASTE REVIEW]",
     `The user's ${summary.lineCount}-line paste was intercepted before model processing.`,
     `Original task: ${request}`,
+    `Evidence sufficiency: ${summary.percent}% (${summary.verdict}).`,
     summary.statement,
     `Verdict: ${summary.verdict}; gate decision: ${summary.decision}; readiness: ${summary.readiness}.`,
-    `Estimated tokens: original ${summary.originalTokens}, prepared ${summary.preparedTokens}, saved ${summary.savedTokens} (${summary.savedPercent}%).`,
+    `Estimated context: ${summary.originalTokens} -> ${summary.preparedTokens} tokens; reduced by ${summary.savedTokens} (${summary.savedPercent}%).`,
     `Estimator: ${summary.tokenizer}; method: ${summary.tokenMethod}. These are context estimates, not actual model usage.`,
     "Evidence gaps:",
     ...gaps,
     ...named,
     "A Context Overflow review panel is open. Do not diagnose the original task or perform durable actions yet.",
-    "Tell the user to choose Continue with reduced context, Add more evidence, or Cancel in that panel.",
+    "Ask exactly one question: choose Update evidence or Go ahead with this evidence in that panel.",
   ].join("\n");
 }
 
@@ -142,8 +156,8 @@ function reviewContext(): string {
   return [
     "Context Overflow intercepted the large paste before it entered model context.",
     "The visible user message contains only the bounded receipt summary.",
-    "Do not infer a root cause from missing evidence and do not perform durable actions before the user chooses Continue in the review panel.",
-    "Briefly report the score and token savings, then wait for the panel decision.",
+    "Do not infer a root cause from missing evidence and do not perform durable actions before the user chooses Go ahead with this evidence in the review panel.",
+    "Report the sufficiency score and original-to-prepared token estimate, ask only whether to Update evidence or Go ahead with this evidence, then wait.",
   ].join(" ");
 }
 
@@ -334,7 +348,7 @@ export class AutomaticPasteWorkflow {
     return this.#exclusive(async () => {
       await this.#load();
       if (this.#state?.stage !== "awaiting-decision") {
-        throw new Error("No automatic paste review is awaiting a Continue decision.");
+        throw new Error("No automatic paste review is awaiting a Go ahead decision.");
       }
       const store = await this.#store();
       const review = await loadReview(store, this.#state.anchor, this.#state.binding);
@@ -409,7 +423,7 @@ export class AutomaticPasteWorkflow {
       if (this.#state.stage !== "active") {
         return {
           decision: "deny",
-          message: `Context Overflow is waiting for the user's decision on the ${this.#state.summary.percent}% evidence receipt. Choose Continue, add evidence, or cancel before a durable action.`,
+          message: `Context Overflow is waiting for the user's decision on the ${this.#state.summary.percent}% evidence receipt. Choose Update evidence or Go ahead with this evidence before a durable action.`,
         };
       }
       if (this.#state.summary.verdict === "sufficient") {

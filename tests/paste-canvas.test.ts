@@ -14,10 +14,12 @@ interface CanvasState {
     savedPercent: number;
     missing: string[];
     namedButAbsent: string[];
+    tokenizer: string;
+    tokenMethod: string;
   };
 }
 
-test("automatic paste canvas protects mutations and drives evidence, continue, and cancel callbacks", async (context) => {
+test("automatic paste canvas asks one decision and drives evidence and Go ahead callbacks", async (context) => {
   const module = await import(new URL("../.github/extensions/context-overflow/paste-canvas.mjs", import.meta.url).href) as {
     startAutomaticPasteCanvas(options: {
       workflow: {
@@ -25,10 +27,8 @@ test("automatic paste canvas protects mutations and drives evidence, continue, a
         addEvidence(content: string): Promise<CanvasState>;
         continueWithPreparedContext(): Promise<{ prompt: string; state: CanvasState }>;
         retryAfterSendFailure(): Promise<void>;
-        cancel(): Promise<CanvasState>;
       };
       onContinue(prompt: string): Promise<void>;
-      onCancel(): Promise<void>;
     }): Promise<{ url: string; close(): Promise<void> }>;
   };
   const base: CanvasState = {
@@ -44,11 +44,12 @@ test("automatic paste canvas protects mutations and drives evidence, continue, a
       savedPercent: 97,
       missing: ["The reproduction command is absent."],
       namedButAbsent: ["RateTable.cs"],
+      tokenizer: "utf8-bytes-div-4 v1",
+      tokenMethod: "estimate",
     },
   };
   let state = base;
   let continued = "";
-  let cancelled = false;
   const opened = await module.startAutomaticPasteCanvas({
     workflow: {
       async current() { return state; },
@@ -64,13 +65,8 @@ test("automatic paste canvas protects mutations and drives evidence, continue, a
       async retryAfterSendFailure() {
         state = { ...state, stage: "awaiting-decision" };
       },
-      async cancel() {
-        state = { ...state, stage: "cancelled" };
-        return state;
-      },
     },
     async onContinue(prompt) { continued = prompt; },
-    async onCancel() { cancelled = true; },
   });
   context.after(() => opened.close());
   const location = new URL(opened.url);
@@ -83,7 +79,12 @@ test("automatic paste canvas protects mutations and drives evidence, continue, a
 
   const page = await fetch(location.origin);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Continue with reduced context/);
+  const pageText = await page.text();
+  assert.match(pageText, /What would you like to do\?/);
+  assert.match(pageText, /Update evidence/);
+  assert.match(pageText, /Go ahead with this evidence/);
+  assert.match(pageText, /estimated tokens/);
+  assert.doesNotMatch(pageText, />Cancel</);
   assert.equal((await fetch(`${location.origin}/api/state`)).status, 403);
 
   const initial = await fetch(`${location.origin}/api/state`, {
@@ -107,14 +108,4 @@ test("automatic paste canvas protects mutations and drives evidence, continue, a
   });
   assert.equal(continuedResponse.status, 200);
   assert.equal(continued, "prepared prompt");
-
-  state = base;
-  const cancelledResponse = await fetch(`${location.origin}/api/cancel`, {
-    method: "POST",
-    headers,
-    body: "{}",
-  });
-  assert.equal(cancelledResponse.status, 200);
-  await new Promise((resolve) => setTimeout(resolve, 75));
-  assert.equal(cancelled, true);
 });
