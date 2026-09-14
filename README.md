@@ -507,22 +507,26 @@ copilot --no-auto-update plugin list
 ```
 
 Close any existing GitHub Copilot app process, then restart the app. In a new
-project session, paste any prompt containing at least 40 lines. The
-`onUserPromptSubmitted` hook intercepts it before model processing, prepares a
-validated reduced case in the session workspace, and automatically opens the
+project session, paste at least 40 lines of developer evidence such as test
+output, build output, a stack trace, logs, source, a diff, or an issue report.
+The `onUserPromptSubmitted` hook intercepts it before model processing, even when
+the app converted the large paste into its session-owned
+`pasted-text-<uuid>.txt` attachment. It prepares a validated reduced case in the
+session workspace and automatically opens the
 `context-overflow-paste-review` canvas.
 
 The canvas shows:
 
 - evidence sufficiency, verdict, readiness, and missing evidence;
-- original, prepared, and saved estimated token counts;
-- **Continue with reduced context**, **Add more evidence**, and **Cancel**.
+- the original -> prepared estimated token count and reduction;
+- one question with **Update evidence** and **Go ahead with this evidence**.
 
-Continue records the user's decision and sends only the prepared payload back to
+Go ahead records the user's decision and sends only the prepared payload back to
 the current app conversation. Partial or insufficient cases carry an explicit
-warning telling the agent not to infer missing facts. Additional evidence is
-pasted into the canvas, rescored locally, and never enters the outer conversation
-before reduction. Cancel sends neither the original nor prepared payload.
+warning telling the agent not to infer missing facts, while normal coding actions
+remain available. Update evidence accepts additional text in the canvas,
+rescores it locally, and never puts those bytes into the outer conversation
+before reduction. Closing a pending panel cancels the automatic review.
 
 The automatic path intentionally replaces the submitted prompt before it is
 persisted or sent to the model. The visible receipt turn is therefore small even
@@ -574,12 +578,14 @@ agency gh-app
 
 ### Automatic-paste limits worth knowing before you demo
 
-The app extension intercepts any text prompt with at least 40 physical lines.
-Each pasted source remains bounded to 1 MiB and the accumulated case to 4 MiB.
-Prompts below that threshold continue normally. The conservative reducer folds
-exact repetition, explicit successful output, blanks, and separators outside
-protected evidence; it does not claim that every semantically irrelevant unique
-line can be removed.
+The app extension intercepts recognized developer artifacts with at least 40
+physical lines. Ordinary prose and prompts below that threshold continue
+normally. App-generated pasted-text attachments must be ordinary UTF-8 files
+inside the current Copilot session's attachment directory. Each pasted source
+remains bounded to 1 MiB and the accumulated case to 4 MiB. The conservative
+reducer folds exact repetition, explicit successful output, blanks, and
+separators outside protected evidence; it does not claim that every semantically
+irrelevant unique line can be removed.
 
 The MCP server still has no `ask` tool. `ask` remains the standalone terminal
 path, while the app extension provides the automatic pre-model paste workflow

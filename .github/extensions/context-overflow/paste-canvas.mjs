@@ -80,6 +80,18 @@ p { margin: 8px 0; }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
 .metric { padding: 12px; border: 1px solid var(--border-color-default, #30363d); border-radius: 8px; }
 .metric strong { display: block; margin-top: 4px; font-size: 20px; }
+.token-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--border-color-default, #30363d);
+  border-radius: 8px;
+}
+.token-number { font-size: 24px; font-weight: var(--font-weight-semibold, 600); }
+.token-arrow { color: var(--text-color-muted, #8b949e); font-weight: var(--font-weight-semibold, 600); }
 ul { padding-left: 20px; }
 button {
   appearance: none;
@@ -93,7 +105,6 @@ button {
   cursor: pointer;
 }
 button.primary { background: var(--button-primary-bgColor-rest, #238636); color: var(--color-white, #fff); }
-button.danger { color: var(--true-color-red, #f85149); }
 button:disabled { cursor: not-allowed; opacity: .55; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .evidence { margin-top: 14px; }
@@ -123,17 +134,22 @@ textarea {
       <span id="verdict" class="badge">Loading</span>
     </div>
     <p id="statement"></p>
-    <div class="metrics">
-      <div class="metric"><span class="muted">Original estimate</span><strong id="original">--</strong></div>
-      <div class="metric"><span class="muted">Prepared estimate</span><strong id="prepared">--</strong></div>
-      <div class="metric"><span class="muted">Saved</span><strong id="saved">--</strong></div>
+    <h2>Estimated context</h2>
+    <div class="token-flow">
+      <span id="original" class="token-number">--</span>
+      <span class="token-arrow">-&gt;</span>
+      <span id="prepared" class="token-number">--</span>
+      <span class="muted">estimated tokens</span>
     </div>
+    <div class="metric"><span class="muted">Reduced</span><strong id="saved">--</strong></div>
+    <p id="estimator" class="muted"></p>
     <h2>Missing or incomplete evidence</h2>
     <ul id="gaps"></ul>
+    <h2>What would you like to do?</h2>
+    <p class="muted">Choose one option. You can rescore after adding evidence.</p>
     <div class="actions">
-      <button id="continue" class="primary" type="button">Continue with reduced context</button>
-      <button id="add" type="button">Add more evidence</button>
-      <button id="cancel" class="danger" type="button">Cancel</button>
+      <button id="update" type="button">Update evidence</button>
+      <button id="go-ahead" type="button">Go ahead with this evidence</button>
     </div>
     <form id="evidence-form" class="evidence hidden">
       <label for="evidence"><strong>Additional evidence</strong></label>
@@ -170,6 +186,9 @@ function render(state) {
   byId("original").textContent = summary ? format(summary.originalTokens) : "--";
   byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";
   byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";
+  byId("estimator").textContent = summary
+    ? "Estimated with " + summary.tokenizer + " (" + summary.tokenMethod + "); these are context estimates, not actual model usage."
+    : "";
   const gaps = byId("gaps");
   gaps.replaceChildren();
   const items = summary?.missing?.length ? summary.missing : ["No evidence-class gaps were detected."];
@@ -184,9 +203,10 @@ function render(state) {
     gaps.append(li);
   }
   const pending = state.stage === "awaiting-decision";
-  byId("continue").disabled = !pending;
-  byId("add").disabled = !pending;
-  byId("cancel").disabled = !pending;
+  byId("update").disabled = !pending;
+  byId("go-ahead").disabled = !pending;
+  byId("update").classList.toggle("primary", pending && summary?.verdict !== "sufficient");
+  byId("go-ahead").classList.toggle("primary", pending && summary?.verdict === "sufficient");
   if (!pending) byId("evidence-form").classList.add("hidden");
   if (state.stage === "active") byId("notice").textContent = "Reduced context was sent to the current conversation.";
   if (state.stage === "completed") byId("notice").textContent = "The approved turn completed.";
@@ -196,13 +216,13 @@ async function refresh() {
   try { render(await request("/api/state")); }
   catch (error) { byId("notice").textContent = error.message; }
 }
-byId("continue").addEventListener("click", async () => {
+byId("go-ahead").addEventListener("click", async () => {
   byId("notice").textContent = "Sending reduced context…";
   for (const button of document.querySelectorAll("button")) button.disabled = true;
   try { render(await request("/api/continue", { method: "POST", body: "{}" })); }
   catch (error) { byId("notice").textContent = error.message; await refresh(); }
 });
-byId("add").addEventListener("click", () => {
+byId("update").addEventListener("click", () => {
   byId("evidence-form").classList.remove("hidden");
   byId("evidence").focus();
 });
@@ -218,18 +238,13 @@ byId("evidence-form").addEventListener("submit", async (event) => {
     byId("notice").textContent = "Evidence added. Review the updated score before continuing.";
   } catch (error) { byId("notice").textContent = error.message; }
 });
-byId("cancel").addEventListener("click", async () => {
-  byId("notice").textContent = "Cancelling…";
-  try { render(await request("/api/cancel", { method: "POST", body: "{}" })); }
-  catch (error) { byId("notice").textContent = error.message; }
-});
 void refresh();
 </script>
 </body>
 </html>`;
 }
 
-export async function startAutomaticPasteCanvas({ workflow, onContinue, onCancel }) {
+export async function startAutomaticPasteCanvas({ workflow, onContinue }) {
     const token = randomBytes(24).toString("hex");
     const nonce = randomBytes(18).toString("base64");
     let baseUrl = "";
@@ -275,13 +290,6 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue, onCancel
                     throw error;
                 }
                 sendJson(response, 200, prepared.state, nonce);
-                return;
-            }
-            if (request.method === "POST" && url.pathname === "/api/cancel") {
-                await readJson(request);
-                const state = await workflow.cancel();
-                sendJson(response, 200, state, nonce);
-                setTimeout(() => { void onCancel(); }, 50);
                 return;
             }
             sendJson(response, 404, { error: "Unknown local review route." }, nonce);

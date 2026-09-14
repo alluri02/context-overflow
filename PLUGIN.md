@@ -5,13 +5,14 @@ wraps the same intake, classifiers, evidence, reducer, retrieval and review code
 as the CLI. The repository includes a local development marketplace; there is no
 hosted service, public marketplace publication or automatic target-code editing.
 
-The packaged Copilot extension intercepts submitted text prompts containing at
-least 40 physical lines in `onUserPromptSubmitted`, before the transformed prompt
-is persisted or sent to the model. It stores the original in the current
-session's private workspace, replaces the model-facing turn with a bounded
-receipt, and opens an app-native review canvas. This pre-submit boundary is what
-makes real context reduction possible; content read by the model through another
-path cannot be retroactively removed.
+The packaged Copilot extension intercepts submitted developer artifacts containing
+at least 40 physical lines in `onUserPromptSubmitted`, before the transformed
+prompt is persisted or sent to the model. This includes long text that the app
+materializes as a session-owned `pasted-text-<uuid>.txt` attachment. It stores the
+original in the current session's private workspace, replaces the model-facing
+turn with a bounded receipt, and opens an app-native review canvas. This
+pre-submit boundary is what makes real context reduction possible; content read
+by the model through another path cannot be retroactively removed.
 
 ## Build and install the artifact, not the source folder
 
@@ -116,27 +117,32 @@ Starting another preview is an explicit new review.
 
 ### Automatic app paste workflow
 
-When an enabled extension sees a prompt with at least 40 lines, it prepares the
+When an enabled extension sees at least 40 lines of recognized test output, build
+output, stack traces, logs, source, diffs, or issue evidence, it prepares the
 paste as a session-local source without requiring `CONTEXT_OVERFLOW_CONFIG`.
-Canvas ID `context-overflow-paste-review` opens automatically and displays the
-evidence score, readiness, missing classes, named-but-absent files, and
-original/prepared/saved token estimates.
+Ordinary long prose continues normally. If Copilot converted the paste into an
+attachment, the extension accepts only an ordinary UTF-8
+`pasted-text-<uuid>.txt` file from the current session's private attachment
+directory. Canvas ID `context-overflow-paste-review` opens automatically and
+displays the evidence score, readiness, missing classes, named-but-absent files,
+and the original-to-prepared token estimate.
 
-The human chooses one of three actions:
+The canvas asks one question with two choices:
 
-- **Continue with reduced context** sends only the prepared payload to the current
-  Copilot conversation. Partial and insufficient cases include a warning in the
-  model-facing prompt and in the write-gate context.
-- **Add more evidence** accepts up to 1 MiB of additional text directly in the
+- **Update evidence** accepts up to 1 MiB of additional text directly in the
   loopback canvas, adds it as a distinct source, and produces a fresh score and
   binding without exposing those bytes to the outer conversation first.
-- **Cancel** records cancellation and sends no source or prepared payload.
+- **Go ahead with this evidence** sends only the prepared payload to the current
+  Copilot conversation. Partial and insufficient cases include a warning in the
+  model-facing prompt and in the write-gate context, but normal coding actions,
+  including file changes, remain available under that caution.
 
-Until Continue is selected, the extension denies durable tools. The Continue
-decision applies only to the generated agent turn; when that turn becomes idle,
-the session-local automatic gate is completed and the canvas closes. The
-automatic decision is separate from the stronger journal approval required by
-`context_handoff`.
+Until Go ahead is selected, the extension denies durable tools. Closing the panel
+while it is waiting records cancellation and sends no source or prepared payload.
+The Go ahead decision applies only to the generated agent turn; when that turn
+becomes idle, the session-local automatic gate is completed and the canvas
+closes. The automatic decision is separate from the stronger journal approval
+required by `context_handoff`.
 
 ### Configured-file skill and isolated handoff
 
@@ -180,11 +186,13 @@ active after an automatic paste, the slash command, a Context Overflow MCP call,
 or the configured-file review canvas is opened. File writes, repository
 mutations, canvas/browser actions, shell commands not proven read-only, unknown
 tools, and scripted calls to decision/evidence endpoints are denied while an
-automatic paste awaits a decision. After Continue, incomplete evidence adds a
+automatic paste awaits a decision. After Go ahead, incomplete evidence adds a
 caution and sufficient evidence preserves the host's normal permission flow.
 Configured-file cases retain their existing insufficient/partial/sufficient
-enforcement. The gate is not an OS sandbox; automatic state is persisted in the
-session workspace, while configured-file activation is session-local.
+enforcement. An explicitly revoked or otherwise missing receipt releases stale
+session-local activation; configuration, integrity, and store failures still
+deny. The gate is not an OS sandbox; automatic state is persisted in the session
+workspace, while configured-file activation is session-local.
 
 After the user decides, `context_receipt` obtains the current binding without
 resetting it. Handoff requires the independently saved anchor, complete current

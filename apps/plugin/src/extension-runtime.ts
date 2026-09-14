@@ -6,8 +6,13 @@ import { openConfiguredStore } from "./store.js";
 export {
   classifyDurableToolCall,
   enforceWriteGate,
+  isMissingReviewGate,
   readWriteGate,
 } from "./write-gate.js";
+export {
+  expandCopilotPastedTextPrompt,
+  hasCopilotPastedTextReference,
+} from "./paste-attachment.js";
 export {
   AUTOMATIC_PASTE_MIN_LINES,
   AUTOMATIC_PASTE_PROMPT_PREFIX,
@@ -25,6 +30,10 @@ export type {
   AutomaticPasteState,
   AutomaticPasteSummary,
 } from "./paste-workflow.js";
+export type {
+  CopilotPastedTextOptions,
+  ExpandedCopilotPastedTextPrompt,
+} from "./paste-attachment.js";
 
 export async function openCanvasReview(anchor: string) {
   const config = await loadConfig(process.env.CONTEXT_OVERFLOW_CONFIG);

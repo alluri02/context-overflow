@@ -9,11 +9,14 @@ import {
 } from "../apps/plugin/dist/paste-workflow.js";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
-test("automatic paste detection uses the configured forty-line boundary", () => {
-  const lines = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n");
-  assert.equal(isAutomaticPaste(lines(39)), false);
-  assert.equal(isAutomaticPaste(lines(40)), true);
-  assert.equal(isAutomaticPaste(`${AUTOMATIC_PASTE_PROMPT_PREFIX}\n${lines(80)}`), false);
+test("automatic paste detection requires both forty lines and developer evidence", () => {
+  const logs = (count: number) =>
+    Array.from({ length: count }, (_, index) => `ERROR: Synthetic failure ${index + 1}`).join("\n");
+  const prose = Array.from({ length: 80 }, (_, index) => `Ordinary prose sentence ${index + 1}.`).join("\n");
+  assert.equal(isAutomaticPaste(logs(39)), false);
+  assert.equal(isAutomaticPaste(logs(40)), true);
+  assert.equal(isAutomaticPaste(prose), false);
+  assert.equal(isAutomaticPaste(`${AUTOMATIC_PASTE_PROMPT_PREFIX}\n${logs(80)}`), false);
 });
 
 test("a large paste is withheld until Continue and only the reduced context is released", async (context) => {
@@ -24,7 +27,9 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.equal(result.kind, "review");
   if (result.kind !== "review") throw new Error("Expected an automatic review.");
   assert.match(result.modifiedPrompt, /AUTOMATIC PASTE REVIEW/);
-  assert.match(result.modifiedPrompt, /Estimated tokens: original \d+, prepared \d+, saved \d+/);
+  assert.match(result.modifiedPrompt, /Evidence sufficiency: \d+%/);
+  assert.match(result.modifiedPrompt, /Estimated context: \d+ -> \d+ tokens; reduced by \d+/);
+  assert.match(result.modifiedPrompt, /Update evidence or Go ahead with this evidence/);
   assert.doesNotMatch(result.modifiedPrompt, /not ok 421/);
   assert.ok(result.summary.savedTokens > 0);
 
@@ -63,6 +68,22 @@ test("additional pasted evidence is added locally and rescored before continuati
   assert.deepEqual(await reloaded.current(), after);
 });
 
+test("Go ahead with incomplete evidence permits normal actions with an uncertainty caution", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
+  const result = await workflow.handlePrompt(`Fix this failing test\n\n${source}`);
+  assert.equal(result.kind, "review");
+  if (result.kind !== "review") throw new Error("Expected an automatic review.");
+  assert.equal(result.summary.verdict, "insufficient");
+
+  const continued = await workflow.continueWithPreparedContext();
+  assert.match(continued.prompt, /USER APPROVED INCOMPLETE EVIDENCE/);
+  const activeGate = await workflow.writeGate();
+  assert.equal(activeGate?.decision, "caution");
+  assert.match(activeGate?.decision === "caution" ? activeGate.message : "", /explicitly chose to continue/);
+});
+
 test("cancelling an automatic paste removes the write gate without releasing content", async (context) => {
   const directory = await temporaryDirectory(context);
   const source = await readFile("fixtures/ask/full-test-run.tap", "utf8");
@@ -71,5 +92,5 @@ test("cancelling an automatic paste removes the write gate without releasing con
   const cancelled = await workflow.cancel();
   assert.equal(cancelled.stage, "cancelled");
   assert.equal(await workflow.writeGate(), null);
-  await assert.rejects(() => workflow.continueWithPreparedContext(), /awaiting a Continue decision/);
+  await assert.rejects(() => workflow.continueWithPreparedContext(), /awaiting a Go ahead decision/);
 });
