@@ -1,10 +1,11 @@
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { LocalFileScope, loadSources } from "@context-overflow/intake";
 
 const PASTED_TEXT_NAME = /^pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt$/i;
 const ATTACHED_FILE_PREFIX = "attached file:";
 const HOST_CONTEXT_BLOCK = /<(canvas-context|system_reminder)>[\s\S]*?<\/\1>/gi;
+const SAFE_DIRECTORY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export interface ExpandedCopilotPastedTextPrompt {
   readonly prompt: string;
@@ -63,6 +64,21 @@ export function hasCopilotPastedTextReference(prompt: string): boolean {
   return referencesIn(prompt).length > 0;
 }
 
+// Copilot writes a paste to <copilotHome>/workspaces/<copilotSessionId>/attachments, but an
+// extension is given the project session id, and the two identifiers differ. The attachment
+// directory therefore cannot be derived from the identifier we hold; it is recognized by its
+// shape instead, which still confines reads to Copilot's own attachment directories.
+function attachmentRootOf(path: string, copilotHome: string): string | null {
+  const directory = dirname(resolve(path));
+  if (basename(directory).toLowerCase() !== "attachments") return null;
+  const parent = dirname(directory);
+  if (pathKey(parent) === pathKey(copilotHome)) return directory;
+  return pathKey(dirname(parent)) === pathKey(resolve(copilotHome, "workspaces"))
+    && SAFE_DIRECTORY_NAME.test(basename(parent))
+    ? directory
+    : null;
+}
+
 export async function expandCopilotPastedTextPrompt(
   prompt: string,
   sessionId: string,
@@ -70,25 +86,23 @@ export async function expandCopilotPastedTextPrompt(
 ): Promise<ExpandedCopilotPastedTextPrompt | null> {
   const references = referencesIn(prompt);
   if (references.length === 0) return null;
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(sessionId)) {
+  if (!SAFE_DIRECTORY_NAME.test(sessionId)) {
     throw new Error("The Copilot session identifier is not safe for local attachment resolution.");
   }
   const copilotHome = options.copilotHome ?? process.env.COPILOT_HOME ?? join(homedir(), ".copilot");
   if (!isAbsolute(copilotHome)) {
     throw new Error("COPILOT_HOME must be an absolute local path before pasted-text attachments can be prepared.");
   }
-  // Copilot stores a session's pasted text either under its workspace directory or in the
-  // shared attachment directory, depending on how the paste was captured.
-  const attachmentRoots = [
-    resolve(copilotHome, "workspaces", sessionId, "attachments"),
-    resolve(copilotHome, "attachments"),
-  ];
-  const names = references.map((path) => basename(path));
-  const attachmentRoot = attachmentRoots.find((root) =>
-    references.every((path, index) => pathKey(path) === pathKey(resolve(root, names[index] as string))));
-  if (attachmentRoot === undefined) {
-    throw new Error("A pasted-text attachment does not belong to the current Copilot session.");
+  const attachmentRoot = attachmentRootOf(references[0] as string, copilotHome);
+  if (attachmentRoot === null) {
+    throw new Error("A pasted-text attachment is not in a Copilot attachment directory.");
   }
+  const names = references.map((path) => {
+    if (pathKey(dirname(resolve(path))) !== pathKey(attachmentRoot)) {
+      throw new Error("Pasted-text attachments span more than one Copilot attachment directory.");
+    }
+    return basename(path);
+  });
   const sources = names.map((name, index) => ({
     kind: "file" as const,
     id: `chat-paste-attachment-${index + 1}`,
