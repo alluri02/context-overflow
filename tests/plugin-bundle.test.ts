@@ -13,6 +13,13 @@ import { loadPreparedContext } from "@context-overflow/reducer";
 import { HandoffResultSchema, OpenReviewSchema, PageSchema, ReceiptSchema, RetrievalPageSchema } from "../apps/plugin/dist/contracts.js";
 import { pluginFixture, syntheticSource } from "./plugin-helpers.ts";
 
+test("source checkout does not auto-discover the built-plugin extension", async () => {
+  await assert.rejects(
+    readFile(new URL("../.github/extensions/context-overflow/extension.mjs", import.meta.url), "utf8"),
+    (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT",
+  );
+});
+
 test("portable bundle initializes/calls/restarts over real stdio outside the checkout, with source/dev imports denied", async (context) => {
   const fixture = await pluginFixture(context, true);
   const bundle = join(fixture.directory, "installed plugin with spaces");
@@ -130,6 +137,10 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.deepEqual(mcp.mcpServers["context-overflow"].args, ["${PLUGIN_ROOT}/runtime/mcp.mjs"]);
   assert.equal(mcp.mcpServers["context-overflow"].cwd, "${PLUGIN_ROOT}");
   assert.equal(mcp.mcpServers["context-overflow"].tools, undefined);
+  assert.deepEqual(
+    JSON.parse(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "copilot-extension.json"), "utf8")),
+    { name: "context-overflow", version: 1 },
+  );
   const extension = await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"), "utf8");
   assert.match(extension, /context-overflow-review/);
   assert.match(extension, /context-overflow-paste-review/);

@@ -30,6 +30,14 @@ under `com.github.copilot\extensions\context-overflow`, and license notices. It
 needs neither checkout sources nor `node_modules` nor an npm install at first
 tool call. CI also uploads this directory as a private workflow artifact.
 
+The Copilot extension source intentionally lives under
+`apps\plugin\copilot-extension\context-overflow`, outside the host's
+`.github\extensions` auto-discovery path. A clean source worktree does not contain
+the generated runtime, so auto-loading the source extension there would shadow an
+installed plugin and fail before tools could run. Build and install the complete
+artifact instead; the bundle places the same extension under its required
+`com.github.copilot\extensions` path.
+
 For local Copilot development, run from the repository root:
 
 ```powershell

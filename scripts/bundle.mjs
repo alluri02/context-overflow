@@ -52,7 +52,7 @@ for (const name of ["plugin.json", "agency.json", "mcp.json", "LICENSE", "PLUGIN
   await cp(join(root, name), join(destination, name), { recursive: true, errorOnExist: true, force: false });
 }
 await cp(
-  join(root, ".github", "extensions", "context-overflow"),
+  join(root, "apps", "plugin", "copilot-extension", "context-overflow"),
   join(destination, "com.github.copilot", "extensions", "context-overflow"),
   { recursive: true, errorOnExist: true, force: false },
 );
