@@ -506,6 +506,11 @@ copilot --no-auto-update plugin install context-overflow@context-overflow-local
 copilot --no-auto-update plugin list
 ```
 
+The extension source is deliberately outside `.github\extensions`, so merely
+opening a clean checkout never auto-loads a source extension whose ignored
+`dist` runtime is absent. The installed built artifact contributes the extension,
+skill, and MCP runtime together.
+
 Close any existing GitHub Copilot app process, then restart the app. In a new
 project session, paste at least 40 lines of developer evidence such as test
 output, build output, a stack trace, logs, source, a diff, or an issue report.
@@ -707,7 +712,7 @@ instructions.
 | `apps\plugin` | MCP server and approved Copilot handoff (optional; `ask` needs none of it) |
 | `fixtures\ask` | The two `ask` demo pastes: one noisy but complete, one missing its cause |
 | `skills\prepare-context` | Instructions used by Copilot and Agency |
-| `.github\extensions\context-overflow` | App-native review canvas and durable-write evidence gate |
+| `apps\plugin\copilot-extension\context-overflow` | Source for the app-native review canvas and durable-write evidence gate; copied only into the built plugin |
 | `.github\plugin\marketplace.json` | Local Copilot marketplace pointing at the built artifact |
 | `scripts\demo-video.mjs` | Renders the recorded demo to MP4 with ffmpeg (`npm run demo:video`) |
 | `docs\context-overflow-demo.mp4` | Recording of the offline demo |

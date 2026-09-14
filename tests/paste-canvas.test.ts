@@ -20,7 +20,7 @@ interface CanvasState {
 }
 
 test("automatic paste canvas asks one decision and drives evidence and Go ahead callbacks", async (context) => {
-  const module = await import(new URL("../.github/extensions/context-overflow/paste-canvas.mjs", import.meta.url).href) as {
+  const module = await import(new URL("../apps/plugin/copilot-extension/context-overflow/paste-canvas.mjs", import.meta.url).href) as {
     startAutomaticPasteCanvas(options: {
       workflow: {
         current(): Promise<CanvasState>;
