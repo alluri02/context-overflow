@@ -592,8 +592,12 @@ agency gh-app
 The app extension intercepts recognized developer artifacts with at least 40
 physical lines. Ordinary prose and prompts below that threshold continue
 normally. App-generated pasted-text attachments must be ordinary UTF-8 files
-inside the current Copilot session's workspace attachment directory or the
-shared `.copilot/attachments` directory. Each pasted source
+directly inside one of Copilot's own attachment directories —
+`.copilot/attachments` or `.copilot/workspaces/<session>/attachments` — and all
+attachments in a single prompt must share one such directory. The workspace
+directory is named with Copilot's session identifier, which is not the project
+session identifier an extension receives, so the two are deliberately not
+compared. Each pasted source
 remains bounded to 1 MiB and the accumulated case to 4 MiB. The conservative
 reducer folds exact repetition, explicit successful output, blanks, and
 separators outside protected evidence; it does not claim that every semantically
