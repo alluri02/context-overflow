@@ -575,6 +575,12 @@ configuration is present and you explicitly want to send the approved payload.
 After rebuilding, run the same marketplace install command again and restart the
 app so Copilot does not keep a stale installed copy.
 
+If the extension reports that the plugin is not built, it names the paths it
+checked and retries on the next prompt, so finishing `npm run build` recovers the
+running session without restarting the app. While the plugin cannot be loaded no
+review is armed, so durable writes keep the host's normal permission flow; the
+evidence gate only blocks when a review is actually open.
+
 If you use Agency Mode, launch it with:
 
 ```powershell
@@ -586,7 +592,8 @@ agency gh-app
 The app extension intercepts recognized developer artifacts with at least 40
 physical lines. Ordinary prose and prompts below that threshold continue
 normally. App-generated pasted-text attachments must be ordinary UTF-8 files
-inside the current Copilot session's attachment directory. Each pasted source
+inside the current Copilot session's workspace attachment directory or the
+shared `.copilot/attachments` directory. Each pasted source
 remains bounded to 1 MiB and the accumulated case to 4 MiB. The conservative
 reducer folds exact repetition, explicit successful output, blanks, and
 separators outside protected evidence; it does not claim that every semantically
