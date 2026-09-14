@@ -41,3 +41,28 @@ test("Copilot pasted-text attachments expand only from the current session direc
     /does not belong to the current Copilot session/,
   );
 });
+
+test("Copilot pasted-text attachments also expand from the shared attachment directory", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const copilotHome = join(directory, "copilot-home");
+  const attachmentDirectory = join(copilotHome, "attachments");
+  const attachmentPath = join(attachmentDirectory, "pasted-text-9b0c1f2d-4e5a-4b6c-8d7e-0f1a2b3c4d5e.txt");
+  const content = Array.from({ length: 40 }, (_, index) => `ERROR: Shared failure ${index + 1}`).join("\n");
+  await mkdir(attachmentDirectory, { recursive: true });
+  await writeFile(attachmentPath, content, "utf8");
+  const prompt = ["Diagnose this build break", "", `Attached file: 40 lines (${attachmentPath})`].join("\n");
+
+  const expanded = await expandCopilotPastedTextPrompt(prompt, "session-a", { copilotHome });
+  assert.equal(expanded?.sourceCount, 1);
+  assert.equal(expanded?.lineCount, 40);
+  assert.ok(expanded?.prompt.startsWith("Diagnose this build break\n\nERROR: Shared failure 1"));
+
+  const outside = join(copilotHome, "secrets");
+  await mkdir(outside, { recursive: true });
+  const foreign = join(outside, "pasted-text-9b0c1f2d-4e5a-4b6c-8d7e-0f1a2b3c4d5f.txt");
+  await writeFile(foreign, content, "utf8");
+  await assert.rejects(
+    () => expandCopilotPastedTextPrompt(`Attached file: 40 lines (${foreign})`, "session-a", { copilotHome }),
+    /does not belong to the current Copilot session/,
+  );
+});

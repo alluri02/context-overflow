@@ -146,6 +146,13 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.match(extension, /context-overflow-paste-review/);
   assert.match(extension, /expandCopilotPastedTextPrompt/);
   assert.doesNotMatch(extension, /\bgateActive\b/);
+  const locator = join(bundle, "com.github.copilot", "extensions", "context-overflow", "runtime-locator.mjs");
+  assert.match(await readFile(locator, "utf8"), /extension-runtime\.mjs/);
+  assert.deepEqual(
+    ((await import(pathToFileURL(locator).href)) as { runtimeCandidates(directory: string): string[] })
+      .runtimeCandidates(join(bundle, "com.github.copilot", "extensions", "context-overflow"))[0],
+    join(bundle, "runtime", "extension-runtime.mjs"),
+  );
   assert.match(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "paste-canvas.mjs"), "utf8"),
     /Go ahead with this evidence/);
   await import(pathToFileURL(join(bundle, "runtime", "extension-runtime.mjs")).href);

@@ -1,18 +1,13 @@
-import { access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
 import { startAutomaticPasteCanvas } from "./paste-canvas.mjs";
+import { createRuntimeLoader } from "./runtime-locator.mjs";
 
 const extensionDirectory = dirname(fileURLToPath(import.meta.url));
-const pluginRoot = resolve(extensionDirectory, "../../..");
-const runtimeCandidates = [
-    resolve(pluginRoot, "runtime", "extension-runtime.mjs"),
-    resolve(pluginRoot, "dist", "context-overflow", "runtime", "extension-runtime.mjs"),
-];
+const runtime = createRuntimeLoader(extensionDirectory);
 const openReviews = new Map();
-let runtimePromise;
 let session;
 let manualGateActive = false;
 let automaticWorkflowPromise;
@@ -20,23 +15,6 @@ let automaticGateActive = false;
 const automaticCanvasId = "context-overflow-paste-review";
 const automaticInstanceId = "context-overflow-paste-review";
 const pastedTextHint = /pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt/i;
-
-async function runtime() {
-    if (!runtimePromise) {
-        runtimePromise = (async () => {
-            for (const candidate of runtimeCandidates) {
-                try {
-                    await access(candidate);
-                    return import(pathToFileURL(candidate).href);
-                } catch {
-                    // Try the packaged path, then the project-development path.
-                }
-            }
-            throw new Error("Build the Context Overflow plugin before using its canvas or write gate.");
-        })();
-    }
-    return runtimePromise;
-}
 
 async function automaticWorkflow() {
     if (!automaticWorkflowPromise) {
@@ -47,7 +25,11 @@ async function automaticWorkflow() {
                 ? resolve(activeSession.workspacePath, "files", "context-overflow-paste")
                 : resolve(tmpdir(), "context-overflow-paste", activeSession.sessionId);
             return (await runtime()).createAutomaticPasteWorkflow(base);
-        })();
+        })().catch((error) => {
+            // A failed build or an unready session must not permanently disable the workflow.
+            automaticWorkflowPromise = undefined;
+            throw error;
+        });
     }
     return automaticWorkflowPromise;
 }
@@ -210,7 +192,8 @@ session = await joinSession({
                     modifiedPrompt: [
                         "[CONTEXT OVERFLOW - AUTOMATIC PASTE WITHHELD]",
                         "The large paste could not be prepared safely and was not forwarded to the model.",
-                        "Tell the user that preparation failed and to use the configured file-based prepare-context workflow.",
+                        `Preparation failure: ${message}`,
+                        "Tell the user that preparation failed, report that reason verbatim, and offer the configured file-based prepare-context workflow.",
                     ].join("\n"),
                     additionalContext: "Do not reconstruct or infer the withheld paste. Report the preparation failure without performing durable actions.",
                 };
@@ -223,6 +206,9 @@ session = await joinSession({
             if (isContextOverflowTool("", input.toolName)) {
                 return;
             }
+            // With no review armed there is nothing to enforce, so an unbuilt or broken
+            // runtime must not block the very tools needed to rebuild it.
+            if (!manualGateActive && !automaticGateActive) return;
             try {
                 const extensionRuntime = await runtime();
                 const classification = extensionRuntime.classifyDurableToolCall(input.toolName, input.toolArgs);
@@ -259,10 +245,12 @@ session = await joinSession({
                 if (enforcement.decision === "caution") {
                     return { additionalContext: enforcement.message };
                 }
-            } catch {
+            } catch (error) {
+                const message = error instanceof Error ? error.message : "The evidence gate could not be validated.";
+                void session.log(message, { level: "error" });
                 return {
                     permissionDecision: "deny",
-                    permissionDecisionReason: "Context Overflow could not validate the evidence gate, so this durable write was blocked. Rebuild or reconfigure the plugin and prepare a current receipt.",
+                    permissionDecisionReason: `Context Overflow could not validate the armed evidence gate, so this durable write was blocked: ${message} Resolve the open review, or close the review panel to disarm the gate, before retrying.`,
                 };
             }
         },

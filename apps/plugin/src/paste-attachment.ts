@@ -77,14 +77,23 @@ export async function expandCopilotPastedTextPrompt(
   if (!isAbsolute(copilotHome)) {
     throw new Error("COPILOT_HOME must be an absolute local path before pasted-text attachments can be prepared.");
   }
-  const attachmentRoot = resolve(copilotHome, "workspaces", sessionId, "attachments");
-  const sources = references.map((path, index) => {
-    const name = basename(path);
-    if (pathKey(path) !== pathKey(resolve(attachmentRoot, name))) {
-      throw new Error("A pasted-text attachment does not belong to the current Copilot session.");
-    }
-    return { kind: "file" as const, id: `chat-paste-attachment-${index + 1}`, path: name };
-  });
+  // Copilot stores a session's pasted text either under its workspace directory or in the
+  // shared attachment directory, depending on how the paste was captured.
+  const attachmentRoots = [
+    resolve(copilotHome, "workspaces", sessionId, "attachments"),
+    resolve(copilotHome, "attachments"),
+  ];
+  const names = references.map((path) => basename(path));
+  const attachmentRoot = attachmentRoots.find((root) =>
+    references.every((path, index) => pathKey(path) === pathKey(resolve(root, names[index] as string))));
+  if (attachmentRoot === undefined) {
+    throw new Error("A pasted-text attachment does not belong to the current Copilot session.");
+  }
+  const sources = names.map((name, index) => ({
+    kind: "file" as const,
+    id: `chat-paste-attachment-${index + 1}`,
+    path: name,
+  }));
   const scope = await LocalFileScope.open(attachmentRoot);
   const inputs = await loadSources(sources, process.stdin, { fileScope: scope });
   const contents = inputs.map((input) => input.content);
