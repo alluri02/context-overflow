@@ -4,17 +4,31 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   AUTOMATIC_PASTE_PROMPT_PREFIX,
+  AUTOMATIC_PASTE_MIN_TOKENS,
   createAutomaticPasteWorkflow,
   isAutomaticPaste,
 } from "../apps/plugin/dist/paste-workflow.js";
+import { countTokens, utf8EstimateTokenizer } from "@context-overflow/core";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
-test("automatic paste detection requires both forty lines and developer evidence", () => {
+test("automatic paste detection requires developer evidence plus forty lines or enough estimated tokens", () => {
   const logs = (count: number) =>
     Array.from({ length: count }, (_, index) => `ERROR: Synthetic failure ${index + 1}`).join("\n");
-  const prose = Array.from({ length: 80 }, (_, index) => `Ordinary prose sentence ${index + 1}.`).join("\n");
+  const largeStructuredLog = Array.from({ length: 3 }, (_, index) => JSON.stringify({
+    timestamp: `2026-09-15T12:00:0${index}Z`,
+    level: "ERROR",
+    message: "x".repeat(16 * 1024),
+  })).join("\n");
+  const shortStructuredLog = JSON.stringify({ level: "ERROR", message: "Synthetic failure." });
+  const prose = "An ordinary narrative sentence about a quiet afternoon. ".repeat(1_000);
+
   assert.equal(isAutomaticPaste(logs(39)), false);
   assert.equal(isAutomaticPaste(logs(40)), true);
+  assert.equal(largeStructuredLog.split("\n").length, 3);
+  assert.ok(countTokens(largeStructuredLog, utf8EstimateTokenizer).count >= AUTOMATIC_PASTE_MIN_TOKENS);
+  assert.equal(isAutomaticPaste(largeStructuredLog), true);
+  assert.equal(isAutomaticPaste(shortStructuredLog), false);
+  assert.ok(countTokens(prose, utf8EstimateTokenizer).count >= AUTOMATIC_PASTE_MIN_TOKENS);
   assert.equal(isAutomaticPaste(prose), false);
   assert.equal(isAutomaticPaste(`${AUTOMATIC_PASTE_PROMPT_PREFIX}\n${logs(80)}`), false);
 });

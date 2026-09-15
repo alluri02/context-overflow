@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { classifyArtifact } from "@context-overflow/classifiers";
-import { RetrievalHandleSchema } from "@context-overflow/core";
+import { RetrievalHandleSchema, countTokens, utf8EstimateTokenizer } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
 import { prepareContext } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
@@ -17,6 +17,7 @@ import type { ReceiptSummary } from "@context-overflow/review";
 import type { WriteGateEnforcement } from "./write-gate.js";
 
 export const AUTOMATIC_PASTE_MIN_LINES = 40;
+export const AUTOMATIC_PASTE_MIN_TOKENS = 1_000;
 export const AUTOMATIC_PASTE_PROMPT_PREFIX = "[CONTEXT OVERFLOW - APPROVED PREPARED CONTEXT]";
 
 const DEFAULT_REQUEST = "Diagnose the failure represented by the pasted content.";
@@ -75,7 +76,8 @@ function countLines(text: string): number {
 export function isAutomaticPaste(prompt: string): boolean {
   if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) return false;
   const { content } = splitRequestAndContent(prompt);
-  if (countLines(content) < AUTOMATIC_PASTE_MIN_LINES) return false;
+  if (countLines(content) < AUTOMATIC_PASTE_MIN_LINES
+    && countTokens(content, utf8EstimateTokenizer).count < AUTOMATIC_PASTE_MIN_TOKENS) return false;
   return classifyArtifact(content).candidates
     .some((candidate) => AUTOMATIC_ARTIFACT_TYPES.has(candidate.type));
 }
