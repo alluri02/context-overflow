@@ -42,7 +42,7 @@ export const CaseFileEvidenceSchema = z.strictObject({
 
 export const CaseFileOmissionSchema = z.strictObject({
   transformationId: IdentifierSchema,
-  operation: z.enum(["collapse-repetition", "fold-success", "reduce-boilerplate", "restore"]),
+  operation: z.enum(["collapse-repetition", "fold-success", "reduce-boilerplate", "scope-omission", "restore"]),
   sourceId: IdentifierSchema,
   range: SourceRangeSchema,
   retrievalHandle: RetrievalHandleSchema,

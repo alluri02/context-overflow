@@ -154,6 +154,27 @@ test("integrity and readiness blockers force an insufficient verdict and a gathe
   }
 });
 
+test("a one-sided assertion requests the missing value without changing sufficiency arithmetic", () => {
+  const reportFor = (detail: string) => {
+    const content = `AssertionError: values differ\n${detail}\n`;
+    const ledger = extractEvidence(intakeOf([{ id: "assertion", content }], "diagnose"));
+    return score({
+      sources: [{ id: "assertion", name: "assertion.log", content }],
+      evidence: ledger.evidence,
+    });
+  };
+  const expectedOnly = reportFor("Expected: valid-token");
+  const receivedOnly = reportFor("Received: stale-token");
+  const complete = reportFor("Expected: valid-token\nReceived: stale-token");
+  assert.match(expectedOnly.requirements.find((item) => item.id === "causal-chain")?.nextAction ?? "", /received value/i);
+  assert.match(receivedOnly.requirements.find((item) => item.id === "causal-chain")?.nextAction ?? "", /expected value/i);
+  assert.doesNotMatch(complete.requirements.find((item) => item.id === "causal-chain")?.nextAction ?? "", /expected value|received value/i);
+  assert.equal(expectedOnly.percent, complete.percent);
+  assert.equal(receivedOnly.percent, complete.percent);
+  assert.equal(expectedOnly.verdict, complete.verdict);
+  assert.equal(receivedOnly.verdict, complete.verdict);
+});
+
 test("the scored report is deterministic and its rendering names every gap", () => {
   const input = {
     sources: [{ id: "log", name: "a.log", content: "ERROR x\n ---> nothing\n" }],

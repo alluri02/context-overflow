@@ -14,6 +14,10 @@ interface CanvasState {
     savedPercent: number;
     missing: string[];
     namedButAbsent: string[];
+    signals: Array<{ id: string; label: string; status: string; finding: string }>;
+    selectedSignal: { id: string; label: string; status: string; finding: string } | null;
+    suggestedPrompt: string;
+    suggestions: string[];
     tokenizer: string;
     tokenMethod: string;
   };
@@ -44,6 +48,10 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
       savedPercent: 97,
       missing: ["The reproduction command is absent."],
       namedButAbsent: ["RateTable.cs"],
+      signals: [{ id: "CQ-06", label: "Specific missing facts", status: "present", finding: "One exact source is missing." }],
+      selectedSignal: { id: "CQ-06", label: "Specific missing facts", status: "present", finding: "One exact source is missing." },
+      suggestedPrompt: "Diagnose settlement.\n\nEvidence:\nFailure at RateTable.cs:87",
+      suggestions: ["Add the exact RateTable.cs source captured by this run."],
       tokenizer: "utf8-bytes-div-4 v1",
       tokenMethod: "estimate",
     },
@@ -84,6 +92,11 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.match(pageText, /Update evidence/);
   assert.match(pageText, /Go ahead with this evidence/);
   assert.match(pageText, /estimated tokens/);
+  assert.match(pageText, /Selected context action/);
+  assert.match(pageText, /Suggested reduced prompt/);
+  assert.match(pageText, /id="suggested-prompt"[^>]*readonly/);
+  assert.doesNotMatch(pageText, /signal-status/);
+  assert.match(pageText, /Suggested next steps/);
   assert.doesNotMatch(pageText, />Cancel</);
   assert.equal((await fetch(`${location.origin}/api/state`)).status, 403);
 

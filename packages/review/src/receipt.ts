@@ -1,9 +1,11 @@
-import { createSourceIndex, hashText, evaluateEvidenceGate, formatSufficiency } from "@context-overflow/core";
+import { createSourceIndex, hashText, evaluateEvidenceGate, formatSufficiency, deriveDeveloperSignals, deriveRepetitionFacts } from "@context-overflow/core";
 import type {
   ArtifactType, ContextWarning, EvidenceCoverage, EvidencePriority, EvidenceSpan,
-  EvidenceGate, Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord,
+  EvidenceGate, Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord, DeveloperSignalMatrix,
 } from "@context-overflow/core";
-import { extractEvidence } from "@context-overflow/evidence";
+import { assessCompleteness, extractEvidence, parseDiagnosticFacts } from "@context-overflow/evidence";
+import type { DiagnosticFacts } from "@context-overflow/evidence";
+import type { CompletenessReport } from "@context-overflow/evidence";
 import type { ReviewStore } from "@context-overflow/retrieval";
 import { PageRequestSchema, ReviewError, ReviewRetrievalTargetSchema, TextRequestSchema } from "./contracts.js";
 import type { PageRequest, ReviewBinding, ReviewRetrievalTarget, TextRequest, UserDecision } from "./contracts.js";
@@ -23,6 +25,12 @@ export interface SourceSummary {
   omissionCount: number;
 }
 
+export type DiagnosticReceipt = Pick<DiagnosticFacts, "method" | "target" | "supported" | "complete" | "completenessReason" | "reportedFailureCount" | "parsedFailureCount" | "metadata">;
+export type CompletenessReceipt = Pick<CompletenessReport, "method" | "status"> & {
+  sources: Array<Pick<CompletenessReport["sources"][number], "sourceId" | "sourceHash" | "status" | "expectedFailureCount" | "capturedFailureCount" | "missingBlocks">>;
+};
+export type RepetitionReceipt = { method: "cq04-repetition-v1"; groupCount: number; foldableCount: number; nonFoldableCount: number };
+
 export interface ReceiptSummary {
   kind: "local-context-receipt";
   schemaVersion: 1;
@@ -38,6 +46,10 @@ export interface ReceiptSummary {
   prepared: { utf8Bytes: number; utf16Units: number };
   counts: { sources: number; evidence: number; visibleEvidence: number; storedEvidence: number; transformations: number; warnings: number; mappings: number; retrieval: number; restorations: number };
   warningCounts: Partial<Record<ContextWarning["code"], number>>;
+  signals: DeveloperSignalMatrix;
+  diagnostics: DiagnosticReceipt;
+  completeness: CompletenessReceipt;
+  repetition: RepetitionReceipt;
   sources: SourceSummary[];
 }
 
@@ -61,20 +73,38 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
       omissionCounts.set(mapping.source.artifactId, (omissionCounts.get(mapping.source.artifactId) ?? 0) + 1);
     }
   }
+  const gate = evaluateEvidenceGate({
+    integrity: review.preparation.integrity, readiness: document.context.readiness,
+    sourceTypes: root.intake.sources.map(({ artifact }) => artifact.type),
+    sources: root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content })),
+    evidence: document.context.evidenceManifest,
+    estimatedContextTokens: document.tokenChange.after.count, intent: root.intake.intent.intent,
+    intentStatus: root.intake.intent.status,
+  });
+  const diagnosticFacts = parseDiagnosticFacts(extractEvidence(root.intake));
+  const diagnostics: DiagnosticReceipt = {
+    method: diagnosticFacts.method, target: diagnosticFacts.target, supported: diagnosticFacts.supported,
+    complete: diagnosticFacts.complete, completenessReason: diagnosticFacts.completenessReason,
+    reportedFailureCount: diagnosticFacts.reportedFailureCount, parsedFailureCount: diagnosticFacts.parsedFailureCount,
+    metadata: diagnosticFacts.metadata,
+  };
+  const completenessReport = assessCompleteness(extractEvidence(root.intake));
+  const completeness: CompletenessReceipt = {
+    method: completenessReport.method, status: completenessReport.status,
+    sources: completenessReport.sources.map((source) => ({ ...source })),
+  };
+  const repetitionFacts = deriveRepetitionFacts(document.context.transformations, document.context.evidenceManifest);
+  const repetition: RepetitionReceipt = {
+    method: repetitionFacts.method, groupCount: repetitionFacts.groups.length,
+    foldableCount: repetitionFacts.groups.filter((group) => group.foldable).length,
+    nonFoldableCount: repetitionFacts.groups.filter((group) => !group.foldable).length,
+  };
   return {
     kind: "local-context-receipt", schemaVersion: 1, binding: review.binding,
     status: review.state.status, decision: review.state.decision,
     packageId: document.context.id,
     summary: "Local, validated context for inspection. All source bytes remain retrievable. Approval is separate from readiness and from explicit agent handoff.",
-    readiness: document.context.readiness, tokenChange: document.tokenChange,
-    gate: evaluateEvidenceGate({
-      integrity: review.preparation.integrity, readiness: document.context.readiness,
-      sourceTypes: root.intake.sources.map(({ artifact }) => artifact.type),
-      sources: root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content })),
-      evidence: document.context.evidenceManifest,
-      estimatedContextTokens: document.tokenChange.after.count, intent: root.intake.intent.intent,
-      intentStatus: root.intake.intent.status,
-    }),
+    readiness: document.context.readiness, tokenChange: document.tokenChange, gate,
     original: {
       utf8Bytes: root.intake.sources.reduce((sum, source) => sum + source.artifact.byteLength, 0),
       utf16Units: root.intake.sources.reduce((sum, source) => sum + source.artifact.content.length, 0),
@@ -85,9 +115,18 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
       storedEvidence: document.evidenceCoverage.length - visibleEvidence,
       transformations: document.context.transformations.length, warnings: document.context.warnings.length,
       mappings: document.mappings.length, retrieval: document.context.retrievalIndex.length,
-      restorations: root.schemaVersion === 2 ? root.restorations.length : 0,
+      restorations: root.schemaVersion === 2 || (root.schemaVersion === 3 && root.restorations !== undefined)
+        ? (root.restorations ?? []).length : 0,
     },
     warningCounts,
+    signals: deriveDeveloperSignals({
+      sufficiency: gate.sufficiency, evidence: document.context.evidenceManifest,
+      warnings: document.context.warnings, transformations: document.context.transformations,
+      readiness: document.context.readiness, sourceCount: root.intake.sources.length, hasCurrentBinding: true,
+    }),
+    diagnostics,
+    completeness,
+    repetition,
     sources: root.intake.sources.map(({ artifact }) => ({
       id: artifact.id, name: artifact.name, type: artifact.type, hash: artifact.hash, handle: `blob:${artifact.hash}`,
       utf8Bytes: artifact.byteLength, utf16Units: artifact.content.length,
@@ -259,6 +298,7 @@ export function formatReceipt(summary: ReceiptSummary): string {
     `Rendered counts: ${count.before.count} -> ${count.after.count} tokens (${count.delta >= 0 ? "+" : ""}${count.delta}); ${count.after.tokenizer.name} v${count.after.tokenizer.version}; ${count.after.tokenizer.method}; model family ${count.after.tokenizer.modelFamily}.`,
     `Original source bytes: ${summary.original.utf8Bytes}; prepared payload bytes (including framing): ${summary.prepared.utf8Bytes}.`,
     `Evidence: ${summary.counts.evidence} occurrences (${summary.counts.visibleEvidence} visible, ${summary.counts.storedEvidence} stored); transformations: ${summary.counts.transformations}; warnings: ${summary.counts.warnings}; restored blocks: ${summary.counts.restorations}.`,
+    `Signals: ${summary.signals.signals.map((item) => `${item.id}=${item.status}`).join(", ")}.`,
     ...(summary.readiness.status === "ready" ? [] : summary.readiness.reasons),
     ...summary.sources.map((source) => `Source ${source.id}: ${source.type}, ${source.utf8Bytes} bytes; ${source.hash}; omissions ${source.omissionCount}.`),
     "Inspect ledger pages and original/prepared text before deciding. Approval never invokes an agent.",

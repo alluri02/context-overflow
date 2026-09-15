@@ -27,6 +27,14 @@ test("receipt summary is bounded and truthful; ledgers and exact source/payload/
   assert.equal(summary.gate.method, "evidence-gate-v1");
   assert.equal(summary.gate.inputs.readiness, summary.readiness.status);
   assert.equal(summary.gate.inputs.evidenceCount, summary.counts.evidence);
+  assert.equal(summary.signals.method, "developer-signals-v1");
+  assert.equal(summary.signals.signals.length, 7);
+  assert.ok(summary.signals.signals.every((signal) => ["present", "partial", "absent", "not-applicable"].includes(signal.status)));
+  assert.equal(summary.diagnostics.method, "diagnostic-facts-v1");
+  assert.equal(summary.completeness.method, "cq03-completeness-v1");
+  assert.equal(summary.completeness.sources.length, summary.counts.sources);
+  assert.equal(summary.repetition.method, "cq04-repetition-v1");
+  assert.equal(summary.repetition.groupCount, summary.repetition.foldableCount + summary.repetition.nonFoldableCount);
   assert.equal(summary.binding.packageDigest, hashText(JSON.stringify(preparation.document)));
   assert.equal(summary.binding.payloadDigest, hashText(preparation.document.context.preparedText));
   assert.deepEqual(summary.tokenChange, preparation.document.tokenChange);
@@ -51,6 +59,24 @@ test("receipt summary is bounded and truthful; ledgers and exact source/payload/
   assert.ok(omission);
   const raw = await retrieveReviewContent(store, anchor, review.binding, { kind: "omission", transformationId: omission.id });
   assert.equal(hashText(Buffer.from(raw).toString("utf8")), omission.retrievalHandle.slice(5));
+});
+
+test("explicitly truncated diagnostics keep the sufficiency score visible and block readiness", async () => {
+  const { review } = await ready(new MemoryReviewStore(), [
+    "TypeError: synthetic failure",
+    "    at run (/src/demo.ts:7:3)",
+    "[output truncated]",
+    "Command: npm test",
+    "",
+  ].join("\n"));
+  const summary = createReceiptSummary(review);
+  assert.equal(summary.readiness.status, "needs-evidence");
+  assert.equal(summary.gate.inputs.readiness, "needs-evidence");
+  assert.equal(summary.gate.decision, "gather-more-evidence");
+  assert.equal(summary.gate.sufficiency.score, summary.gate.sufficiency.percent / 100);
+  assert.match(summary.gate.sufficiency.statement, /^Evidence sufficiency: \d+%/);
+  assert.ok(summary.gate.sufficiency.blockers.some((blocker) => /missing trace, fence or diff context/i.test(blocker)));
+  assert.match(formatReceipt(summary), /Evidence sufficiency: \d+%/);
 });
 
 test("approval is explicit, exactly bound and frozen; read-only inspection and consumption never write or reset it", async () => {

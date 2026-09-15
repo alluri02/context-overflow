@@ -43,7 +43,7 @@ test("portable bundle initializes/calls/restarts over real stdio outside the che
     return client;
   }
   const client = await connect();
-  assert.equal((await client.listTools()).tools.length, 10);
+  assert.equal((await client.listTools()).tools.length, 13);
   const prepared = await client.callTool({
     name: "context_prepare", arguments: { sourceIds: ["selected"], intent: "diagnose", options: { neighborLines: 0 } },
   });
@@ -145,6 +145,8 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.match(extension, /context-overflow-review/);
   assert.match(extension, /context-overflow-paste-review/);
   assert.match(extension, /expandCopilotPastedTextPrompt/);
+  assert.match(extension, /void joinSession\(/);
+  assert.doesNotMatch(extension, /await joinSession\(/);
   assert.doesNotMatch(extension, /\bgateActive\b/);
   const locator = join(bundle, "com.github.copilot", "extensions", "context-overflow", "runtime-locator.mjs");
   assert.match(await readFile(locator, "utf8"), /extension-runtime\.mjs/);

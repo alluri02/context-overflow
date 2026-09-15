@@ -6,7 +6,7 @@ import {
   SourceReferenceSchema,
 } from "./contracts.js";
 import { EVIDENCE_LIMITS, ExtractionInputSchema } from "./evidence.js";
-import { IdentifierSchema, SourceRangeSchema } from "./source.js";
+import { HashSchema, IdentifierSchema, SourceRangeSchema, createSourceIndex, hashText } from "./source.js";
 import { TokenChangeSchema, TokenizerDescriptorSchema } from "./tokenizer.js";
 
 export const PREPARATION_LIMITS = Object.freeze({
@@ -47,6 +47,35 @@ export const RestorationChoiceSchema = z.strictObject({
 
 export type RestorationChoice = z.infer<typeof RestorationChoiceSchema>;
 
+export const ScopedRangeRoleSchema = z.enum([
+  "selected",
+  "required-context",
+  "mandatory-evidence",
+  "uncertain",
+]);
+
+export const ScopedRangeSchema = z.strictObject({
+  artifactId: IdentifierSchema,
+  range: SourceRangeSchema,
+  expectedHash: HashSchema,
+  role: ScopedRangeRoleSchema,
+});
+
+export const ExplicitSourceScopeSchema = z.strictObject({
+  kind: z.literal("explicit-source-range"),
+  ranges: z.array(ScopedRangeSchema).min(1).max(PREPARATION_LIMITS.maxMappings),
+});
+
+const ScopedPreparationRootSchema = z.strictObject({
+  schemaVersion: z.literal(3),
+  method: z.literal("reversible-scoped-v1"),
+  intake: ExtractionInputSchema,
+  options: ReductionOptionsSchema,
+  tokenizer: TokenizerDescriptorSchema,
+  scope: ExplicitSourceScopeSchema,
+  restorations: z.array(RestorationChoiceSchema).min(1).max(PREPARATION_LIMITS.maxRestorations).optional(),
+});
+
 // Do not add defaults to v1: stored root identities hash its exact serialization.
 export const PreparationRootSchema = z.discriminatedUnion("schemaVersion", [
   z.strictObject({ schemaVersion: z.literal(1), ...rootFields }),
@@ -55,7 +84,47 @@ export const PreparationRootSchema = z.discriminatedUnion("schemaVersion", [
     ...rootFields,
     restorations: z.array(RestorationChoiceSchema).min(1).max(PREPARATION_LIMITS.maxRestorations),
   }),
-]);
+  ScopedPreparationRootSchema,
+]).superRefine((root, context) => {
+  if (root.schemaVersion !== 3) {
+    return;
+  }
+  const sources = new Map(root.intake.sources.map(({ artifact }) => [artifact.id, createSourceIndex(artifact.content)]));
+  let previousArtifactId = "";
+  let previousEnd = 0;
+  let hasSelectedRange = false;
+  for (const [position, scopedRange] of root.scope.ranges.entries()) {
+    const path: (string | number)[] = ["scope", "ranges", position];
+    const source = sources.get(scopedRange.artifactId);
+    if (source === undefined) {
+      context.addIssue({ code: "custom", path: [...path, "artifactId"], message: "Scoped range artifact is not present in the original intake." });
+      continue;
+    }
+    let content: string;
+    try {
+      content = source.slice(scopedRange.range);
+    } catch {
+      context.addIssue({ code: "custom", path: [...path, "range"], message: "Scoped range offsets do not match the original source." });
+      continue;
+    }
+    if (content.length === 0) {
+      context.addIssue({ code: "custom", path: [...path, "range"], message: "Scoped ranges must be nonempty." });
+    }
+    if (hashText(content) !== scopedRange.expectedHash) {
+      context.addIssue({ code: "custom", path: [...path, "expectedHash"], message: "Scoped range hash does not match the exact original source bytes." });
+    }
+    if (scopedRange.artifactId < previousArtifactId
+      || (scopedRange.artifactId === previousArtifactId && scopedRange.range.utf16.start < previousEnd)) {
+      context.addIssue({ code: "custom", path, message: "Scoped ranges must be in canonical artifact/range order and must not overlap." });
+    }
+    previousArtifactId = scopedRange.artifactId;
+    previousEnd = scopedRange.range.utf16.end;
+    hasSelectedRange ||= scopedRange.role === "selected";
+  }
+  if (!hasSelectedRange) {
+    context.addIssue({ code: "custom", path: ["scope", "ranges"], message: "Scoped preparation requires at least one selected range." });
+  }
+});
 
 export type PreparationRoot = z.infer<typeof PreparationRootSchema>;
 

@@ -506,6 +506,27 @@ copilot --no-auto-update plugin install context-overflow@context-overflow-local
 copilot --no-auto-update plugin list
 ```
 
+Current GitHub Copilot Desktop builds may run sessions through Agency's Copilot
+engine. Its plugin inventory is separate from `copilot plugin list,` so install
+the built artifact there too. Then add a user extension bridge because Agency
+does not project the plugin's Copilot-specific extension into Desktop's catalog:
+
+```powershell
+agency --no-aec plugin install "local:$plugin" --engine copilot --cache-policy skip --fetch-mode foreground --update-check-ttl 0
+agency --no-aec plugin list --engine copilot
+$extension = Join-Path $HOME '.copilot\extensions\context-overflow'
+$entrypoint = Join-Path $plugin 'com.github.copilot\extensions\context-overflow\extension.mjs'
+New-Item -ItemType Directory -Force $extension | Out-Null
+$entrypointUri = ([Uri]$entrypoint).AbsoluteUri
+"import `"$entrypointUri`";" | Set-Content (Join-Path $extension 'extension.mjs') -Encoding utf8
+[Environment]::SetEnvironmentVariable('CONTEXT_OVERFLOW_CONFIG', $env:CONTEXT_OVERFLOW_CONFIG, 'User')
+$env:CONTEXT_OVERFLOW_CONFIG = [Environment]::GetEnvironmentVariable('CONTEXT_OVERFLOW_CONFIG', 'User')
+```
+
+The second assignment is required before launching Desktop from an already-open
+terminal or VS Code process; those processes do not automatically refresh user
+environment changes.
+
 The extension source is deliberately outside `.github\extensions`, so merely
 opening a clean checkout never auto-loads a source extension whose ignored
 `dist` runtime is absent. The installed built artifact contributes the extension,

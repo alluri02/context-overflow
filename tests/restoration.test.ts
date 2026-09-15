@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PreparationRootSchema, hashBytes } from "@context-overflow/core";
-import { caseHandleFor, loadPreparedContext, prepareContext, restoreOmission } from "@context-overflow/reducer";
+import { PreparationRootSchema, hashBytes, hashText, sourceRangeFor, utf8EstimateTokenizer } from "@context-overflow/core";
+import type { PreparationRoot } from "@context-overflow/core";
+import { caseHandleFor, loadPreparedContext, prepareContext, prepareScopedContext, restoreOmission, retrieveContent } from "@context-overflow/reducer";
 import { intakeOf } from "./evidence-helpers.ts";
 import { MemoryStore, assertExactCoverage } from "./reduction-helpers.ts";
 
@@ -84,6 +85,75 @@ test("legacy v1 roots retain their exact old field order and identity without ne
   assert.equal(loaded.root.schemaVersion, 1);
   assert.equal("restorations" in loaded.root, false);
   await assertExactCoverage(loaded, store);
+});
+
+test("scoped v3 roots have distinct identity and reject unverified or ambiguous ranges without changing v1", () => {
+  const content = "first\nselected\nlast\n";
+  const intake = intakeOf([{ id: "scoped", content }], "review");
+  const legacy = PreparationRootSchema.parse({
+    schemaVersion: 1,
+    method: "reversible-v1",
+    intake,
+    options: { neighborLines: 2 },
+    tokenizer: utf8EstimateTokenizer.descriptor,
+  });
+  const selected = sourceRangeFor(content, 6, 15);
+  const candidate = {
+    schemaVersion: 3,
+    method: "reversible-scoped-v1",
+    intake,
+    options: { neighborLines: 2 },
+    tokenizer: utf8EstimateTokenizer.descriptor,
+    scope: {
+      kind: "explicit-source-range",
+      ranges: [{ artifactId: "scoped", range: selected, expectedHash: hashText("selected\n"), role: "selected" }],
+    },
+  };
+  const parsed = PreparationRootSchema.safeParse(candidate);
+  assert.equal(parsed.success, true);
+  if (!parsed.success) return;
+  assert.notEqual(caseHandleFor(parsed.data), caseHandleFor(legacy));
+  assert.throws(() => PreparationRootSchema.parse({
+    ...candidate,
+    scope: { ...candidate.scope, ranges: [{ ...candidate.scope.ranges[0], expectedHash: hashText("wrong") }] },
+  }), /scope.*hash|hash.*scope/i);
+  assert.throws(() => PreparationRootSchema.parse({
+    ...candidate,
+    scope: { ...candidate.scope, ranges: [candidate.scope.ranges[0], candidate.scope.ranges[0]] },
+  }), /overlap|order/i);
+  assert.equal(JSON.stringify(PreparationRootSchema.parse(legacy)), JSON.stringify(legacy));
+});
+
+test("scoped v3 preparation retains selected bytes and retrieves excluded bytes exactly", async () => {
+  const prefix = "first\n".repeat(100);
+  const suffix = "last\n".repeat(100);
+  const content = `${prefix}selected\n${suffix}`;
+  const intake = intakeOf([{ id: "scoped", content }], "review");
+  const root = PreparationRootSchema.parse({
+    schemaVersion: 3,
+    method: "reversible-scoped-v1",
+    intake,
+    options: { neighborLines: 2 },
+    tokenizer: utf8EstimateTokenizer.descriptor,
+    scope: {
+      kind: "explicit-source-range",
+      ranges: [{ artifactId: "scoped", range: sourceRangeFor(content, prefix.length, prefix.length + 9), expectedHash: hashText("selected\n"), role: "selected" }],
+    },
+  }) as Extract<PreparationRoot, { schemaVersion: 3 }>;
+  const store = new MemoryStore();
+  const result = await prepareScopedContext(root, store);
+  assert.equal(result.root.schemaVersion, 3);
+  assert.match(result.document.context.preparedText, /selected/);
+  assert.doesNotMatch(result.document.context.preparedText, /first\n/);
+  assert.doesNotMatch(result.document.context.preparedText, /last\n/);
+  const omission = result.document.mappings.find((mapping) => mapping.kind === "omitted");
+  assert.ok(omission);
+  assert.deepEqual(await retrieveContent(store, result.caseHandle, { handle: omission.retrievalHandle }), Buffer.from(prefix, "utf8"));
+  const restored = await restoreOmission(store, result.caseHandle, omission.transformationId);
+  assert.equal(restored.root.schemaVersion, 3);
+  assert.ok(restored.root.schemaVersion === 3 && restored.root.restorations);
+  assert.equal(restored.root.restorations.length, 1);
+  assert.match(restored.document.context.preparedText, new RegExp(`${prefix.slice(0, 12)}selected`));
 });
 
 test("restoring a repeated block never creates new omissions from previously visible boundary copies", async () => {

@@ -7,7 +7,7 @@ import type {
 } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
 import { IntegrityError, PreparationLimitError } from "./errors.js";
-import { applyRetentions, chooseOmissions, tokenChange } from "./policy.js";
+import { applyRetentions, chooseOmissions, chooseScopedOmissions, tokenChange } from "./policy.js";
 import { assessReadiness } from "./readiness.js";
 import { caseHandleFor, createPreparationRoot, encodeRecord } from "./records.js";
 
@@ -140,8 +140,16 @@ export function buildPlan(root: PreparationRoot, tokenizer: Tokenizer, retainAll
       }
       lines.push(line);
     }
-    const choices = root.schemaVersion === 2 ? root.restorations.filter((choice) => choice.source.artifactId === artifact.id) : [];
-    const originalOmissions = retainAll ? []
+    const choices = root.schemaVersion === 2 || (root.schemaVersion === 3 && root.restorations !== undefined)
+      ? (root.restorations ?? []).filter((choice) => choice.source.artifactId === artifact.id) : [];
+    const selectedRanges = root.schemaVersion === 3
+      ? [
+        ...root.scope.ranges.filter((range) => range.artifactId === artifact.id).map((range) => range.range),
+        ...spans.map((span) => span.range),
+      ]
+      : [];
+    const originalOmissions = retainAll ? [] : root.schemaVersion === 3
+      ? chooseScopedOmissions(source, index, selectedRanges, tokenizer, originalTransformationOffset)
       : chooseOmissions(source, index, lines, spans, assessment.warnings, root.options, tokenizer, originalTransformationOffset);
     originalTransformationOffset += originalOmissions.length;
     if (!retainAll && choices.some((choice) => !originalOmissions.some((omission) =>
@@ -151,7 +159,7 @@ export function buildPlan(root: PreparationRoot, tokenizer: Tokenizer, retainAll
     }
     // Restoring can only grow visible source coverage. Re-planning masked repeat
     // runs could otherwise fold their previously visible boundary copies.
-    const omissions = root.schemaVersion === 1 ? originalOmissions
+    const omissions = root.schemaVersion === 1 || (root.schemaVersion === 3 && root.restorations === undefined) ? originalOmissions
       : applyRetentions(source, index, originalOmissions, choices.map((choice) => choice.source.range), tokenizer, document.context.transformations.length);
     const sourceHeader = `\nSource ${artifact.id} (${artifact.type}); original utf8 bytes=${artifact.byteLength}; retrieve blob:${artifact.hash}\n`;
     const sourceFooter = `\nEnd source ${artifact.id}\n`;

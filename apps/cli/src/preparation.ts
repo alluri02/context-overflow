@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
-import { DEFAULT_REDUCTION_OPTIONS, ReductionOptionsSchema } from "@context-overflow/core";
+import { DEFAULT_REDUCTION_OPTIONS, ReductionOptionsSchema, deriveDeveloperSignals, deriveMissingFacts, deriveModelFitFacts, deriveReductionFacts, deriveRepetitionCandidates, deriveRepetitionFacts, deriveSourceMatches, evaluateEvidenceGate, withExactContentMatches } from "@context-overflow/core";
 import { prepareContext, retrieveContent } from "@context-overflow/reducer";
+import { assessCompleteness, extractEvidence, parseDiagnosticFacts } from "@context-overflow/evidence";
 import type { RetrievalTarget } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { ingest, parseIngestArguments } from "./ingest.js";
@@ -42,9 +43,45 @@ export async function prepare(args: string[]): Promise<void> {
   const intake = await ingest(parseIngestArguments(args.slice(boundary)));
   const store = await FileSystemStore.open(values.store ?? ".context-overflow");
   const result = await prepareContext(intake, store, options);
+  const gate = evaluateEvidenceGate({
+      integrity: result.integrity,
+      readiness: result.document.context.readiness,
+      sourceTypes: result.root.intake.sources.map(({ artifact }) => artifact.type),
+      sources: result.root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content })),
+      evidence: result.document.context.evidenceManifest,
+      estimatedContextTokens: result.document.tokenChange.after.count,
+      intent: result.root.intake.intent.intent,
+      intentStatus: result.root.intake.intent.status,
+  });
+  const diagnostics = parseDiagnosticFacts(extractEvidence(result.root.intake));
+  const completeness = assessCompleteness(extractEvidence(result.root.intake));
+  const repetition = deriveRepetitionFacts(result.document.context.transformations, result.document.context.evidenceManifest);
+  const missingFacts = deriveMissingFacts(gate.sufficiency);
+  const sourceMatches = withExactContentMatches(
+    deriveSourceMatches(result.document.context.evidenceManifest, result.root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name }))),
+    result.root.intake.sources.filter(({ artifact }) => ["stdin", "pasted-text", "local-review-upload"].includes(String(artifact.metadata.origin))).map(({ artifact }) => artifact.content),
+    result.root.intake.sources.filter(({ artifact }) => artifact.metadata.origin === "local-file").map(({ artifact }) => ({ id: artifact.id, content: artifact.content })),
+  );
+  const repetitionCandidates = deriveRepetitionCandidates(result.root.intake.sources.map(({ artifact }) => ({ id: artifact.id, content: artifact.content })), result.document.context.evidenceManifest);
+  const reduction = deriveReductionFacts(
+    result.root.intake.sources.reduce((bytes, { artifact }) => bytes + artifact.byteLength, 0),
+    result.document.context.preparedText,
+    result.document.tokenChange,
+    result.document.context.transformations,
+    null,
+    { scopeKind: "scope" in result.root ? result.root.scope.kind : "whole-intake", mandatoryEvidencePreserved: true },
+  );
+  const modelFit = deriveModelFitFacts(result.root.intake.request ?? "");
+  const signals = deriveDeveloperSignals({
+    sufficiency: gate.sufficiency, evidence: result.document.context.evidenceManifest,
+    warnings: result.document.context.warnings, transformations: result.document.context.transformations,
+    readiness: result.document.context.readiness, sourceCount: result.root.intake.sources.length,
+    sourceMatches, repetitionFacts: repetition, missingFactsReport: missingFacts,
+  });
   if (values.json === true) {
-    process.stdout.write(`${JSON.stringify({ kind: "local-preparation-diagnostic", ...result }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ kind: "local-preparation-diagnostic", sufficiency: gate.sufficiency, signals, diagnostics, completeness, repetition, repetitionCandidates, missingFacts, sourceMatches, reduction, modelFit, ...result }, null, 2)}\n`);
   } else {
+    process.stdout.write(`Evidence sufficiency: ${gate.sufficiency.percent}% (${gate.sufficiency.verdict}); signals ${signals.signals.map((item) => `${item.id}=${item.status}`).join(", ")}.\n`);
     process.stdout.write(result.document.context.preparedText);
   }
 }

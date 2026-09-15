@@ -5,6 +5,10 @@ import { Collector } from "./collector.js";
 import type { Budget } from "./collector.js";
 
 export { EvidenceLimitError } from "./collector.js";
+export { parseDiagnosticFacts, DiagnosticFactsSchema, DiagnosticFailureSchema } from "./diagnostics.js";
+export type { DiagnosticFacts, DiagnosticFailure } from "./diagnostics.js";
+export { assessCompleteness, CompletenessReportSchema, CompletenessSourceSchema } from "./completeness.js";
+export type { CompletenessReport, CompletenessSource } from "./completeness.js";
 
 const basePriority: Readonly<Record<EvidenceCategory, number>> = {
   "error-message": 95, "exception-type": 90, "stack-frame": 85, "failing-test": 95,

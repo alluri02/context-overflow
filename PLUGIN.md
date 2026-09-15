@@ -47,6 +47,45 @@ copilot --no-auto-update plugin install context-overflow@context-overflow-local
 copilot --no-auto-update plugin list
 ```
 
+GitHub Copilot Desktop builds that enable Agency mode run their sessions through
+Agency's Copilot engine, which has a separate plugin inventory. Install the same
+built artifact there to expose its MCP server and skill:
+
+```powershell
+$plugin = (Resolve-Path .\dist\context-overflow).Path
+agency --no-aec plugin install "local:$plugin" --engine copilot --cache-policy skip --fetch-mode foreground --update-check-ttl 0
+agency --no-aec plugin list --engine copilot
+```
+
+Agency does not currently project a plugin's `com.github.copilot` directory into
+Desktop's extension catalog. Add a user-scoped development bridge so Desktop can
+discover the app-native hooks and canvases:
+
+```powershell
+$extension = Join-Path $HOME '.copilot\extensions\context-overflow'
+$entrypoint = Join-Path $plugin 'com.github.copilot\extensions\context-overflow\extension.mjs'
+New-Item -ItemType Directory -Force $extension | Out-Null
+$entrypointUri = ([Uri]$entrypoint).AbsoluteUri
+"import `"$entrypointUri`";" | Set-Content (Join-Path $extension 'extension.mjs') -Encoding utf8
+```
+
+Persist `CONTEXT_OVERFLOW_CONFIG` for desktop launches that do not inherit the
+current terminal environment:
+
+```powershell
+[Environment]::SetEnvironmentVariable('CONTEXT_OVERFLOW_CONFIG', 'C:\work\context-config.json', 'User')
+```
+
+An already-open terminal or VS Code process does not refresh its environment
+from the user profile. When launching Desktop from that process, set the current
+process value explicitly before `Start-Process`:
+
+```powershell
+$env:CONTEXT_OVERFLOW_CONFIG = [Environment]::GetEnvironmentVariable('CONTEXT_OVERFLOW_CONFIG', 'User')
+Get-Process -Name github -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Process "$env:LOCALAPPDATA\Programs\GitHub Copilot\github.exe"
+```
+
 Close all GitHub Copilot app processes and restart the app after setting
 `CONTEXT_OVERFLOW_CONFIG`, because extension and MCP children inherit the app
 environment. After rebuilding, run the same marketplace install command again
@@ -133,7 +172,8 @@ attachment, the extension accepts only an ordinary UTF-8
 `pasted-text-<uuid>.txt` file from the current session's private attachment
 directory. Canvas ID `context-overflow-paste-review` opens automatically and
 displays the evidence score, readiness, missing classes, named-but-absent files,
-and the original-to-prepared token estimate.
+the original-to-prepared token estimate, deterministic CQ-01 through CQ-07
+findings, and bounded next steps derived from missing evidence requirements.
 
 The canvas asks one question with two choices:
 
@@ -163,8 +203,10 @@ return the full payload, originals, source paths, root or diagnostic document.
 | --- | --- |
 | `context_sources` | List configured IDs/capabilities without reading content or creating state |
 | `context_prepare` | Explicit shared preparation plus a new pending review |
+| `context_prepare_scoped` | Explicit UTF-16 ranges from configured sources; excluded bytes remain retrievable and the receipt retains the sufficiency score |
 | `context_open_review` | Browser fallback that explicitly starts/reopens a loopback preview; returns URL and new receipt, never approval |
 | `context_receipt` | Read-only current bounded receipt, binding and user decision |
+| `context_freshness` | Read-only exact-hash comparison with configured sources; returns match status and the canonical sufficiency-scored receipt |
 | `context_inspect` | Read-only paginated evidence/provenance/omission/warning metadata |
 | `context_retrieve` | Opt-in, explicitly selected bounded content page; disabled by default |
 | `context_restore` | Restore an exact omitted transformation; new case/review, fresh decision required |
@@ -207,6 +249,9 @@ resetting it. Handoff requires the independently saved anchor, complete current
 binding and decision ID. `consumeApprovedReview` checks readiness, case/package/
 payload digests, both preparation epochs, generation/revision and the real journal
 decision before provider startup and again immediately before the send boundary.
+Configured local sources are also securely reread and exact-hash checked before
+handoff. A mismatch or unavailable source invalidates the approval and requires
+fresh preparation and review; timestamp differences alone never imply staleness.
 Only its frozen `preparedText` is sent, byte-for-byte; no originals, roots,
 diagnostics, history, attachments or caller-added prompt are appended.
 
@@ -365,7 +410,7 @@ One explicitly authorized **non-inference** installed-host preflight also
 completed SDK connect/builtin-plugin registration, existing gh-cli auth status,
 fresh empty session creation, tool initialization, and an exactly empty
 model-visible tool set. Its configured plugin server's live MCP `tools/list`
-returned all ten tools, proving native `${PLUGIN_ROOT}` resolution and bundled
+returned the complete tool set available at the time of that preflight, proving native `${PLUGIN_ROOT}` resolution and bundled
 server startup. No prompt was sent, no tool invoked, and no approval created;
 the owned process/session/configuration were cleaned up. This does not establish
 model entitlement, availability or inference quality.

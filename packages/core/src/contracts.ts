@@ -203,6 +203,7 @@ export const TransformationRecordSchema = z.discriminatedUnion("operation", [
   }),
   z.strictObject({ ...transformationFields, operation: z.literal("fold-success") }),
   z.strictObject({ ...transformationFields, operation: z.literal("reduce-boilerplate") }),
+  z.strictObject({ ...transformationFields, operation: z.literal("scope-omission") }),
   z.strictObject({ ...transformationFields, operation: z.literal("restore") }),
 ]);
 

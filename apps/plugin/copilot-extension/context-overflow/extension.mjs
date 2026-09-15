@@ -163,7 +163,7 @@ function lineCount(prompt) {
     return prompt.length === 0 ? 0 : prompt.split(/\r\n|\n|\r/).length;
 }
 
-session = await joinSession({
+void joinSession({
     canvases: [reviewCanvas, automaticPasteCanvas],
     hooks: {
         onUserPromptSubmitted: async (input) => {
@@ -255,31 +255,35 @@ session = await joinSession({
             }
         },
     },
-});
+}).then((activeSession) => {
+    session = activeSession;
+    setTimeout(() => {
+        void automaticWorkflow().then(async (workflow) => {
+            const state = await workflow.current();
+            automaticGateActive = state?.stage === "awaiting-decision" || state?.stage === "active";
+            if (state?.stage === "awaiting-decision") openAutomaticReview();
+        }).catch(() => {
+            // Automatic paste remains dormant until a qualifying prompt is submitted.
+        });
+    }, 0);
 
-setTimeout(() => {
-    void automaticWorkflow().then(async (workflow) => {
-        const state = await workflow.current();
-        automaticGateActive = state?.stage === "awaiting-decision" || state?.stage === "active";
-        if (state?.stage === "awaiting-decision") openAutomaticReview();
-    }).catch(() => {
-        // Automatic paste remains dormant until a qualifying prompt is submitted.
+    session.on("session.idle", () => {
+        if (!automaticGateActive) return;
+        void automaticWorkflow().then(async (workflow) => {
+            const state = await workflow.current();
+            if (state?.stage !== "active") return;
+            await workflow.completeActiveTurn();
+            automaticGateActive = false;
+            try {
+                await session.rpc.canvas.close({ instanceId: automaticInstanceId });
+            } catch {
+                // The panel may already be closed.
+            }
+        }).catch((error) => {
+            void session.log(error instanceof Error ? error.message : "Automatic paste cleanup failed.", { level: "error" });
+        });
     });
-}, 0);
-
-session.on("session.idle", () => {
-    if (!automaticGateActive) return;
-    void automaticWorkflow().then(async (workflow) => {
-        const state = await workflow.current();
-        if (state?.stage !== "active") return;
-        await workflow.completeActiveTurn();
-        automaticGateActive = false;
-        try {
-            await session.rpc.canvas.close({ instanceId: automaticInstanceId });
-        } catch {
-            // The panel may already be closed.
-        }
-    }).catch((error) => {
-        void session.log(error instanceof Error ? error.message : "Automatic paste cleanup failed.", { level: "error" });
-    });
+}, (error) => {
+    process.stderr.write(`Context Overflow extension failed to join the Copilot session: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
 });

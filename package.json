@@ -24,6 +24,9 @@
     "apps/cli",
     "apps/plugin"
   ],
+  "overrides": {
+    "rolldown": "1.2.7"
+  },
   "scripts": {
     "build": "tsc -b && npm run build:client --workspace=@context-overflow/preview && npm run bundle",
     "bundle": "node scripts/bundle.mjs",

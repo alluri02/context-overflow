@@ -128,6 +128,15 @@ function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSum
   const delta = summary.tokenChange.delta;
   return <>
     <SufficiencyPanel summary={summary} session={session} />
+    <section className="warning-card" aria-labelledby="signals-title">
+      <div className="card-title-row"><h3 id="signals-title">Developer signals</h3><span className="badge neutral">Deterministic</span></div>
+      <div className="warning-counts">
+        {summary.signals.signals.map((signal) => <div className="warning-count" key={signal.id}>
+          <span>{signal.id} · {display(signal.label)}</span><strong>{display(signal.status)}</strong>
+          <small>{display(signal.finding)}</small>
+        </div>)}
+      </div>
+    </section>
     <div className="metrics-grid">
       <div className="metric"><span className="field-label">Original rendered tokens</span><strong>{number(summary.tokenChange.before.count)}</strong>
         <span>{number(summary.original.utf8Bytes)} original source bytes</span><small>UTF-8 · source content only</small></div>

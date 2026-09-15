@@ -15,5 +15,5 @@ export {
 } from "./receipt.js";
 export { safeDisplay } from "./display.js";
 export type {
-  SourceSummary, ReceiptSummary, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage,
+  SourceSummary, ReceiptSummary, DiagnosticReceipt, CompletenessReceipt, RepetitionReceipt, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage,
 } from "./receipt.js";

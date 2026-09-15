@@ -56,25 +56,63 @@ export function checkRoot(root: PreparationRoot, tokenizer: Tokenizer): void {
   if (!isDeepStrictEqual(root.intake.intent, expectedIntent)) {
     throw new IntegrityError("invalid-root", "Task intent must match the independent request or recorded explicit override, never artifact instructions.");
   }
-  if (root.schemaVersion === 2) {
+  if (root.schemaVersion === 3) {
+    const indexes = new Map(root.intake.sources.map(({ artifact }) => [artifact.id, createSourceIndex(artifact.content)]));
+    let previousArtifactId = "";
+    let previousEnd = 0;
+    let hasSelectedRange = false;
+    for (const scopedRange of root.scope.ranges) {
+      const index = indexes.get(scopedRange.artifactId);
+      if (index === undefined) {
+        throw new IntegrityError("invalid-root", "A scoped range names a source outside the original intake.");
+      }
+      let content: string;
+      try {
+        content = index.slice(scopedRange.range);
+      } catch (error) {
+        if (error instanceof SourceError) {
+          throw new IntegrityError("invalid-root", "A scoped range has inconsistent source byte/character endpoints.", { cause: error });
+        }
+        throw error;
+      }
+      if (content.length === 0 || hashText(content) !== scopedRange.expectedHash) {
+        throw new IntegrityError("invalid-root", "A scoped range does not match the exact nonempty original source bytes.");
+      }
+      if (scopedRange.artifactId < previousArtifactId
+        || (scopedRange.artifactId === previousArtifactId && scopedRange.range.utf16.start < previousEnd)) {
+        throw new IntegrityError("invalid-root", "Scoped ranges are not in canonical order or overlap.");
+      }
+      previousArtifactId = scopedRange.artifactId;
+      previousEnd = scopedRange.range.utf16.end;
+      hasSelectedRange ||= scopedRange.role === "selected";
+    }
+    if (!hasSelectedRange) {
+      throw new IntegrityError("invalid-root", "Scoped preparation requires at least one selected range.");
+    }
+  }
+  if (root.schemaVersion === 2 || (root.schemaVersion === 3 && root.restorations !== undefined)) {
     const { restorations, ...fields } = root;
-    let parent = caseHandleFor({ ...fields, schemaVersion: 1 });
+    const parent = root.schemaVersion === 2
+      ? caseHandleFor({ ...fields, schemaVersion: 1 } as PreparationRoot)
+      : caseHandleFor({ ...fields, schemaVersion: 3 } as PreparationRoot);
+    let current = parent;
     // Incremental prefix hashing verifies the entire history chain without
     // serializing the full original intake once per restored block.
     const historyHash = createHash("sha256").update(`${JSON.stringify(fields).slice(0, -1)},"restorations":[`);
-    for (const [position, choice] of restorations.entries()) {
-      if (choice.fromCaseHandle !== parent) {
+    const history = restorations ?? [];
+    for (const [position, choice] of history.entries()) {
+      if (choice.fromCaseHandle !== current) {
         throw new IntegrityError("invalid-root", "A restoration history entry does not name its exact preceding case.");
       }
       historyHash.update(`${position === 0 ? "" : ","}${JSON.stringify(choice)}`);
-      parent = `blob:sha256:${historyHash.copy().update("]}").digest("hex")}`;
+      current = `blob:sha256:${historyHash.copy().update("]}").digest("hex")}`;
     }
     const indexes = new Map(root.intake.sources.map(({ artifact }) => [artifact.id, createSourceIndex(artifact.content)]));
     const boundaries = new Map(root.intake.sources.map(({ artifact }) => [
       artifact.id, new Set([0, ...Array.from(sourceLines(artifact.content), (line) => line.next)]),
     ]));
-    const bySource = new Map<string, typeof root.restorations>();
-    for (const choice of root.restorations) {
+    const bySource = new Map<string, Array<(typeof history)[number]>>();
+    for (const choice of history) {
       const index = indexes.get(choice.source.artifactId);
       const points = boundaries.get(choice.source.artifactId);
       const range = choice.source.range;

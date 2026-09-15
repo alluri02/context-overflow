@@ -151,7 +151,7 @@ export function extractLine(collector: Collector, line: Line): LineSignals {
   // identify evidence; captures and emitted ranges still use the original text.
   const diagnostic = body.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
   let exceptionMessage = false;
-  let levelError = /(?:^|[\s[(+\-])(?:error|fatal)(?=$|[\s:\]])|(?:^|[\s:])error(?:\[[A-Z]\d+\]|[ \t]+[A-Z]+\d+):|^panic:|^E[ \t]{2,}\S/i.test(diagnostic);
+  let levelError = /(?:^|[\s[(+\-])(?:error|fatal)(?=$|[\s:\]])|(?:^|[\s:])error(?:\[[A-Z]\d+\]|[ \t]+[A-Z]+\d+):|^(?:panic:|thread '[^'\r\n]+' panicked at|assertion failed:|Program received signal SIG[A-Z]+,|Assertion `[^`\r\n]+' failed\.)|^E[ \t]{2,}\S/i.test(diagnostic);
   // Consume whole word tokens before testing suffixes, rather than retrying a greedy
   // "*Error" pattern at every character of a long, almost-matching identifier.
   for (const match of line.text.matchAll(/\u001b\[[0-?]*[ -/]*[@-~]|([A-Za-z_$][A-Za-z0-9_.$]*)/dg)) {
@@ -179,9 +179,16 @@ export function extractLine(collector: Collector, line: Line): LineSignals {
         "diagnostic-code: Preserve the compiler/runtime diagnostic code.");
     }
   }
-  if (levelError) {
+  const assertionDetail = /^(?:Expected|Received|Actual|Got|Want):(?:[ \t]|$)/i.test(diagnostic)
+    || /^(?:expected|want|assert(?:ion)?)[\s:=]+.+?(?:[,;]\s*(?:actual|got|received)[\s:=]+.+)$/i.test(diagnostic);
+  const vitestFailureSummary = /^(?:Test Files|Tests)[ \t]+\d+[ \t]+failed(?:[ \t|]|$)/.test(diagnostic);
+  if (levelError || assertionDetail || vitestFailureSummary) {
     collector.add(line.start, line.end, "error-message", 0.95,
-      "error-line: Preserve the entire original diagnostic line, including its prefix and spacing.");
+      vitestFailureSummary
+        ? "test-failure-summary: Preserve the exact Vitest failed-file/test count summary."
+        : assertionDetail
+        ? "test-assertion-detail: Preserve the exact expected/received assertion line and its original spacing."
+        : "error-line: Preserve the entire original diagnostic line, including its prefix and spacing.");
   }
   if (/^(?:not ok(?:[ \t]+\d+)?(?:[ \t-]|$)|FAIL(?:ED|URE)?(?:[ \t:]|$)|Failed[ \t]+\S|--- FAIL:|\u00d7[ \t]+|\u2717[ \t]+)/.test(diagnostic)) {
     collector.add(line.start, line.end, "failing-test", 0.98,
@@ -189,6 +196,8 @@ export function extractLine(collector: Collector, line: Line): LineSignals {
   }
   const pythonFrame = /^File "[^"\r\n]+", line \d+(?:, in [^\r\n]+)?$/.test(diagnostic);
   if (/^at[ \t]+\S/.test(diagnostic) || pythonFrame
+    || /^#\d+[ \t]+0x[0-9a-f]+[ \t]+in\b/i.test(diagnostic)
+    || /^\S+\.(?:go|rs):\d+(?::\d+)?(?:[ \t]+\+0x[0-9a-f]+)?$/i.test(diagnostic.trim())
     || /^(?:[A-Za-z]:\\|\/|\.\.?\/)\S+:\d+(?:[ \t]+\+0x[0-9a-f]+)?$/i.test(diagnostic)) {
     collector.add(line.start, line.end, "stack-frame", 0.95,
       "stack-frame-line: Preserve the complete available frame, including indentation and locator.");
@@ -207,9 +216,12 @@ export function extractLine(collector: Collector, line: Line): LineSignals {
         "This frame appears incomplete. Its available text is protected; missing frame text is not reconstructed.");
     }
   }
-  if (/^(?:\.{3}(?:[ \t]+[^\r\n]*)?|\[(?:stack )?truncated\])$/i.test(diagnostic)) {
+  const explicitTruncation = /^(?:\[(?:output|trace|stack(?: trace)?) truncated\]|(?:output|trace|stack trace)(?: was)? truncated[.!]?)$/i.test(diagnostic);
+  if (explicitTruncation || /^(?:\.{3}(?:[ \t]+[^\r\n]*)?|\[(?:stack )?truncated\])$/i.test(diagnostic)) {
     collector.add(line.start, line.end, "stack-frame", 0.8,
-      "trace-elision: Preserve the explicit stack elision/truncation marker.");
+      explicitTruncation
+        ? "capture-truncation: Preserve the explicit diagnostic capture truncation marker."
+        : "trace-elision: Preserve the explicit stack elision/truncation marker.");
     collector.warn(line.start, line.end, "truncated-stack-trace",
       "The source contains an explicit trace elision/truncation marker; omitted frames are unavailable.");
   }

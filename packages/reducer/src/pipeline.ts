@@ -52,6 +52,15 @@ export async function prepareContext(
   return persistPlan(plan, store, tokenizer);
 }
 
+export async function prepareScopedContext(
+  root: Extract<PreparationRoot, { schemaVersion: 3 }>,
+  store: ContentStore,
+  tokenizer: Tokenizer = utf8EstimateTokenizer,
+): Promise<ValidatedPreparation> {
+  checkRoot(root, tokenizer);
+  return persistPlan(buildPlan(root, tokenizer), store, tokenizer);
+}
+
 async function persistPlan(plan: ReductionPlan, store: ContentStore, tokenizer: Tokenizer): Promise<ValidatedPreparation> {
   const rootBytes = encodeRecord(plan.root, PREPARATION_LIMITS.maxRootBytes);
   const handle = await store.putBlob(rootBytes);
@@ -81,21 +90,27 @@ export async function restoreOmission(
   if (omission?.kind !== "omitted") {
     throw new IntegrityError("unknown-retrieval", "Select an exact omission transformation from this case; a shared content handle is not an occurrence.");
   }
-  const root = PreparationRootSchema.parse({
+  const previousRestorations = parent.root.schemaVersion === 2 || parent.root.schemaVersion === 3
+    ? (parent.root.restorations ?? []) : [];
+  const restorations = [
+    ...previousRestorations,
+    {
+      fromCaseHandle: expectedCaseHandle,
+      transformationId,
+      source: omission.source,
+      retrievalHandle: omission.retrievalHandle,
+    },
+  ];
+  const root = PreparationRootSchema.parse(parent.root.schemaVersion === 3 ? {
+    ...parent.root,
+    restorations,
+  } : {
     schemaVersion: 2,
     method: parent.root.method,
     intake: parent.root.intake,
     options: parent.root.options,
     tokenizer: parent.root.tokenizer,
-    restorations: [
-      ...(parent.root.schemaVersion === 2 ? parent.root.restorations : []),
-      {
-        fromCaseHandle: expectedCaseHandle,
-        transformationId,
-        source: omission.source,
-        retrievalHandle: omission.retrievalHandle,
-      },
-    ],
+    restorations,
   });
   checkRoot(root, tokenizer);
   return persistPlan(buildPlan(root, tokenizer), store, tokenizer);

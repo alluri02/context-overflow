@@ -11,7 +11,7 @@ import { inspectReceipt, reprepareReview, startReview } from "@context-overflow/
 import { recordUserDecision } from "@context-overflow/review/interactive";
 import { approvedHandoff } from "../apps/plugin/dist/handoff.js";
 import type { FreshContextAdapter } from "../apps/plugin/dist/handoff.js";
-import { PageSchema, ReceiptSchema, RetrievalPageSchema, SourceStatusSchema } from "../apps/plugin/dist/contracts.js";
+import { FactsSchema, FreshnessSchema, PageSchema, ReceiptSchema, RetrievalPageSchema, SourceStatusSchema } from "../apps/plugin/dist/contracts.js";
 import { createToolRuntime } from "../apps/plugin/dist/tools.js";
 import { publicError } from "../apps/plugin/dist/errors.js";
 import { MemoryReviewStore } from "./review-helpers.ts";
@@ -23,9 +23,9 @@ const signal = () => new AbortController().signal;
 test("machine preparation only accepts configured source IDs; default receipts never include source/request/payload or paths", async (context) => {
   const fixture = await pluginFixture(context);
   const list = fixture.runtime.list();
-  assert.equal(list.length, 10);
+  assert.equal(list.length, 13);
   assert.equal(list.some((tool) => /approve|decision/.test(tool.name)), false);
-  for (const name of ["context_sources", "context_receipt", "context_inspect", "context_retrieve"]) {
+  for (const name of ["context_sources", "context_receipt", "context_facts", "context_freshness", "context_inspect", "context_retrieve"]) {
     assert.equal(list.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true);
   }
   const sources = SourceStatusSchema.parse(await fixture.runtime.call("context_sources", {}, signal()));
@@ -46,12 +46,82 @@ test("machine preparation only accepts configured source IDs; default receipts n
   assert.ok(!encoded.includes("PRIVATE_SOURCE_SENTINEL") && !encoded.includes("synthetic.log") && !encoded.includes(fixture.workspace));
   assert.ok(Buffer.byteLength(encoded) < 8192);
   const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
+  const facts = FactsSchema.parse(await fixture.runtime.call("context_facts", bound, signal()));
+  assert.equal(facts.signals.signals.length, 7);
+  assert.equal(facts.reduction.originalBytes, receipt.original.utf8Bytes);
+  assert.equal(facts.modelFit.automaticRouting, false);
+  assert.ok(!JSON.stringify(facts).includes("PRIVATE_SOURCE_SENTINEL"));
   const page = PageSchema.parse(await fixture.runtime.call("context_inspect", { ...bound, request: { section: "evidence" } }, signal()));
   assert.ok(!JSON.stringify(page).includes("PRIVATE_SOURCE_SENTINEL"));
   assert.ok(page.items.length <= 25);
   await assert.rejects(() => fixture.runtime.call("context_retrieve", { ...bound, request: { view: "prepared" } }, signal()), /disabled/);
   await assert.rejects(() => fixture.runtime.call("context_approve", bound, signal()), /no machine approval/);
   await assert.rejects(() => fixture.runtime.call("context_handoff", { ...bound, decisionId: randomUUID() }, signal()), /No model or provider is guessed/);
+});
+
+test("configured-source freshness uses exact hashes and always returns the sufficiency-scored receipt", async (context) => {
+  const fixture = await pluginFixture(context);
+  const receipt = await fixture.prepare();
+  const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
+  const current = FreshnessSchema.parse(await fixture.runtime.call("context_freshness", bound, signal()));
+  assert.equal(current.kind, "context-overflow-freshness");
+  assert.equal(current.status, "match");
+  assert.deepEqual(current.comparison.captured, current.comparison.current);
+  assert.deepEqual(current.comparison.differences, []);
+  assert.equal((current.receipt as typeof receipt).gate.sufficiency.percent, receipt.gate.sufficiency.percent);
+  assert.deepEqual(current.sources, [{ id: "selected", status: "match", capturedHash: receipt.sources[0]?.hash, currentHash: receipt.sources[0]?.hash }]);
+
+  await writeFile(join(fixture.workspace, "synthetic.log"), `${syntheticSource}ERROR changed after capture\n`);
+  const stale = FreshnessSchema.parse(await fixture.runtime.call("context_freshness", bound, signal()));
+  assert.equal(stale.status, "mismatch");
+  assert.equal((stale.receipt as typeof receipt).gate.sufficiency.percent, receipt.gate.sufficiency.percent);
+  assert.equal((stale.sources as { status: string }[])[0]?.status, "mismatch");
+  assert.equal(stale.comparison.differences[0]?.field, "source-content-hash");
+  const encoded = JSON.stringify(stale);
+  assert.ok(!encoded.includes("PRIVATE_SOURCE_SENTINEL") && !encoded.includes(fixture.workspace));
+});
+
+test("scoped preparation uses configured ranges and returns the canonical sufficiency score", async (context) => {
+  const fixture = await pluginFixture(context);
+  await writeFile(join(fixture.workspace, "synthetic.log"), "ERROR selected\n" + "INFO repeated\n".repeat(80));
+  const selectedEnd = "ERROR selected\n".length;
+  const receipt = ReceiptSchema.parse(await fixture.runtime.call("context_prepare_scoped", {
+    sourceIds: ["selected"],
+    ranges: [{ sourceId: "selected", start: 0, end: selectedEnd, role: "selected" }],
+    options: { neighborLines: 0 },
+  }, signal()));
+  assert.equal(receipt.status, "pending");
+  assert.equal(typeof receipt.gate.sufficiency.percent, "number");
+  const store = await FileSystemStore.open(fixture.config.value.store, { create: false });
+  const loaded = await loadPreparedContext(store, receipt.binding.anchorCaseHandle);
+  assert.equal(loaded.root.schemaVersion, 3);
+  assert.ok(loaded.document.context.transformations.some((record) => record.operation === "scope-omission"));
+  assert.ok(!JSON.stringify(receipt).includes(fixture.workspace));
+});
+
+test("configured-source mismatch invalidates approved handoff before the provider starts", async (context) => {
+  let starts = 0;
+  const adapter: FreshContextAdapter = {
+    model: "deterministic-freshness-fake",
+    async run(prompt) {
+      starts += 1;
+      await prompt();
+      return "unreachable";
+    },
+  };
+  const fixture = await pluginFixture(context, false, adapter);
+  const receipt = await fixture.prepare();
+  const store = await FileSystemStore.open(fixture.config.value.store, { create: false });
+  const approved = await recordUserDecision(store, receipt.binding.anchorCaseHandle, receipt.binding, "approve");
+  const decisionId = approved.state.decision?.id;
+  assert.ok(decisionId);
+  await writeFile(join(fixture.workspace, "synthetic.log"), `${syntheticSource}ERROR stale source\n`);
+  await assert.rejects(() => fixture.runtime.call("context_handoff", {
+    anchor: receipt.binding.anchorCaseHandle,
+    binding: approved.binding,
+    decisionId,
+  }, signal()), /source.*changed|freshness|stale/i);
+  assert.equal(starts, 0);
 });
 
 test("configured retrieval is bounded, scalar-safe and exact after durable restart; status/inspection do not invalidate synthetic approval", async (context) => {

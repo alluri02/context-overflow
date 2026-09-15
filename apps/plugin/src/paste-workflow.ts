@@ -2,9 +2,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { classifyArtifact } from "@context-overflow/classifiers";
-import { RetrievalHandleSchema } from "@context-overflow/core";
+import { DeveloperSignalSchema, RetrievalHandleSchema, countTokens, sliceSource, utf8EstimateTokenizer } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
 import { prepareContext } from "@context-overflow/reducer";
+import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import {
   ReviewBindingSchema,
@@ -13,6 +14,7 @@ import {
   loadReview,
   startReview,
 } from "@context-overflow/review";
+import type { DeveloperSignal } from "@context-overflow/core";
 import type { ReceiptSummary } from "@context-overflow/review";
 import type { WriteGateEnforcement } from "./write-gate.js";
 
@@ -44,6 +46,12 @@ const SummarySchema = z.strictObject({
   savedPercent: z.number().int().min(0).max(100),
   missing: z.array(z.string().min(1)),
   namedButAbsent: z.array(z.string().min(1)),
+  signals: z.array(DeveloperSignalSchema).max(7).default([]),
+  selectedSignal: DeveloperSignalSchema.nullable().default(null),
+  suggestedPrompt: z.string().min(1).max(8 * 1024 * 1024).default("Suggested prompt pending regeneration."),
+  suggestions: z.array(z.string().min(1)).min(1).max(4).default([
+    "Review the prepared context and provenance, then continue only if it matches the task you intended.",
+  ]),
   tokenizer: z.string().min(1),
   tokenMethod: z.enum(["exact", "estimate"]),
 });
@@ -68,8 +76,78 @@ export type AutomaticPastePromptResult =
   | { kind: "review"; modifiedPrompt: string; additionalContext: string; summary: AutomaticPasteSummary }
   | { kind: "reminder"; modifiedPrompt: string; additionalContext: string; summary: AutomaticPasteSummary };
 
+export interface AutomaticPasteTiming {
+  readonly operation: "handle-prompt";
+  readonly totalMs: number;
+  readonly stages: Readonly<Record<string, number>>;
+}
+
+export interface AutomaticPasteWorkflowOptions {
+  readonly onTiming?: (timing: AutomaticPasteTiming) => void;
+}
+
+function defaultTimingSink(timing: AutomaticPasteTiming): void {
+  if (process.env.CONTEXT_OVERFLOW_TIMING !== "1") return;
+  process.stderr.write(`[context-overflow timing] ${JSON.stringify(timing)}\n`);
+}
+
 function countLines(text: string): number {
   return text.length === 0 ? 0 : text.split(/\r\n|\n|\r/).length;
+}
+
+function selectActedSignal(receipt: ReceiptSummary): DeveloperSignal | null {
+  const signals = new Map(receipt.signals.signals.map((signal) => [signal.id, signal]));
+  const actionable = (id: DeveloperSignal["id"]) => {
+    const candidate = signals.get(id);
+    return candidate?.status === "present" || candidate?.status === "partial" || candidate?.status === "absent"
+      ? candidate
+      : null;
+  };
+  if (receipt.signals.signals.some((signal) => signal.id === "CQ-05" && signal.status === "present")) return actionable("CQ-05");
+  if (receipt.signals.signals.some((signal) => signal.id === "CQ-04" && signal.status === "present")) return actionable("CQ-04");
+  if ((receipt.warningCounts["truncated-input"] ?? 0) > 0) return actionable("CQ-03");
+  if (receipt.gate.decision === "gather-more-evidence") return actionable("CQ-06") ?? actionable("CQ-03");
+  for (const id of ["CQ-01", "CQ-02", "CQ-07"] as const) {
+    const candidate = actionable(id);
+    if (candidate !== null) return candidate;
+  }
+  return null;
+}
+
+function omissionNote(preparation: ValidatedPreparation, transformationId: string): string {
+  const transformation = preparation.document.context.transformations.find((record) => record.id === transformationId);
+  if (transformation?.operation === "collapse-repetition") {
+    return `\n[${transformation.occurrenceCount - 1} additional exact repeated copies omitted.]\n`;
+  }
+  if (transformation?.operation === "fold-success") return "\n[Successful boilerplate omitted.]\n";
+  if (transformation?.operation === "reduce-boilerplate") return "\n[Formatting boilerplate omitted.]\n";
+  if (transformation?.operation === "scope-omission") return "\n[Content outside the selected scope omitted.]\n";
+  return "\n[Reversible content omission.]\n";
+}
+
+function suggestedPromptFor(preparation: ValidatedPreparation, receipt: ReceiptSummary): string {
+  const sections = preparation.root.intake.sources.map(({ artifact }) => {
+    const content = preparation.document.mappings
+      .filter((mapping) => mapping.source.artifactId === artifact.id)
+      .map((mapping) => mapping.kind === "retained"
+        ? sliceSource(artifact.content, mapping.source.range)
+        : omissionNote(preparation, mapping.transformationId))
+      .join("")
+      .trim();
+    return preparation.root.intake.sources.length === 1
+      ? content
+      : `${artifact.name}:\n${content}`;
+  });
+  const uncertainty = receipt.gate.sufficiency.verdict === "sufficient"
+    ? []
+    : ["", `Evidence status: ${receipt.gate.sufficiency.verdict} (${receipt.gate.sufficiency.percent}%). Do not infer facts absent from the supplied evidence.`];
+  return [
+    preparation.root.intake.request ?? DEFAULT_REQUEST,
+    "",
+    "Evidence:",
+    sections.join("\n\n"),
+    ...uncertainty,
+  ].join("\n").trim();
 }
 
 export function isAutomaticPaste(prompt: string): boolean {
@@ -101,11 +179,21 @@ function splitRequestAndContent(prompt: string): { request: string; content: str
     : { request: DEFAULT_REQUEST, content: prompt };
 }
 
-function summaryFor(receipt: ReceiptSummary, lineCount: number, sourceCount: number): AutomaticPasteSummary {
-  const originalTokens = receipt.tokenChange.before.count;
-  const preparedTokens = receipt.tokenChange.after.count;
+function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, lineCount: number, sourceCount: number): AutomaticPasteSummary {
+  const suggestedPrompt = suggestedPromptFor(preparation, receipt);
+  const originalPrompt = [
+    preparation.root.intake.request ?? DEFAULT_REQUEST,
+    ...preparation.root.intake.sources.map(({ artifact }) => artifact.content),
+  ].join("\n\n");
+  const originalTokens = countTokens(originalPrompt, utf8EstimateTokenizer).count;
+  const preparedTokens = countTokens(suggestedPrompt, utf8EstimateTokenizer).count;
   const savedTokens = Math.max(0, originalTokens - preparedTokens);
   const savedPercent = originalTokens === 0 ? 0 : Math.round(savedTokens / originalTokens * 100);
+  const suggestions = [
+    ...receipt.gate.sufficiency.requirements.flatMap((requirement) =>
+      requirement.status === "present" || requirement.nextAction === null ? [] : [requirement.nextAction]),
+    ...receipt.gate.sufficiency.namedButAbsent.map((entry) => `Add the exact source named ${entry.reference}.`),
+  ].filter((suggestion, index, all) => all.indexOf(suggestion) === index).slice(0, 4);
   return SummarySchema.parse({
     lineCount,
     sourceCount,
@@ -123,6 +211,12 @@ function summaryFor(receipt: ReceiptSummary, lineCount: number, sourceCount: num
       .map((requirement) =>
         `${requirement.label}: ${requirement.finding}${requirement.nextAction === null ? "" : ` Next: ${requirement.nextAction}`}`),
     namedButAbsent: receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference),
+    signals: receipt.signals.signals,
+    selectedSignal: selectActedSignal(receipt),
+    suggestedPrompt,
+    suggestions: suggestions.length > 0 ? suggestions : [
+      "Review the prepared context and provenance, then continue only if it matches the task you intended.",
+    ],
     tokenizer: `${receipt.tokenChange.after.tokenizer.name} v${receipt.tokenChange.after.tokenizer.version}`,
     tokenMethod: receipt.tokenChange.after.tokenizer.method,
   });
@@ -161,23 +255,6 @@ function reviewContext(): string {
   ].join(" ");
 }
 
-function warningBanner(summary: AutomaticPasteSummary): string {
-  if (summary.verdict === "sufficient") return "";
-  return [
-    summary.verdict === "insufficient"
-      ? "[CONTEXT OVERFLOW - USER APPROVED INCOMPLETE EVIDENCE]"
-      : "[CONTEXT OVERFLOW - USER APPROVED PARTIAL EVIDENCE]",
-    `Evidence sufficiency: ${summary.percent}% (${summary.verdict}).`,
-    "The user explicitly chose to continue with the reduced context despite the following gaps:",
-    ...summary.missing.map((gap) => `- ${gap}`),
-    ...(summary.namedButAbsent.length === 0
-      ? []
-      : ["Files named by the evidence but not supplied:", ...summary.namedButAbsent.map((name) => `- ${name}`)]),
-    "Do not assert a root cause that depends on absent evidence. State uncertainty and identify what would resolve it.",
-    "",
-  ].join("\n");
-}
-
 function viewFor(state: AutomaticPasteState): AutomaticPasteState {
   return StateSchema.parse(state);
 }
@@ -189,11 +266,14 @@ export class AutomaticPasteWorkflow {
   #loaded = false;
   #state: AutomaticPasteState | null = null;
   #tail: Promise<void> = Promise.resolve();
+  #storeInstance: FileSystemStore | undefined;
+  readonly #onTiming: (timing: AutomaticPasteTiming) => void;
 
-  constructor(root: string) {
+  constructor(root: string, options: AutomaticPasteWorkflowOptions = {}) {
     this.#root = root;
     this.#storePath = join(root, "store");
     this.#statePath = join(root, "state.json");
+    this.#onTiming = options.onTiming ?? defaultTimingSink;
   }
 
   async #exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -212,7 +292,21 @@ export class AutomaticPasteWorkflow {
     if (this.#loaded) return;
     await mkdir(this.#root, { recursive: true });
     try {
-      this.#state = StateSchema.parse(JSON.parse(await readFile(this.#statePath, "utf8")));
+      const stored: unknown = JSON.parse(await readFile(this.#statePath, "utf8"));
+      const needsSuggestedPrompt = typeof stored === "object" && stored !== null
+        && "stage" in stored && stored.stage === "awaiting-decision"
+        && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
+        && !("suggestedPrompt" in stored.summary);
+      this.#state = StateSchema.parse(stored);
+      if (needsSuggestedPrompt) {
+        const review = await loadReview(await this.#store(), this.#state.anchor, this.#state.binding);
+        const receipt = createReceiptSummary(review);
+        await this.#save(viewFor({
+          ...this.#state,
+          binding: receipt.binding,
+          summary: summaryFor(receipt, review.preparation, this.#state.lineCount, this.#state.sourceCount),
+        }));
+      }
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") {
         this.#state = null;
@@ -230,36 +324,51 @@ export class AutomaticPasteWorkflow {
 
   async #store(create = false) {
     await mkdir(this.#root, { recursive: true });
-    return FileSystemStore.open(this.#storePath, { create });
+    if (this.#storeInstance !== undefined) return this.#storeInstance;
+    this.#storeInstance = await FileSystemStore.open(this.#storePath, { create });
+    return this.#storeInstance;
   }
 
   async handlePrompt(prompt: string): Promise<AutomaticPastePromptResult> {
     return this.#exclusive(async () => {
-      await this.#load();
-      if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) {
-        return { kind: "pass" };
-      }
-      if (this.#state?.stage === "awaiting-decision") {
+      const started = performance.now();
+      const stages: Record<string, number> = {};
+      const mark = async <T>(name: string, operation: () => Promise<T>): Promise<T> => {
+        const stageStarted = performance.now();
+        try {
+          return await operation();
+        } finally {
+          stages[name] = performance.now() - stageStarted;
+        }
+      };
+      try {
+        await this.#load();
+        if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) {
+          return { kind: "pass" };
+        }
+      const awaitingState = this.#state?.stage === "awaiting-decision" ? this.#state : null;
+      if (awaitingState !== null) {
         if (isAutomaticPaste(prompt)) {
-          const receipt = createReceiptSummary(await addEvidenceReview(
+          const review = await mark("add-evidence", async () => addEvidenceReview(
             await this.#store(),
-            this.#state.anchor,
-            this.#state.binding,
+            awaitingState.anchor,
+            awaitingState.binding,
             {
-              id: `chat-paste-${this.#state.sourceCount + 1}`,
-              name: `Chat paste ${this.#state.sourceCount + 1}`,
+              id: `chat-paste-${awaitingState.sourceCount + 1}`,
+              name: `Chat paste ${awaitingState.sourceCount + 1}`,
               content: prompt,
             },
           ));
+          const receipt = createReceiptSummary(review);
           const state = viewFor({
-            ...this.#state,
+            ...awaitingState,
             binding: receipt.binding,
-            sourceCount: this.#state.sourceCount + 1,
-            lineCount: this.#state.lineCount + countLines(prompt),
-            summary: summaryFor(receipt, this.#state.lineCount + countLines(prompt), this.#state.sourceCount + 1),
+            sourceCount: awaitingState.sourceCount + 1,
+            lineCount: awaitingState.lineCount + countLines(prompt),
+            summary: summaryFor(receipt, review.preparation, awaitingState.lineCount + countLines(prompt), awaitingState.sourceCount + 1),
             decisionAt: null,
           });
-          await this.#save(state);
+          await mark("save-state", () => this.#save(state));
           return {
             kind: "review",
             modifiedPrompt: reviewPrompt(state.summary, state.request),
@@ -269,9 +378,9 @@ export class AutomaticPasteWorkflow {
         }
         return {
           kind: "reminder",
-          modifiedPrompt: reviewPrompt(this.#state.summary, this.#state.request),
+          modifiedPrompt: reviewPrompt(awaitingState.summary, awaitingState.request),
           additionalContext: reviewContext(),
-          summary: this.#state.summary,
+          summary: awaitingState.summary,
         };
       }
       if (this.#state?.stage === "active") {
@@ -281,14 +390,15 @@ export class AutomaticPasteWorkflow {
         return { kind: "pass" };
       }
       const { request, content } = splitRequestAndContent(prompt);
-      const store = await this.#store(true);
-      const intake = await ingest({
+      const store = await mark("open-store", () => this.#store(true));
+      const intake = await mark("ingest", () => ingest({
         sources: [{ kind: "text", id: "chat-paste-1", content }],
         request,
-      });
-      const prepared = await prepareContext(intake, store);
-      const receipt = createReceiptSummary(await startReview(store, prepared.caseHandle));
-      const summary = summaryFor(receipt, countLines(prompt), 1);
+      }));
+      const prepared = await mark("prepare-context", () => prepareContext(intake, store));
+      const review = await mark("start-review", () => startReview(store, prepared.caseHandle));
+      const receipt = createReceiptSummary(review);
+      const summary = summaryFor(receipt, review.preparation, countLines(prompt), 1);
       const state = viewFor({
         schemaVersion: 1,
         stage: "awaiting-decision",
@@ -300,13 +410,16 @@ export class AutomaticPasteWorkflow {
         summary,
         decisionAt: null,
       });
-      await this.#save(state);
+      await mark("save-state", () => this.#save(state));
       return {
         kind: "review",
         modifiedPrompt: reviewPrompt(summary, request),
         additionalContext: reviewContext(),
         summary,
       };
+      } finally {
+        this.#onTiming({ operation: "handle-prompt", totalMs: performance.now() - started, stages });
+      }
     });
   }
 
@@ -324,19 +437,20 @@ export class AutomaticPasteWorkflow {
         throw new Error("No automatic paste review is awaiting evidence.");
       }
       const nextSource = this.#state.sourceCount + 1;
-      const receipt = createReceiptSummary(await addEvidenceReview(
+      const review = await addEvidenceReview(
         await this.#store(),
         this.#state.anchor,
         this.#state.binding,
         { id: `chat-paste-${nextSource}`, name: `Chat paste ${nextSource}`, content },
-      ));
+      );
+      const receipt = createReceiptSummary(review);
       const lineCount = this.#state.lineCount + countLines(content);
       const state = viewFor({
         ...this.#state,
         binding: receipt.binding,
         sourceCount: nextSource,
         lineCount,
-        summary: summaryFor(receipt, lineCount, nextSource),
+        summary: summaryFor(receipt, review.preparation, lineCount, nextSource),
         decisionAt: null,
       });
       await this.#save(state);
@@ -353,7 +467,7 @@ export class AutomaticPasteWorkflow {
       const store = await this.#store();
       const review = await loadReview(store, this.#state.anchor, this.#state.binding);
       const receipt = createReceiptSummary(review);
-      const summary = summaryFor(receipt, this.#state.lineCount, this.#state.sourceCount);
+      const summary = summaryFor(receipt, review.preparation, this.#state.lineCount, this.#state.sourceCount);
       const state = viewFor({
         ...this.#state,
         stage: "active",
@@ -364,13 +478,7 @@ export class AutomaticPasteWorkflow {
       await this.#save(state);
       return {
         state,
-        prompt: [
-          AUTOMATIC_PASTE_PROMPT_PREFIX,
-          warningBanner(summary),
-          state.request,
-          "",
-          review.preparation.document.context.preparedText,
-        ].filter((part) => part.length > 0).join("\n"),
+        prompt: summary.suggestedPrompt,
       };
     });
   }
@@ -437,6 +545,6 @@ export class AutomaticPasteWorkflow {
   }
 }
 
-export function createAutomaticPasteWorkflow(root: string): AutomaticPasteWorkflow {
-  return new AutomaticPasteWorkflow(root);
+export function createAutomaticPasteWorkflow(root: string, options?: AutomaticPasteWorkflowOptions): AutomaticPasteWorkflow {
+  return new AutomaticPasteWorkflow(root, options);
 }

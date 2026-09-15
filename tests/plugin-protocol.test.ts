@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { recordUserDecision } from "@context-overflow/review/interactive";
-import { HandoffResultSchema, ReceiptSchema, SourceStatusSchema } from "../apps/plugin/dist/contracts.js";
+import { FreshnessSchema, HandoffResultSchema, ReceiptSchema, SourceStatusSchema } from "../apps/plugin/dist/contracts.js";
 import { createMcpServer } from "../apps/plugin/dist/server.js";
 import type { FreshContextAdapter } from "../apps/plugin/dist/handoff.js";
 import { pluginFixture } from "./plugin-helpers.ts";
@@ -21,7 +21,13 @@ test("official MCP initialize/list/call validates runtime contracts and bounds w
   await client.connect(left);
   assert.equal(client.getServerVersion()?.name, "context-overflow");
   const listed = await client.listTools();
-  assert.equal(listed.tools.length, 10);
+  assert.equal(listed.tools.length, 13);
+  for (const name of [
+    "context_sources", "context_prepare", "context_prepare_scoped", "context_open_review", "context_receipt", "context_facts", "context_inspect",
+    "context_retrieve", "context_restore", "context_reprepare", "context_revoke", "context_handoff",
+  ]) {
+    assert.ok(listed.tools.some((tool) => tool.name === name), name);
+  }
   assert.ok(listed.tools.every((tool) => tool.inputSchema.type === "object" && tool.outputSchema?.type === "object"));
   const ids = await client.callTool({ name: "context_sources", arguments: {} });
   assert.deepEqual(SourceStatusSchema.parse(ids.structuredContent).sourceIds, ["selected"]);
@@ -32,6 +38,9 @@ test("official MCP initialize/list/call validates runtime contracts and bounds w
   const receipt = ReceiptSchema.parse(prepared.structuredContent);
   assert.ok(!JSON.stringify(prepared).includes("PRIVATE_SOURCE_SENTINEL"));
   const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
+  const freshness = FreshnessSchema.parse((await client.callTool({ name: "context_freshness", arguments: bound })).structuredContent);
+  assert.equal(freshness.status, "match");
+  assert.equal(freshness.receipt.gate.sufficiency.percent, receipt.gate.sufficiency.percent);
   for (const request of [
     { name: "context_approve", arguments: { approved: true } },
     { name: "context_prepare", arguments: { sourceIds: ["PRIVATE_RAW_BAD_ID"], paths: ["PRIVATE_RAW_PATH"] } },

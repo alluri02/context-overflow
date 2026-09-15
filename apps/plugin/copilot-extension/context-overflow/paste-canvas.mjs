@@ -77,6 +77,9 @@ p { margin: 8px 0; }
 .sufficient { color: var(--true-color-green, #3fb950); }
 .partial { color: var(--true-color-yellow, #d29922); }
 .insufficient { color: var(--true-color-red, #f85149); }
+.present { color: var(--true-color-green, #3fb950); }
+.absent { color: var(--true-color-red, #f85149); }
+.not-applicable { color: var(--text-color-muted, #8b949e); }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
 .metric { padding: 12px; border: 1px solid var(--border-color-default, #30363d); border-radius: 8px; }
 .metric strong { display: block; margin-top: 4px; font-size: 20px; }
@@ -93,6 +96,12 @@ p { margin: 8px 0; }
 .token-number { font-size: 24px; font-weight: var(--font-weight-semibold, 600); }
 .token-arrow { color: var(--text-color-muted, #8b949e); font-weight: var(--font-weight-semibold, 600); }
 ul { padding-left: 20px; }
+.signal-list { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.signal-row { display: grid; grid-template-columns: minmax(170px, .7fr) minmax(0, 1.3fr); gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--border-color-muted, #21262d); }
+.signal-row:first-child { border-top: 0; }
+.signal-name { font-weight: var(--font-weight-semibold, 600); }
+.signal-finding { color: var(--text-color-muted, #8b949e); }
+.suggestions { margin-bottom: 18px; }
 button {
   appearance: none;
   border: 1px solid var(--border-color-default, #30363d);
@@ -119,9 +128,10 @@ textarea {
   color: var(--text-color-default, #f0f6fc);
   font-family: var(--font-mono, Consolas, monospace);
 }
+.prompt-preview { min-height: 220px; max-height: 360px; overflow: auto; resize: vertical; }
 .hidden { display: none; }
 .notice { margin-top: 12px; min-height: 20px; }
-@media (max-width: 620px) { .metrics { grid-template-columns: 1fr; } }
+@media (max-width: 620px) { .metrics { grid-template-columns: 1fr; } .signal-row { grid-template-columns: 1fr; gap: 3px; } }
 </style>
 </head>
 <body>
@@ -143,8 +153,14 @@ textarea {
     </div>
     <div class="metric"><span class="muted">Reduced</span><strong id="saved">--</strong></div>
     <p id="estimator" class="muted"></p>
+    <h2>Selected context action</h2>
+    <ul id="signals" class="signal-list"></ul>
+    <h2>Suggested reduced prompt</h2>
+    <textarea id="suggested-prompt" class="prompt-preview" readonly aria-label="Suggested reduced prompt"></textarea>
     <h2>Missing or incomplete evidence</h2>
     <ul id="gaps"></ul>
+    <h2>Suggested next steps</h2>
+    <ol id="suggestions" class="suggestions"></ol>
     <h2>What would you like to do?</h2>
     <p class="muted">Choose one option. You can rescore after adding evidence.</p>
     <div class="actions">
@@ -189,6 +205,7 @@ function render(state) {
   byId("estimator").textContent = summary
     ? "Estimated with " + summary.tokenizer + " (" + summary.tokenMethod + "); these are context estimates, not actual model usage."
     : "";
+  byId("suggested-prompt").value = summary?.suggestedPrompt || "";
   const gaps = byId("gaps");
   gaps.replaceChildren();
   const items = summary?.missing?.length ? summary.missing : ["No evidence-class gaps were detected."];
@@ -201,6 +218,33 @@ function render(state) {
     const li = document.createElement("li");
     li.textContent = "Named but absent: " + name;
     gaps.append(li);
+  }
+  const signals = byId("signals");
+  signals.replaceChildren();
+  const selected = summary?.selectedSignal;
+  if (selected) {
+    const row = document.createElement("li");
+    row.className = "signal-row";
+    const heading = document.createElement("div");
+    heading.className = "signal-name";
+    heading.textContent = selected.id + " · " + selected.label;
+    const finding = document.createElement("div");
+    finding.className = "signal-finding";
+    finding.textContent = selected.finding;
+    row.append(heading, finding);
+    signals.append(row);
+  } else {
+    const row = document.createElement("li");
+    row.className = "signal-finding";
+    row.textContent = "No context intervention was selected.";
+    signals.append(row);
+  }
+  const suggestions = byId("suggestions");
+  suggestions.replaceChildren();
+  for (const suggestion of summary?.suggestions || []) {
+    const li = document.createElement("li");
+    li.textContent = suggestion;
+    suggestions.append(li);
   }
   const pending = state.stage === "awaiting-decision";
   byId("update").disabled = !pending;
