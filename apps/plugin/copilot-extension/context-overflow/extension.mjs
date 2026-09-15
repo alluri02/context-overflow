@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Buffer } from "node:buffer";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
 import { startAutomaticPasteCanvas } from "./paste-canvas.mjs";
 import { createRuntimeLoader } from "./runtime-locator.mjs";
@@ -163,6 +164,16 @@ function lineCount(prompt) {
     return prompt.length === 0 ? 0 : prompt.split(/\r\n|\n|\r/).length;
 }
 
+const automaticPasteMinLines = 40;
+const automaticPasteMinTokens = 1_000;
+
+function isLargeAutomaticPaste(prompt) {
+    // This fallback runs when the compiled runtime cannot load, so it cannot import
+    // paste-workflow's constants or tokenizer. Keep its ceil(UTF-8 bytes / 4) check aligned.
+    const estimatedTokens = Math.ceil(Buffer.byteLength(prompt, "utf8") / 4);
+    return lineCount(prompt) >= automaticPasteMinLines || estimatedTokens >= automaticPasteMinTokens;
+}
+
 session = await joinSession({
     canvases: [reviewCanvas, automaticPasteCanvas],
     hooks: {
@@ -185,7 +196,7 @@ session = await joinSession({
                     additionalContext: result.additionalContext,
                 };
             } catch (error) {
-                if (!attachmentHint && lineCount(input.prompt) < 40) return;
+                if (!attachmentHint && !isLargeAutomaticPaste(input.prompt)) return;
                 const message = error instanceof Error ? error.message : "Automatic paste preparation failed.";
                 void session.log(message, { level: "error" });
                 return {

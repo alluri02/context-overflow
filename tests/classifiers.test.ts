@@ -85,6 +85,7 @@ test("representative runner, compiler, trace, log, code and transcript signature
     ["java.lang.IllegalStateException: Synthetic failure\n    at Example.main(Example.java:9)", "stack-trace"],
     ["System.InvalidOperationException: Synthetic failure\n   at Example.Run() in example.cs:line 7", "stack-trace"],
     ["[INFO] synthetic start\nWARN synthetic pause", "log"],
+    ['{"timestamp":"2026-09-15T12:00:00Z","level":"ERROR","message":"Synthetic failure"}', "log"],
     ["def synthetic(value):\n    return value", "source"],
     ["pub fn synthetic() {}", "source"],
     ["func synthetic() {}", "source"],
