@@ -156,7 +156,17 @@ content. The upstream boundary supplies:
 - token-change metadata;
 - transformation, mapping, restoration, and warning counts and hashes.
 
+Those structures are sealed together with the source and evidence manifests in
+one `prepared-scoring-envelope-v2` digest. The only public scoring entry point
+accepts that envelope. The low-level arithmetic scorer is package-private, and a
+standalone report declares itself non-authoritative without the sealed envelope.
+
 Declared task text can establish only I. Pipeline-observed facts cannot self-attest P, V, or T. Validated attestations require evidence IDs. Source or log prose cannot claim that tests passed, grant authorization, establish provenance, or suppress a security gate.
+
+Every supplied source has exactly one trust classification. Fact and finding
+citations must resolve to evidence authorized by the envelope; direct-content
+facts must cite visible evidence. Retrievable-only evidence supports audit and
+recovery, not direct-content sufficiency credit.
 
 If reduction is unvalidated, or profile classification is missing/ambiguous,
 the public provider returns an explicit unavailable result. It does not choose
@@ -165,6 +175,10 @@ a profile by scanning the reduced prompt.
 ## Provenance and lineage
 
 Every cited evidence ID has artifact ID/name, artifact hash, content hash, exact UTF-16/UTF-8 range, optional revision/run/time, and relationship. Provider input rejects duplicate source IDs, duplicate evidence IDs, missing sources, and evidence whose bytes do not match its declared source range.
+
+Path comparison is case-sensitive by default. Case-insensitive comparison is
+allowed only when the upstream target explicitly declares an insensitive
+repository/filesystem boundary.
 
 The prepared report binds its target, trusted feature snapshot, reduced payload,
 visible-versus-retrievable evidence coverage, token change, transformation

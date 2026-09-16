@@ -301,6 +301,11 @@ recall. Sensitivity perturbs weights and reports verdict stability. The design
 also calls for cluster bootstrap and perturbation of knots, gates, caps,
 missingness, and profile selection as a labeled corpus grows.
 
+Raw-score action/risk metrics are reported separately from effective-action
+metrics. Effective actions always abstain when the record carries a block or
+quarantine gate, regardless of the numeric score; gate precision and recall are
+computed from those gate outcomes rather than score thresholds.
+
 The score is not probabilistic, so Brier score and expected calibration error
 are deliberately excluded. See `calibration/RATER-GUIDE.md`,
 `docs/SCORING-V2-RESEARCH.md`, and `SCORING-V2-SPEC.md`.
