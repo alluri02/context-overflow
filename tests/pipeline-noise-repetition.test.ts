@@ -95,8 +95,8 @@ test("Noise projects repetition, success and boilerplate from one canonical ledg
   assert.equal(result.reducedTextHash, result.canonicalPreparationBinding.preparedTextHash);
   assert.equal(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-01")?.outcome, "not-detected");
   assert.deepEqual(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-01")?.reasonCodes, ["no-source-match"]);
-  assert.equal(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-02")?.outcome, "not-evaluated");
-  assert.deepEqual(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-02")?.reasonCodes, ["deferred-s3c"]);
+  assert.equal(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-02")?.outcome, "not-detected");
+  assert.deepEqual(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-02")?.reasonCodes, ["no-diagnostic-focused-operation"]);
   assert.equal(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-04")?.outcome, "detected");
   assert.ok(result.preparedContext.context.preparedText.includes("FAIL expected marker"));
   assert.ok(result.preparedContext.context.preparedText.includes("CONFLICT: expected one; received two"));

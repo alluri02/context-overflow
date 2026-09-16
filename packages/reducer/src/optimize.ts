@@ -73,6 +73,12 @@ function makeEvaluation(
   });
 }
 
+function rangesOverlap(left: { artifactId: string; range: { utf16: { start: number; end: number } } }, right: typeof left): boolean {
+  return left.artifactId === right.artifactId
+    && left.range.utf16.start < right.range.utf16.end
+    && right.range.utf16.start < left.range.utf16.end;
+}
+
 function makeEvaluations(
   transformations: readonly Transformation[],
   analysis: OriginalAnalysis,
@@ -80,6 +86,12 @@ function makeEvaluations(
   const reductions = transformations.filter((record) => record.operation !== "restore");
   const cq04 = reductions.filter((record) => operationCategory(record.operation) === "CQ-04");
   const cq05 = reductions.filter((record) => operationCategory(record.operation) === "CQ-05");
+  const diagnosticSources = analysis.projection?.diagnostics.sources ?? [];
+  const diagnosticFailures = diagnosticSources.flatMap((source) => source.failures);
+  const diagnosticOperations = reductions.filter((record) =>
+    record.operation === "fold-success"
+      && record.affectedRanges.some((affected) =>
+        diagnosticFailures.some((failure) => failure.citations.some((citation) => rangesOverlap(affected, citation)))));
   const unsafeRepetitions = (analysis.projection?.repetition.candidates ?? [])
     .filter((candidate) => !candidate.foldable);
   const sourceMatches = analysis.projection?.sourceMatches;
@@ -111,9 +123,38 @@ function makeEvaluations(
         ...sourceMatches.unmatchedEvidenceIds,
         ...sourceMatches.exactContentMatches.map(({ sourceId }) => sourceId),
       ];
+  const diagnosticFacts = diagnosticFailures.flatMap((failure) => [
+    failure.failureId,
+    ...failure.evidenceIds,
+  ]);
+  const diagnosticIncomplete = diagnosticSources.some((source) => !source.complete);
+  const diagnosticUnsupported = diagnosticSources.some((source) =>
+    source.target === "unsupported" && source.failures.length > 0);
+  const cq02Outcome = analysis.projection === undefined
+    ? "not-evaluated"
+    : diagnosticUnsupported
+      ? "insufficient-evidence"
+    : diagnosticIncomplete
+      ? "insufficient-evidence"
+      : diagnosticFailures.length === 0
+        ? "not-detected"
+        : diagnosticOperations.length > 0
+          ? "detected"
+          : "not-detected";
+  const cq02Reasons = analysis.projection === undefined
+    ? ["diagnostic-facts-unavailable"]
+    : diagnosticUnsupported
+      ? ["diagnostic-parser-unsupported"]
+    : diagnosticIncomplete
+      ? ["diagnostic-capture-incomplete"]
+      : diagnosticFailures.length === 0
+        ? ["no-distinct-failures"]
+        : diagnosticOperations.length > 0
+          ? ["applied-success-folding"]
+          : ["no-diagnostic-focused-operation"];
   return [
     makeEvaluation("CQ-01", "noise", cq01Outcome, cq01Reasons, [], cq01Facts),
-    makeEvaluation("CQ-02", "noise", "not-evaluated", ["deferred-s3c"]),
+    makeEvaluation("CQ-02", "noise", cq02Outcome, cq02Reasons, diagnosticOperations.map((record) => record.id), diagnosticFacts),
     makeEvaluation(
       "CQ-04",
       "noise",

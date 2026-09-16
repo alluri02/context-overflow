@@ -103,7 +103,7 @@ export const CqEvaluationSchema = z.strictObject({
   outcome: EvaluationOutcomeSchema,
   reasonCodes: z.array(BoundedReasonSchema).min(1).max(16),
   findingIds: z.array(IdentifierSchema).max(64),
-  observedFactReferences: z.array(IdentifierSchema).max(128),
+  observedFactReferences: z.array(OriginalObservationIdSchema).max(128),
   appliedTransformationIds: z.array(IdentifierSchema).max(128),
 }).superRefine((evaluation, context) => {
   if (new Set(evaluation.findingIds).size !== evaluation.findingIds.length) {
