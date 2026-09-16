@@ -33,24 +33,28 @@
 | Partial chronology | Unknown bounds remain visible; known weights are not renormalized |
 | Imported type/test closure | Requires a normalized structural fact or exact linked evidence |
 | Forged score, verdict, caps, groups, hashes, or autonomy | Rejected by report schema |
-| Raw/prepared lineage mismatch | Delta rejected |
-| Prepared report not parented to raw snapshot | Delta rejected |
+| Missing validated reduction contract | Returns `validated-reduction-required` |
+| Missing or ambiguous upstream profile | Returns `explicit-profile-required` |
+| Same source, different reduced visibility/mappings/restorations/warnings | Produces a different prepared-package identity and score where applicable |
 
 ## Initial ten-fixture shadow result
 
 Generated locally on 2026-09-16 from the existing synthetic corpus. These are descriptive implementation results, not calibration evidence.
 
-| Fixture | Profile | V1 | V2 raw | V2 prepared | Effective v2 | Delta | Prepared cap/gate |
-|---|---|---:|---:|---:|---|---:|---|
-| unit-mismatch | test-failure | 33 | 32 | 35 | triage-only | +3 | none |
-| integration-refused | test-failure | 33 | 28 | 30 | triage-only | +2 | none |
-| runtime-uninitialized | runtime-exception | 64 | 35 | 38 | triage-only | +3 | none |
-| build-module | build-ci-failure | 49 | 33 | 37 | triage-only | +4 | none |
-| service-config | operational-incident | 33 | 31 | 33 | triage-only | +2 | none |
-| issue-code-return | implementation-request | 0 | 35 | 37 | triage-only | +2 | missing-current-validation |
-| missing-evidence | runtime-exception | 0 | 16 | 19 | insufficient | +3 | no-objective-artifact; no-reproduction-or-immutable-occurrence |
-| conflicting-outcomes | runtime-exception | 33 | 30 | 33 | triage-only | +3 | none |
-| truncated-trace | runtime-exception | 64 | 34 | 37 | triage-only | +3 | material-truncation |
-| tampered-package | runtime-exception | 33 | 31 | 31 | blocked | 0 | no-reproduction-or-immutable-occurrence; failed-integrity |
+| Fixture | Profile | V1 | V2 prepared | Effective v2 | Prepared cap/gate |
+|---|---|---:|---:|---|---|
+| unit-mismatch | test-failure | 33 | 34 | triage-only | none |
+| integration-refused | test-failure | 33 | 29 | insufficient | none |
+| runtime-uninitialized | runtime-exception | 64 | 36 | triage-only | none |
+| build-module | build-ci-failure | 49 | 35 | triage-only | none |
+| service-config | operational-incident | 33 | 32 | triage-only | none |
+| issue-code-return | implementation-request | 0 | 33 | triage-only | missing-current-validation |
+| missing-evidence | runtime-exception | 0 | 19 | insufficient | no-objective-artifact; no-reproduction-or-immutable-occurrence |
+| conflicting-outcomes | runtime-exception | 33 | 30 | triage-only | none |
+| truncated-trace | runtime-exception | 64 | 35 | triage-only | material-truncation |
+| tampered-package | runtime-exception | 33 | 28 | blocked | no-reproduction-or-immutable-occurrence; failed-integrity |
 
-The intentionally conservative v2 results reflect missing trusted target, validation, correlation, and security facts in the legacy synthetic fixture format. They must not be interpreted as model-quality regressions.
+The intentionally conservative v2 results reflect missing trusted validation,
+correlation, and security facts in the legacy synthetic fixture format. The v1
+and v2 values use different task semantics and are not a before/after delta or
+a model-quality comparison.

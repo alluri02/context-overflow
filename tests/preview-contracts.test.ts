@@ -13,6 +13,11 @@ test("browser transport contracts accept the shared two-phase decision revision 
   const initial = await startReview(store, prepared.caseHandle);
   const summary = createReceiptSummary(initial);
   assert.deepEqual(parseSummary(JSON.parse(JSON.stringify(summary))), summary);
+  const { sufficiencyV2: _sufficiencyV2, ...legacySummary } = summary;
+  const parsedLegacy = parseSummary(JSON.parse(JSON.stringify(legacySummary)));
+  assert.equal(parsedLegacy.sufficiencyV2.status, "unavailable");
+  if (parsedLegacy.sufficiencyV2.status !== "unavailable") throw new Error("Expected legacy receipt fallback.");
+  assert.equal(parsedLegacy.sufficiencyV2.reason, "legacy-artifact");
   assert.throws(() => parseSummary({ ...summary, gate: undefined }), /incomplete or inconsistent/);
   assert.throws(() => parseSummary({ ...summary, gate: { ...summary.gate, decision: "proceed" } }), /incomplete or inconsistent/);
   assert.throws(() => parseSummary({

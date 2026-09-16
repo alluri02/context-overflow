@@ -35,7 +35,7 @@
         "continue-work-handoff"
       ]
     },
-    "phase": { "enum": ["raw", "prepared"] },
+    "phase": { "const": "prepared" },
     "criteria": {
       "type": "object",
       "additionalProperties": false,

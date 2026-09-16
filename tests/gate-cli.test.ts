@@ -101,6 +101,7 @@ test("v1 behavior freeze: gate CLI scores raw supplied sources before validation
   assert.equal(gate.inputs.readiness, "unvalidated");
   assert.equal(gate.sufficiency.method, "evidence-sufficiency-v1");
   assert.match(gate.sufficiency.blockers.join(" "), /integrity is not validated/);
+  assert.equal("sufficiencyV2" in gate, false, "the raw gate must not run the prepared-package v2 scorer");
 });
 
 test("the gate command is documented in help", () => {

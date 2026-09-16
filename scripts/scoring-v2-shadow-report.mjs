@@ -16,13 +16,16 @@ export function summarizeShadow(reportInput) {
     caps: fixture.sufficiencyV2?.status === "scored" ? fixture.sufficiencyV2.report.caps.map((cap) => cap.id) : [],
     hardGates: fixture.sufficiencyV2?.status === "scored" ? fixture.sufficiencyV2.report.hardGates.map((gate) => gate.id) : [],
   }));
+  const preparedScores = rows.flatMap((row) => row.preparedV2Percent === null ? [] : [row.preparedV2Percent]);
   return {
     mode: "shadow",
     enforcementAuthority: "v1",
     fixtures: rows,
     means: {
       v1Percent: rows.reduce((sum, row) => sum + row.v1Percent, 0) / rows.length,
-      preparedV2Percent: rows.reduce((sum, row) => sum + (row.preparedV2Percent ?? 0), 0) / rows.length,
+      preparedV2Percent: preparedScores.length === 0
+        ? null
+        : preparedScores.reduce((sum, score) => sum + score, 0) / preparedScores.length,
     },
   };
 }

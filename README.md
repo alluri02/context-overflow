@@ -24,10 +24,11 @@ Everyone else compresses context. Context Overflow tells you when the answer
 **isn't in there** — before an agent answers confidently from evidence it never
 had. A stronger model cannot compensate for missing evidence.
 
-The draft v2 scorer now runs in shadow mode alongside the unchanged v1 gate. It
-records raw and validated-prepared scores, criterion deltas, conservative unknown
-bounds, caps, hard gates, and provenance while v1 remains the sole enforcement
-authority. See [`SCORING-V2-SPEC.md`](SCORING-V2-SPEC.md), the
+The draft v2 scorer now runs only after reduction and integrity validation, in
+shadow mode alongside the unchanged v1 gate. It records one prepared-package
+score with conservative unknown bounds, caps, hard gates, and provenance while
+v1 remains the sole enforcement authority. Reduction impact remains separate
+transformation telemetry. See [`SCORING-V2-SPEC.md`](SCORING-V2-SPEC.md), the
 [profile rubrics](docs/SCORING-V2-PROFILES.md), the
 [migration guide](docs/SCORING-V2-MIGRATION.md), and the
 [golden/adversarial matrix](docs/SCORING-V2-GOLDEN-MATRIX.md).

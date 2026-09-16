@@ -134,6 +134,7 @@ textarea {
       <span id="verdict" class="badge">Loading</span>
     </div>
     <p id="statement"></p>
+    <p id="v2-score" class="muted"></p>
     <h2>Estimated context</h2>
     <div class="token-flow">
       <span id="original" class="token-number">--</span>
@@ -183,6 +184,11 @@ function render(state) {
   byId("verdict").textContent = summary ? summary.verdict + " · " + summary.decision : state.stage;
   byId("verdict").className = "badge " + (summary?.verdict || "");
   byId("statement").textContent = summary?.statement || "No active automatic paste review.";
+  byId("v2-score").textContent = !summary?.scoringV2
+    ? "Shadow v2 prepared score unavailable for this legacy state."
+    : summary.scoringV2.status === "scored"
+      ? "Shadow v2 prepared score: " + summary.scoringV2.percent + "% (" + summary.scoringV2.effectiveVerdict + "); v1 remains enforcement authority."
+      : "Shadow v2 prepared score unavailable: " + summary.scoringV2.reason + ".";
   byId("original").textContent = summary ? format(summary.originalTokens) : "--";
   byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";
   byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";

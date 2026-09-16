@@ -123,7 +123,7 @@ function SufficiencyPanel({ summary, session }: { summary: ReceiptSummary; sessi
         ? <>Shadow v2 prepared score (non-enforcing): {number(summary.sufficiencyV2.report.composite.percent)}%
           {" "}({humanize(summary.sufficiencyV2.report.effectiveVerdict)}).</>
         : <>Shadow v2 prepared score unavailable: {humanize(summary.sufficiencyV2.reason)}.</>}</p>
-      <Metadata value={summary.sufficiencyV2} label="V2 score, provenance, and raw-to-prepared delta" />
+      <Metadata value={summary.sufficiencyV2} label="V2 prepared-package score and provenance" />
     </details>
   </section>;
 }

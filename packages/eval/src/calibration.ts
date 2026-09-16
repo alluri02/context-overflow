@@ -24,7 +24,7 @@ export const CalibrationRecordSchema = z.strictObject({
   repository: z.string().min(1).max(256),
   observedAt: z.iso.datetime({ offset: true }),
   profile: ScoringProfileSchema,
-  phase: z.enum(["raw", "prepared"]),
+  phase: z.literal("prepared"),
   criteria: CriterionValuesSchema,
   ratings: z.array(z.strictObject({
     raterId: z.string().min(1).max(128),

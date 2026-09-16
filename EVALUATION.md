@@ -271,9 +271,11 @@ completed-run envelope could not honestly express.
 
 ## Sufficiency v2 shadow calibration
 
-Each fixture report now dual-writes the unchanged v1 evidence gate and a v2
-raw/prepared/delta record. V1 remains the enforcement authority. Generate a
-bounded comparison from an evaluation report with:
+Each fixture report now dual-writes the unchanged v1 evidence gate and one v2
+score over the validated reduced package. V1 remains the enforcement authority.
+Token reduction, retained evidence, retrievability, and transformation counts
+remain separate diagnostics rather than a second sufficiency score. Generate a
+bounded v1-versus-v2 shadow comparison from an evaluation report with:
 
 ```powershell
 npm run scoring:v2:shadow -- .\path\to\evaluation.json

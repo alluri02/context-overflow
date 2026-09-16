@@ -14,7 +14,10 @@ It is not:
 - a replacement for integrity, security, authorization, or review gates;
 - comparable across profiles without the profile and rubric versions.
 
-The existing `evidence-sufficiency-v1` score and `evidence-gate-v1` remain the enforcement authority during shadow mode. V2 records `mode: "shadow"` and `enforcementAuthority: "v1"` wherever both versions are emitted.
+The existing `evidence-sufficiency-v1` score and `evidence-gate-v1` remain the
+enforcement authority during shadow mode. V2 runs only after reduction and
+integrity validation. It returns either a scored prepared package or an explicit
+unavailable result. It never scores the raw user prompt.
 
 ## Profiles and prior weights
 
@@ -91,12 +94,14 @@ Hard gates are evaluated independently of score:
 |---|---|
 | Wrong subject, revision, run, or artifact | block |
 | Unverifiable decisive provenance | block |
+| Required evidence lost or no longer retrievable | block |
 | Secret or sensitive evidence | quarantine |
 | Untrusted content used as policy/tool authority | block |
 | Material unresolved contradiction | cap at 39 |
 | Decisive unresolved contradiction | block |
 | Failed integrity | block |
 | Protected evidence mutation | block |
+| Passed validation stale or bound to another target | block |
 
 The report preserves the diagnostic composite and also emits `effectivePercent` and `effectiveVerdict`. Blocked or quarantined reports have no effective percentage and cannot be presented as actionable.
 
@@ -134,7 +139,10 @@ Autonomous durable action additionally requires:
 
 ## Trusted feature boundary
 
-Providers consume a strict `TrustedFeatureSnapshot`, produced by `createPipelineFeatureSnapshot` or `createTrustedFeatureSnapshot`. It separates:
+Providers consume a strict `TrustedFeatureSnapshot`, produced by
+`createPipelineFeatureSnapshot` or `createTrustedFeatureSnapshot`, plus a
+`PreparedReductionEvidence` contract. The scorer does not classify or reduce
+content. The upstream boundary supplies:
 
 - declared task facts;
 - target identity and target hash;
@@ -143,14 +151,34 @@ Providers consume a strict `TrustedFeatureSnapshot`, produced by `createPipeline
 - continuity/decision state;
 - integrity, readiness, authorization, and lineage;
 - normalized feature facts with authority labels.
+- reduced payload digest and byte length;
+- visible and retrievable evidence identities;
+- token-change metadata;
+- transformation, mapping, restoration, and warning counts and hashes.
 
 Declared task text can establish only I. Pipeline-observed facts cannot self-attest P, V, or T. Validated attestations require evidence IDs. Source or log prose cannot claim that tests passed, grant authorization, establish provenance, or suppress a security gate.
+
+If reduction is unvalidated, or profile classification is missing/ambiguous,
+the public provider returns an explicit unavailable result. It does not choose
+a profile by scanning the reduced prompt.
 
 ## Provenance and lineage
 
 Every cited evidence ID has artifact ID/name, artifact hash, content hash, exact UTF-16/UTF-8 range, optional revision/run/time, and relationship. Provider input rejects duplicate source IDs, duplicate evidence IDs, missing sources, and evidence whose bytes do not match its declared source range.
 
-Raw and prepared reports share a lineage ID. A valid delta additionally requires `prepared.parentSnapshotHash === raw.sourceSnapshotHash` and identical profile, rubric, and scoring-spec versions/hashes. Snapshot hashes bind source hashes plus evidence ID, artifact ID, range, and content hash.
+The prepared report binds its target, trusted feature snapshot, reduced payload,
+visible-versus-retrievable evidence coverage, token change, transformation
+manifest, mappings, restorations, normalized warnings, source hashes, and exact
+evidence identity. Only evidence visible in the reduced package contributes
+direct-content credit; retrievable evidence remains represented for audit.
+
+Reduction diagnostics are not a second sufficiency score. Token reduction,
+retention, retrievability, and transformation counts remain independently
+inspectable.
+
+Criterion N uses those reduction records together: retained useful evidence,
+deduplication, bounded retrieval overhead, and evidence that distinct failures
+were not merged. Token reduction by itself earns no sufficiency credit.
 
 ## Optional semantic assessor
 
