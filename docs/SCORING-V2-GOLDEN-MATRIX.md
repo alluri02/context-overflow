@@ -43,16 +43,16 @@ Generated locally on 2026-09-16 from the existing synthetic corpus. These are de
 
 | Fixture | Profile | V1 | V2 prepared | Effective v2 | Prepared cap/gate |
 |---|---|---:|---:|---|---|
-| unit-mismatch | test-failure | 33 | 34 | triage-only | none |
-| integration-refused | test-failure | 33 | 29 | insufficient | none |
-| runtime-uninitialized | runtime-exception | 64 | 36 | triage-only | none |
+| unit-mismatch | test-failure | 33 | 31 | triage-only | none |
+| integration-refused | test-failure | 33 | 27 | insufficient | none |
+| runtime-uninitialized | runtime-exception | 64 | 35 | triage-only | none |
 | build-module | build-ci-failure | 49 | 35 | triage-only | none |
-| service-config | operational-incident | 33 | 32 | triage-only | none |
+| service-config | operational-incident | 33 | 29 | insufficient | none |
 | issue-code-return | implementation-request | 0 | 33 | triage-only | missing-current-validation |
 | missing-evidence | runtime-exception | 0 | 19 | insufficient | no-objective-artifact; no-reproduction-or-immutable-occurrence |
 | conflicting-outcomes | runtime-exception | 33 | 30 | triage-only | none |
 | truncated-trace | runtime-exception | 64 | 35 | triage-only | material-truncation |
-| tampered-package | runtime-exception | 33 | 28 | blocked | no-reproduction-or-immutable-occurrence; failed-integrity |
+| tampered-package | runtime-exception | 33 | unavailable | failed-integrity | no numeric v2 report |
 
 The intentionally conservative v2 results reflect missing trusted validation,
 correlation, and security facts in the legacy synthetic fixture format. The v1

@@ -31,10 +31,11 @@ readable reason. The scorer never guesses a profile from reduced prompt text.
 7. Emit the v1 gate and prepared v2 shadow result side by side.
 8. Continue to enforce only the v1 gate.
 
-The v2 scorer does not score the raw user prompt and does not emit a product
-raw-to-prepared sufficiency delta. Evidence retention, visible-versus-retrievable
-coverage, token change, transformations, restorations, and warning changes are
-recorded as reduction diagnostics and bound into the prepared-package identity.
+The v2 scorer does not score the raw user prompt and does not emit a second
+sufficiency score or product score delta. Evidence retention,
+visible-versus-retrievable coverage, token change, transformations, restorations,
+and warning changes are recorded as reduction diagnostics and bound into the
+prepared-package identity.
 
 ## Integration surfaces
 
