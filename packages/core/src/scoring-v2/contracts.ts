@@ -199,6 +199,7 @@ export const ValidationBindingSchema = z.strictObject({
   boundTargetHash: HashSchema.nullable(),
   resultEvidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations),
   negativeTests: z.boolean(),
+  evidenceVisible: z.boolean(),
 });
 export type ValidationBinding = z.infer<typeof ValidationBindingSchema>;
 
@@ -287,11 +288,13 @@ export type GroupSubscore = z.infer<typeof GroupSubscoreSchema>;
 export const HardGateIdSchema = z.enum([
   "wrong-subject-revision-run-artifact",
   "unverifiable-decisive-provenance",
+  "required-evidence-lost-or-unretrievable",
   "secret-sensitive-quarantine",
   "untrusted-content-as-authority",
   "unresolved-decisive-contradiction",
   "failed-integrity",
   "protected-evidence-mutation",
+  "stale-validation",
 ]);
 export type HardGateId = z.infer<typeof HardGateIdSchema>;
 
@@ -310,11 +313,13 @@ export type HardGateFinding = z.infer<typeof HardGateFindingSchema>;
 export const HardGateSignalsSchema = z.strictObject({
   wrongSubjectRevisionRunArtifact: z.boolean().default(false),
   unverifiableDecisiveProvenance: z.boolean().default(false),
+  requiredEvidenceLostOrUnretrievable: z.boolean().default(false),
   secretSensitiveContent: z.boolean().default(false),
   untrustedContentUsedAsAuthority: z.boolean().default(false),
   unresolvedDecisiveContradiction: z.enum(["none", "material", "decisive"]).default("none"),
   failedIntegrity: z.boolean().default(false),
   protectedEvidenceMutation: z.boolean().default(false),
+  staleValidation: z.boolean().default(false),
   reasons: z.partialRecord(HardGateIdSchema, DescriptionSchema).default({}),
   evidenceIds: z.partialRecord(HardGateIdSchema, z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations)).default({}),
 });
@@ -419,6 +424,18 @@ export const SCORING_SPEC_DEFINITION = Object.freeze({
     "evidence-closure": ["D", "R", "C", "E"],
     assurance: ["P", "V", "T"],
   },
+  hardGates: {
+    wrongSubjectRevisionRunArtifact: "block",
+    unverifiableDecisiveProvenance: "block",
+    requiredEvidenceLostOrUnretrievable: "block",
+    secretSensitiveContent: "quarantine",
+    untrustedContentUsedAsAuthority: "block",
+    materialContradiction: "cap-39",
+    decisiveContradiction: "block",
+    failedIntegrity: "block",
+    protectedEvidenceMutation: "block",
+    staleValidation: "block",
+  },
   caps: {
     noObjectiveArtifact: 29,
     missingTargetIdentity: 49,
@@ -490,6 +507,7 @@ export function hardGateFindingsForSignals(input: HardGateSignals): HardGateFind
   const expected: HardGateFinding[] = [];
   if (signals.wrongSubjectRevisionRunArtifact) expected.push(finding("wrong-subject-revision-run-artifact", "block", "Decisive evidence belongs to the wrong subject, revision, run, or artifact."));
   if (signals.unverifiableDecisiveProvenance) expected.push(finding("unverifiable-decisive-provenance", "block", "Decisive evidence provenance cannot be verified."));
+  if (signals.requiredEvidenceLostOrUnretrievable) expected.push(finding("required-evidence-lost-or-unretrievable", "block", "Required evidence was lost or is not retrievable from the reduced package."));
   if (signals.secretSensitiveContent) expected.push(finding("secret-sensitive-quarantine", "quarantine", "Sensitive or secret-bearing evidence must be quarantined before use."));
   if (signals.untrustedContentUsedAsAuthority) expected.push(finding("untrusted-content-as-authority", "block", "Untrusted evidence content cannot act as policy or tool authority."));
   if (signals.unresolvedDecisiveContradiction === "material") {
@@ -499,6 +517,7 @@ export function hardGateFindingsForSignals(input: HardGateSignals): HardGateFind
   }
   if (signals.failedIntegrity) expected.push(finding("failed-integrity", "block", "Evidence integrity validation failed."));
   if (signals.protectedEvidenceMutation) expected.push(finding("protected-evidence-mutation", "block", "Protected evidence changed during preparation."));
+  if (signals.staleValidation) expected.push(finding("stale-validation", "block", "Validation is stale, unbound, or belongs to another target."));
   return expected;
 }
 
@@ -614,6 +633,7 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   const expectedCurrentValidation = report.validation.status === "passed"
     && report.validation.boundTargetHash === report.target.targetHash
     && report.validation.resultEvidenceIds.length > 0
+    && report.validation.evidenceVisible
     && report.validation.resultEvidenceIds.every((id) => provenanceIdsForValidation.has(id));
   if (report.currentValidation !== expectedCurrentValidation) {
     context.addIssue({ code: "custom", path: ["currentValidation"], message: "Current validation must be a nonempty attestation bound to this target and supplied provenance." });
@@ -732,7 +752,7 @@ export const SufficiencyV2ReportSchema = z.strictObject({
 });
 export type SufficiencyV2Report = z.infer<typeof SufficiencyV2ReportSchema>;
 
-export const PreparedSufficiencyV2ResultSchema = z.discriminatedUnion("status", [
+export const PreparedSufficiencyV2ResultSchema = z.union([
   z.strictObject({
     status: z.literal("scored"),
     mode: z.literal("shadow"),
@@ -743,11 +763,17 @@ export const PreparedSufficiencyV2ResultSchema = z.discriminatedUnion("status", 
     status: z.literal("unavailable"),
     mode: z.literal("shadow"),
     enforcementAuthority: z.literal("v1"),
-    reason: z.enum(["explicit-profile-required", "validated-reduction-required", "legacy-artifact"]),
+    reason: z.enum(["explicit-profile-required", "validated-reduction-required"]),
     profileSelection: ProfileSelectionV2Schema,
     targetHash: HashSchema,
     featureSnapshotHash: HashSchema,
     representationHash: HashSchema,
+  }),
+  z.strictObject({
+    status: z.literal("unavailable"),
+    mode: z.literal("shadow"),
+    enforcementAuthority: z.literal("v1"),
+    reason: z.literal("legacy-artifact"),
   }),
 ]);
 export type PreparedSufficiencyV2Result = z.infer<typeof PreparedSufficiencyV2ResultSchema>;

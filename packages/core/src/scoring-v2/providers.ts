@@ -431,6 +431,7 @@ export function createScoringRepresentation(input: {
   readonly payload: string;
   readonly evidence: readonly EvidenceSpan[];
   readonly visibleEvidenceIds?: readonly string[];
+  readonly retrievableEvidenceIds?: readonly string[];
   readonly tokenChange: TokenChange;
   readonly transformations: readonly unknown[];
   readonly mappings: readonly unknown[];
@@ -449,7 +450,7 @@ export function createScoringRepresentation(input: {
     payloadHash: hashText(input.payload),
     payloadUtf8Bytes: Buffer.byteLength(input.payload, "utf8"),
     visibleEvidenceIds: [...(input.visibleEvidenceIds ?? evidenceIds)],
-    retrievableEvidenceIds: evidenceIds,
+    retrievableEvidenceIds: [...(input.retrievableEvidenceIds ?? evidenceIds)],
     tokenChange: input.tokenChange,
     transformationCount: input.transformations.length,
     mappingCount: input.mappings.length,
@@ -745,6 +746,12 @@ function deriveSignals(
   const decisiveContradiction = snapshot.security.findings.some((finding) => finding.code === "decisive-contradiction");
   const materialContradiction = snapshot.security.findings.some((finding) => finding.code === "material-contradiction");
   const mutation = snapshot.security.findings.some((finding) => finding.code === "protected-evidence-mutation");
+  const retrievable = new Set(representation.retrievableEvidenceIds);
+  const requiredEvidenceIds = [
+    ...snapshot.validation.resultEvidenceIds,
+    ...snapshot.facts.filter((fact) => fact.state === "present").flatMap((fact) => fact.evidenceIds),
+  ];
+  const requiredEvidenceLost = requiredEvidenceIds.some((id) => !retrievable.has(id));
   const findingEvidence = (...codes: SecurityFinding["code"][]): string[] => [...new Set(snapshot.security.findings
     .filter((finding) => codes.includes(finding.code))
     .flatMap((finding) => finding.evidenceIds))].slice(0, MAX_CRITERION_CITATIONS);
@@ -753,17 +760,20 @@ function deriveSignals(
   const hardGates: HardGateSignals = {
     wrongSubjectRevisionRunArtifact: wrongTarget,
     unverifiableDecisiveProvenance: missingSource,
+    requiredEvidenceLostOrUnretrievable: requiredEvidenceLost,
     secretSensitiveContent: secret,
     untrustedContentUsedAsAuthority: injection,
     unresolvedDecisiveContradiction: decisiveContradiction ? "decisive" : materialContradiction ? "material" : "none",
     failedIntegrity: snapshot.integrity === "failed" || warningCodes.has("integrity-failure"),
     protectedEvidenceMutation: mutation,
+    staleValidation: validationTargetMismatch,
     reasons: {
       ...(!wrongTarget ? {} : {
         "wrong-subject-revision-run-artifact": findingReason("wrong-target")
           ?? "Passed validation is absent or bound to a different target identity.",
       }),
       ...(!missingSource ? {} : { "unverifiable-decisive-provenance": findingReason("unverifiable-provenance") ?? "Evidence provenance does not resolve to a supplied source." }),
+      ...(!requiredEvidenceLost ? {} : { "required-evidence-lost-or-unretrievable": "A trusted fact or validation result cites evidence that the reduced package cannot retrieve." }),
       ...(!secret ? {} : { "secret-sensitive-quarantine": findingReason("secret-sensitive") ?? "A trusted scanner identified secret or sensitive content." }),
       ...(!injection ? {} : { "untrusted-content-as-authority": findingReason("prompt-injection") ?? "Instruction-like content from an untrusted source was presented as authority." }),
       ...(!decisiveContradiction && !materialContradiction ? {} : {
@@ -771,6 +781,7 @@ function deriveSignals(
           ?? "Trusted evidence contains an unresolved contradiction.",
       }),
       ...(!mutation ? {} : { "protected-evidence-mutation": findingReason("protected-evidence-mutation") ?? "Protected evidence changed during preparation." }),
+      ...(!validationTargetMismatch ? {} : { "stale-validation": "Passed validation is not bound to the current target." }),
     },
     evidenceIds: {
       ...(!wrongTarget ? {} : {
@@ -780,12 +791,14 @@ function deriveSignals(
         ])].slice(0, MAX_CRITERION_CITATIONS),
       }),
       ...(!missingSource ? {} : { "unverifiable-decisive-provenance": findingEvidence("unverifiable-provenance") }),
+      ...(!requiredEvidenceLost ? {} : { "required-evidence-lost-or-unretrievable": requiredEvidenceIds.slice(0, MAX_CRITERION_CITATIONS) }),
       ...(!secret ? {} : { "secret-sensitive-quarantine": findingEvidence("secret-sensitive") }),
       ...(!injection ? {} : { "untrusted-content-as-authority": findingEvidence("prompt-injection") }),
       ...(!decisiveContradiction && !materialContradiction ? {} : {
         "unresolved-decisive-contradiction": findingEvidence("decisive-contradiction", "material-contradiction"),
       }),
       ...(!mutation ? {} : { "protected-evidence-mutation": findingEvidence("protected-evidence-mutation") }),
+      ...(!validationTargetMismatch ? {} : { "stale-validation": snapshot.validation.resultEvidenceIds }),
     },
   };
   const caps: CapSignals = {
@@ -921,6 +934,11 @@ export function scoreDeveloperWorkflowEvidence(input: ScoringProviderInput): Pre
   const profile = profileSelection.profile;
   const visible = new Set(parsed.representation.visibleEvidenceIds);
   const scoredEvidence = parsed.evidence.filter((span) => visible.has(span.id));
+  const validation = {
+    ...parsed.snapshot.validation,
+    evidenceVisible: parsed.snapshot.validation.resultEvidenceIds.length > 0
+      && parsed.snapshot.validation.resultEvidenceIds.every((id) => visible.has(id)),
+  };
   const signals = deriveSignals(
     profile,
     parsed.snapshot,
@@ -947,7 +965,7 @@ export function scoreDeveloperWorkflowEvidence(input: ScoringProviderInput): Pre
       hash: span.hash,
     })),
     representation,
-    validation: parsed.snapshot.validation,
+    validation,
     warnings: [...parsed.warnings].sort((left, right) => {
       const leftValue = canonicalJson(left);
       const rightValue = canonicalJson(right);
@@ -968,7 +986,7 @@ export function scoreDeveloperWorkflowEvidence(input: ScoringProviderInput): Pre
       featureSnapshotCanonical: canonicalJson(snapshotBody),
       featureSnapshotHash,
       representation,
-      validation: parsed.snapshot.validation,
+      validation,
       rubric,
       rubricVersion: PROFILE_RUBRIC_VERSION,
       rubricHash: hashScoringSpec(rubric),

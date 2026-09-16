@@ -108,11 +108,13 @@ function input(
       boundTargetHash: target.targetHash,
       resultEvidenceIds: [validationEvidenceId],
       negativeTests: false,
+      evidenceVisible: true,
     } : {
       status: "unknown",
       boundTargetHash: null,
       resultEvidenceIds: [],
       negativeTests: false,
+      evidenceVisible: false,
     },
     rubric,
     rubricVersion: rubric.version,
@@ -178,6 +180,7 @@ function representation(
   options: {
     beforePayload?: string;
     visibleEvidenceIds?: readonly string[];
+    retrievableEvidenceIds?: readonly string[];
     transformations?: readonly unknown[];
     mappings?: readonly unknown[];
     restorations?: readonly unknown[];
@@ -190,6 +193,7 @@ function representation(
     payload,
     evidence,
     ...(options.visibleEvidenceIds === undefined ? {} : { visibleEvidenceIds: options.visibleEvidenceIds }),
+    ...(options.retrievableEvidenceIds === undefined ? {} : { retrievableEvidenceIds: options.retrievableEvidenceIds }),
     tokenChange: { before, after, delta: after.count - before.count },
     transformations: options.transformations ?? [],
     mappings: options.mappings ?? [],
@@ -740,6 +744,7 @@ test("v2 passed validation bound to another target is a hard block", () => {
   assert.equal(report.currentValidation, false);
   assert.equal(report.effectiveVerdict, "blocked");
   assert.ok(report.hardGates.some((gate) => gate.id === "wrong-subject-revision-run-artifact"));
+  assert.ok(report.hardGates.some((gate) => gate.id === "stale-validation"));
 });
 
 test("v2 passed validation requires cited result evidence", () => {
@@ -1155,6 +1160,51 @@ test("v2 provider binds unique evidence identities to exact source bytes and enf
     evidence: [],
     warnings: [],
   }), /Too big/);
+});
+
+test("v2 preserves gate-only provenance when required evidence is no longer retrievable", () => {
+  const source = artifact("validation", "validation.log", "validation passed");
+  const resultEvidence = evidence(source, "validation passed", "command");
+  const target = {
+    subject: "validated target",
+    repository: "alluri02/context-overflow",
+    revision: "abcdef1234567890",
+    runId: "run-1",
+    artifactIds: ["validation"],
+    authoritativePaths: [],
+  };
+  const snapshot = trustedSnapshot({
+    target,
+    validation: {
+      status: "passed",
+      boundTargetHash: hashScoringSpec(target),
+      resultEvidenceIds: [resultEvidence.id],
+      negativeTests: false,
+    },
+    facts: [{
+      id: "validated-result",
+      criterion: "V",
+      level: 1,
+      state: "present",
+      authority: "validated-attestation",
+      evidenceIds: [resultEvidence.id],
+      finding: "Validation result is attested.",
+    }],
+  });
+  const result = scoreEvidenceProvider({
+    phase: "prepared",
+    snapshot,
+    representation: representation("", [resultEvidence], { visibleEvidenceIds: [], retrievableEvidenceIds: [] }),
+    sources: [source],
+    evidence: [resultEvidence],
+    warnings: [],
+  });
+  assert.equal(result.status, "scored");
+  if (result.status !== "scored") throw new Error("Expected a scored package.");
+  const gate = result.report.hardGates.find((finding) => finding.id === "required-evidence-lost-or-unretrievable");
+  assert.equal(gate?.effect, "block");
+  assert.deepEqual(gate?.evidenceIds, [resultEvidence.id]);
+  assert.ok(result.report.provenance.some((entry) => entry.evidenceId === resultEvidence.id));
 });
 
 test("v2 prepared identity binds payload visibility mappings restorations and warnings", () => {
