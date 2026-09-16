@@ -6,15 +6,15 @@ export function summarizeShadow(reportInput) {
   const report = PairedEvaluationReportSchema.parse(reportInput);
   const rows = report.fixtures.map((fixture) => ({
     fixture: fixture.id,
-    profile: fixture.sufficiencyV2.raw.profile,
+    profile: fixture.sufficiencyV2?.status === "scored" ? fixture.sufficiencyV2.report.profile : null,
     v1Percent: fixture.evidenceGate.sufficiency.percent,
     v1Verdict: fixture.evidenceGate.sufficiency.verdict,
-    rawV2Percent: fixture.sufficiencyV2.raw.composite.percent,
-    preparedV2Percent: fixture.sufficiencyV2.prepared?.composite.percent ?? null,
-    effectiveV2Verdict: fixture.sufficiencyV2.prepared?.effectiveVerdict ?? fixture.sufficiencyV2.raw.effectiveVerdict,
-    rawPreparedDelta: fixture.sufficiencyV2.delta?.percentDelta ?? null,
-    caps: fixture.sufficiencyV2.prepared?.caps.map((cap) => cap.id) ?? fixture.sufficiencyV2.raw.caps.map((cap) => cap.id),
-    hardGates: fixture.sufficiencyV2.prepared?.hardGates.map((gate) => gate.id) ?? fixture.sufficiencyV2.raw.hardGates.map((gate) => gate.id),
+    preparedV2Percent: fixture.sufficiencyV2?.status === "scored" ? fixture.sufficiencyV2.report.composite.percent : null,
+    effectiveV2Verdict: fixture.sufficiencyV2?.status === "scored"
+      ? fixture.sufficiencyV2.report.effectiveVerdict
+      : fixture.sufficiencyV2?.reason ?? "legacy-report",
+    caps: fixture.sufficiencyV2?.status === "scored" ? fixture.sufficiencyV2.report.caps.map((cap) => cap.id) : [],
+    hardGates: fixture.sufficiencyV2?.status === "scored" ? fixture.sufficiencyV2.report.hardGates.map((gate) => gate.id) : [],
   }));
   return {
     mode: "shadow",
@@ -22,7 +22,6 @@ export function summarizeShadow(reportInput) {
     fixtures: rows,
     means: {
       v1Percent: rows.reduce((sum, row) => sum + row.v1Percent, 0) / rows.length,
-      rawV2Percent: rows.reduce((sum, row) => sum + row.rawV2Percent, 0) / rows.length,
       preparedV2Percent: rows.reduce((sum, row) => sum + (row.preparedV2Percent ?? 0), 0) / rows.length,
     },
   };

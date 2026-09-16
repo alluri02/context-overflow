@@ -104,7 +104,7 @@ export function formatEvaluationReport(report: PairedEvaluationReport): string {
     report.counting, "", report.latency, "",
     "| Fixture | Gates / readiness | V1 evidence sufficiency | Shadow v2 raw → prepared | Expected evidence | Exact provenance | Exact omissions | Estimated tokens (full payload) | Reduction |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ...report.fixtures.map((fixture) => `| ${fixture.id} | ${fixture.gate.status} / ${fixture.readiness.status} | ${fixture.evidenceGate.sufficiency.percent}% ${fixture.evidenceGate.sufficiency.verdict} (${fixture.evidenceGate.decision}) | ${fixture.sufficiencyV2.raw.composite.percent}% -> ${fixture.sufficiencyV2.prepared === null ? "unavailable" : `${fixture.sufficiencyV2.prepared.composite.percent}% (${fixture.sufficiencyV2.prepared.effectiveVerdict})`} | ${fixture.gate.retainedEvidence}/${fixture.gate.expectedEvidence} | ${fixture.gate.provenanceExact}/${fixture.gate.provenanceChecked} | ${fixture.gate.exactOmissions}/${fixture.gate.omissionCount} | ${fixture.original.contextTokens.count} -> ${fixture.prepared.contextTokens.count} | ${(fixture.gate.reductionFraction * 100).toFixed(1)}%${fixture.gate.minimumReduction === null ? "" : " (target >=40%)"} |`),
+    ...report.fixtures.map((fixture) => `| ${fixture.id} | ${fixture.gate.status} / ${fixture.readiness.status} | ${fixture.evidenceGate.sufficiency.percent}% ${fixture.evidenceGate.sufficiency.verdict} (${fixture.evidenceGate.decision}) | ${fixture.sufficiencyV2 === null ? "unavailable (legacy report)" : fixture.sufficiencyV2.status === "unavailable" ? `unavailable (${fixture.sufficiencyV2.reason})` : `${fixture.sufficiencyV2.report.composite.percent}% (${fixture.sufficiencyV2.report.effectiveVerdict})`} | ${fixture.gate.retainedEvidence}/${fixture.gate.expectedEvidence} | ${fixture.gate.provenanceExact}/${fixture.gate.provenanceChecked} | ${fixture.gate.exactOmissions}/${fixture.gate.omissionCount} | ${fixture.original.contextTokens.count} -> ${fixture.prepared.contextTokens.count} | ${(fixture.gate.reductionFraction * 100).toFixed(1)}%${fixture.gate.minimumReduction === null ? "" : " (target >=40%)"} |`),
     "", "## Pair outcomes", "",
     "| Order | Fixture / repeat | Side | Outcome | End-to-end ms | Actual input / output tokens | Rubric / 8 |",
     "| --- | --- | --- | --- | --- | --- | --- |",
@@ -117,7 +117,11 @@ export function formatEvaluationReport(report: PairedEvaluationReport): string {
     "", "## Evidence sufficiency and limitations", "",
     ...report.fixtures.flatMap((fixture) => [
       `**${fixture.id}: ${fixture.evidenceGate.sufficiency.statement}** Gate: ${fixture.evidenceGate.decision}. ${fixture.evidenceGate.reasons.join(" ")}`,
-      `Shadow v2 (${fixture.sufficiencyV2.enforcementAuthority} enforced): raw ${fixture.sufficiencyV2.raw.composite.percent}% -> prepared ${fixture.sufficiencyV2.prepared?.composite.percent ?? "unavailable"}%; effective ${fixture.sufficiencyV2.prepared?.effectiveVerdict ?? fixture.sufficiencyV2.raw.effectiveVerdict}.`,
+      fixture.sufficiencyV2 === null
+        ? "Shadow v2 prepared score is unavailable for this legacy report."
+        : fixture.sufficiencyV2.status === "unavailable"
+          ? `Shadow v2 prepared score unavailable: ${fixture.sufficiencyV2.reason}.`
+          : `Shadow v2 prepared score: ${fixture.sufficiencyV2.report.composite.percent}% (${fixture.sufficiencyV2.report.effectiveVerdict}); v1 remains enforcement authority.`,
       ...fixture.evidenceGate.sufficiency.namedButAbsent.map((entry) => `Named in the evidence but absent from the context: \`${entry.reference}\` (${entry.occurrences} reference(s)).`),
       ...fixture.gate.failures.map((failure) => `Gate failure: ${failure}`), "",
     ]),

@@ -61,11 +61,9 @@ test("v1 behavior freeze: review receipts score validated prepared evidence", as
   assert.equal(summary.gate.inputs.readiness, summary.readiness.status);
   assert.equal(summary.gate.inputs.evidenceCount, review.preparation.document.context.evidenceManifest.length);
   assert.equal(summary.gate.sufficiency.method, "evidence-sufficiency-v1");
-  assert.equal(summary.sufficiencyV2.mode, "shadow");
-  assert.equal(summary.sufficiencyV2.enforcementAuthority, "v1");
-  assert.equal(summary.sufficiencyV2.raw.phase, "raw");
-  assert.equal(summary.sufficiencyV2.prepared?.phase, "prepared");
-  assert.equal(summary.sufficiencyV2.delta?.criteria.length, 10);
+  assert.equal(summary.sufficiencyV2.status, "scored");
+  if (summary.sufficiencyV2.status !== "scored") throw new Error("Expected prepared v2 scoring.");
+  assert.equal(summary.sufficiencyV2.report.phase, "prepared");
 });
 
 test("approval is explicit, exactly bound and frozen; read-only inspection and consumption never write or reset it", async () => {

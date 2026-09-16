@@ -5,7 +5,12 @@ import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { hashBytes, evaluateEvidenceGate } from "@context-overflow/core";
-import { runEvaluation, PairedEvaluationReportSchema, TelemetryEventSchema, localTelemetry } from "@context-overflow/eval";
+import {
+  PairedEvaluationReportSchema,
+  TelemetryEventSchema,
+  localTelemetry,
+  runEvaluation,
+} from "@context-overflow/eval";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { bundledFixtures } from "../packages/eval/dist/fixtures.js";
 import { prepareFixture } from "../packages/eval/dist/gates.js";
@@ -41,10 +46,9 @@ test("all independently authored synthetic families pass exact gates with full f
     assert.equal(fixture.original.contextTokens.tokenizer.method, "estimate");
     assert.equal(fixture.original.contextTokens.count, Math.ceil(fixture.original.utf8Bytes / 4));
     assert.equal(fixture.prepared.contextTokens.count, Math.ceil(fixture.prepared.utf8Bytes / 4));
-    assert.equal(fixture.sufficiencyV2.mode, "shadow");
-    assert.equal(fixture.sufficiencyV2.enforcementAuthority, "v1");
-    assert.equal(fixture.sufficiencyV2.raw.phase, "raw");
-    assert.equal(fixture.sufficiencyV2.prepared?.phase, "prepared");
+    assert.equal(fixture.sufficiencyV2?.status, "scored");
+    if (fixture.sufficiencyV2?.status !== "scored") throw new Error("Expected a prepared v2 score.");
+    assert.equal(fixture.sufficiencyV2.report.phase, "prepared");
   }
   const guards = report.fixtures.filter((fixture) => fixture.family === "guard");
   assert.equal(guards.length, 4);
@@ -68,6 +72,12 @@ test("all independently authored synthetic families pass exact gates with full f
       assert.ok(!Buffer.from(bytes).toString().includes('"oracleHash"'));
     }
   }
+  const legacy = {
+    ...report,
+    fixtures: report.fixtures.map(({ sufficiencyV2: _sufficiencyV2, ...fixture }) => fixture),
+  };
+  const parsedLegacy = PairedEvaluationReportSchema.parse(legacy);
+  assert.ok(parsedLegacy.fixtures.every((fixture) => fixture.sufficiencyV2 === null));
 });
 
 test("fixture oracles are independent, immutable and source-byte/occurrence exact, including BOM/CRLF/Unicode", async () => {

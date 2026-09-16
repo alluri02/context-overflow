@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -46,9 +46,7 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.match(result.modifiedPrompt, /Update evidence or Go ahead with this evidence/);
   assert.doesNotMatch(result.modifiedPrompt, /not ok 421/);
   assert.ok(result.summary.savedTokens > 0);
-  assert.match(result.modifiedPrompt, /Shadow v2: raw \d+% -> prepared \d+%/);
-  assert.ok(Number.isInteger(result.summary.v2RawPercent));
-  assert.ok(Number.isInteger(result.summary.v2PreparedPercent));
+  assert.equal(result.summary.scoringV2?.status, "scored");
 
   const pendingGate = await workflow.writeGate();
   assert.equal(pendingGate?.decision, "deny");
@@ -83,6 +81,20 @@ test("additional pasted evidence is added locally and rescored before continuati
 
   const reloaded = createAutomaticPasteWorkflow(root);
   assert.deepEqual(await reloaded.current(), after);
+});
+
+test("legacy automatic-paste state remains readable with v2 scoring unavailable", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const source = await readFile("fixtures/ask/full-test-run.tap", "utf8");
+  const root = join(directory, "automatic-paste");
+  const workflow = createAutomaticPasteWorkflow(root);
+  await workflow.handlePrompt(`Fix this failing test\n\n${source}`);
+  const state = await workflow.current();
+  assert.ok(state);
+  const { scoringV2: _scoringV2, ...legacySummary } = state.summary;
+  await writeFile(join(root, "state.json"), `${JSON.stringify({ ...state, summary: legacySummary })}\n`, "utf8");
+  const legacy = await createAutomaticPasteWorkflow(root).current();
+  assert.equal(legacy?.summary.scoringV2, null);
 });
 
 test("Go ahead with incomplete evidence permits normal actions with an uncertainty caution", async (context) => {

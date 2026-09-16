@@ -36,10 +36,17 @@ const SummarySchema = z.strictObject({
   sourceCount: z.number().int().positive(),
   percent: z.number().int().min(0).max(100),
   verdict: z.enum(["insufficient", "partial", "sufficient"]),
-  v2RawPercent: z.number().int().min(0).max(100),
-  v2PreparedPercent: z.number().int().min(0).max(100),
-  v2Delta: z.number().int().min(-100).max(100),
-  v2EffectiveVerdict: z.enum(["insufficient", "triage-only", "conditional", "actionable", "strong", "blocked", "quarantined"]),
+  scoringV2: z.discriminatedUnion("status", [
+    z.strictObject({
+      status: z.literal("scored"),
+      percent: z.number().int().min(0).max(100),
+      effectiveVerdict: z.enum(["insufficient", "triage-only", "conditional", "actionable", "strong", "blocked", "quarantined"]),
+    }),
+    z.strictObject({
+      status: z.literal("unavailable"),
+      reason: z.enum(["explicit-profile-required", "validated-reduction-required"]),
+    }),
+  ]).nullable().default(null),
   decision: z.enum(["proceed", "gather-more-evidence"]),
   readiness: z.enum(["unvalidated", "ready", "needs-evidence", "blocked"]),
   statement: z.string().min(1),
@@ -117,10 +124,13 @@ function summaryFor(receipt: ReceiptSummary, lineCount: number, sourceCount: num
     sourceCount,
     percent: receipt.gate.sufficiency.percent,
     verdict: receipt.gate.sufficiency.verdict,
-    v2RawPercent: receipt.sufficiencyV2.raw.composite.percent,
-    v2PreparedPercent: receipt.sufficiencyV2.prepared?.composite.percent ?? receipt.sufficiencyV2.raw.composite.percent,
-    v2Delta: receipt.sufficiencyV2.delta?.percentDelta ?? 0,
-    v2EffectiveVerdict: receipt.sufficiencyV2.prepared?.effectiveVerdict ?? receipt.sufficiencyV2.raw.effectiveVerdict,
+    scoringV2: receipt.sufficiencyV2.status === "scored"
+      ? {
+        status: "scored",
+        percent: receipt.sufficiencyV2.report.composite.percent,
+        effectiveVerdict: receipt.sufficiencyV2.report.effectiveVerdict,
+      }
+      : { status: "unavailable", reason: receipt.sufficiencyV2.reason },
     decision: receipt.gate.decision,
     readiness: receipt.readiness.status,
     statement: receipt.gate.sufficiency.statement,
@@ -150,7 +160,11 @@ function reviewPrompt(summary: AutomaticPasteSummary, request: string): string {
     `The user's ${summary.lineCount}-line paste was intercepted before model processing.`,
     `Original task: ${request}`,
     `Evidence sufficiency: ${summary.percent}% (${summary.verdict}).`,
-    `Shadow v2: raw ${summary.v2RawPercent}% -> prepared ${summary.v2PreparedPercent}% (${summary.v2EffectiveVerdict}, delta ${summary.v2Delta >= 0 ? "+" : ""}${summary.v2Delta}); v1 remains enforcement authority.`,
+    ...(summary.scoringV2 === null
+      ? ["Shadow v2 prepared score: unavailable for this legacy paste state."]
+      : summary.scoringV2.status === "scored"
+        ? [`Shadow v2 prepared score: ${summary.scoringV2.percent}% (${summary.scoringV2.effectiveVerdict}); v1 remains enforcement authority.`]
+        : [`Shadow v2 prepared score unavailable: ${summary.scoringV2.reason}.`]),
     summary.statement,
     `Verdict: ${summary.verdict}; gate decision: ${summary.decision}; readiness: ${summary.readiness}.`,
     `Estimated context: ${summary.originalTokens} -> ${summary.preparedTokens} tokens; reduced by ${summary.savedTokens} (${summary.savedPercent}%).`,

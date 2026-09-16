@@ -56,7 +56,7 @@ export const SourceStatusSchema = z.strictObject({
 });
 
 const V2ScoreProjectionSchema = z.strictObject({
-  phase: z.enum(["raw", "prepared"]),
+  phase: z.literal("prepared"),
   profile: z.enum([
     "test-failure", "runtime-exception", "build-ci-failure", "operational-incident",
     "source-diff-review", "implementation-request", "explanation", "continue-work-handoff",
@@ -74,16 +74,20 @@ const V2ScoreProjectionSchema = z.strictObject({
   effectiveVerdict: z.enum(["insufficient", "triage-only", "conditional", "actionable", "strong", "blocked", "quarantined"]),
 });
 
-const V2ReceiptProjectionSchema = z.strictObject({
-  mode: z.literal("shadow"),
-  enforcementAuthority: z.literal("v1"),
-  raw: V2ScoreProjectionSchema,
-  prepared: V2ScoreProjectionSchema.nullable(),
-  delta: z.strictObject({
-    percentDelta: z.number().int().min(-100).max(100),
-    assessedWeightDeltaBps: z.number().int().min(-10_000).max(10_000),
-  }).nullable(),
-});
+const V2ReceiptProjectionSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("unavailable"),
+    mode: z.literal("shadow"),
+    enforcementAuthority: z.literal("v1"),
+    reason: z.enum(["explicit-profile-required", "validated-reduction-required", "legacy-artifact"]),
+  }),
+  z.strictObject({
+    status: z.literal("scored"),
+    mode: z.literal("shadow"),
+    enforcementAuthority: z.literal("v1"),
+    report: V2ScoreProjectionSchema,
+  }),
+]);
 
 export const ReceiptSchema = z.strictObject({
   kind: z.literal("context-overflow-receipt"),
@@ -92,7 +96,12 @@ export const ReceiptSchema = z.strictObject({
   decision: DecisionSchema.nullable(),
   readiness: z.enum(["unvalidated", "ready", "needs-evidence", "blocked"]),
   gate: EvidenceGateSchema,
-  sufficiencyV2: V2ReceiptProjectionSchema,
+  sufficiencyV2: V2ReceiptProjectionSchema.default({
+    status: "unavailable",
+    mode: "shadow",
+    enforcementAuthority: "v1",
+    reason: "legacy-artifact",
+  }),
   tokenChange: TokenChangeSchema,
   original: z.strictObject({ utf8Bytes: Count, utf16Units: Count }),
   prepared: z.strictObject({
@@ -112,7 +121,7 @@ export const ReceiptSchema = z.strictObject({
 });
 
 export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptSchema> {
-  const projectScore = (report: ReceiptSummary["sufficiencyV2"]["raw"]) => ({
+  const projectScore = (report: Extract<ReceiptSummary["sufficiencyV2"], { status: "scored" }>["report"]) => ({
     phase: report.phase,
     profile: report.profile,
     profileHash: report.profileHash,
@@ -122,16 +131,14 @@ export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptS
     effectivePercent: report.effectivePercent,
     effectiveVerdict: report.effectiveVerdict,
   });
-  const sufficiencyV2 = {
-    mode: receipt.sufficiencyV2.mode,
-    enforcementAuthority: receipt.sufficiencyV2.enforcementAuthority,
-    raw: projectScore(receipt.sufficiencyV2.raw),
-    prepared: receipt.sufficiencyV2.prepared === null ? null : projectScore(receipt.sufficiencyV2.prepared),
-    delta: receipt.sufficiencyV2.delta === null ? null : {
-      percentDelta: receipt.sufficiencyV2.delta.percentDelta,
-      assessedWeightDeltaBps: receipt.sufficiencyV2.delta.assessedWeightDeltaBps,
-    },
-  };
+  const sufficiencyV2 = receipt.sufficiencyV2.status === "unavailable"
+    ? { status: "unavailable" as const, mode: "shadow" as const, enforcementAuthority: "v1" as const, reason: receipt.sufficiencyV2.reason }
+    : {
+      status: "scored" as const,
+      mode: "shadow" as const,
+      enforcementAuthority: "v1" as const,
+      report: projectScore(receipt.sufficiencyV2.report),
+    };
   return ReceiptSchema.parse({
     kind: "context-overflow-receipt", binding: receipt.binding, status: receipt.status, decision: receipt.decision,
     readiness: receipt.readiness.status, gate: receipt.gate, sufficiencyV2,

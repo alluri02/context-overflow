@@ -37,10 +37,6 @@ test("an exported case file carries verifiable evidence, omissions and identity"
   assert.deepEqual(CaseFileSchema.parse(file), file);
   assert.equal(file.kind, "context-overflow-case-file");
   assert.equal(file.method, "case-file-v1");
-  assert.equal(file.sufficiencyV2.mode, "shadow");
-  assert.equal(file.sufficiencyV2.enforcementAuthority, "v1");
-  assert.equal(file.sufficiencyV2.raw.phase, "raw");
-  assert.equal(file.sufficiencyV2.prepared?.phase, "prepared");
   assert.equal(file.bodyDigest.startsWith("sha256:"), true);
   assert.ok(file.evidence.length > 0);
   assert.ok(file.omissions.length > 0, "a recognized repetitive source must produce retrievable omissions");

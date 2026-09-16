@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   HashSchema, IdentifierSchema, EvidenceGateSchema, ModelUsageSchema, ReadinessSchema,
-  READ_ONLY_SYSTEM_MESSAGE, RetrievalHandleSchema, SourceRangeSchema, SufficiencyV2PairSchema,
+  PreparedSufficiencyV2ResultSchema, READ_ONLY_SYSTEM_MESSAGE, RetrievalHandleSchema, SourceRangeSchema,
   TokenCountSchema, TokenChangeSchema, hashText,
 } from "@context-overflow/core";
 
@@ -79,7 +79,8 @@ export const FixtureReportSchema = z.strictObject({
   sources: z.array(z.strictObject({ id: IdentifierSchema, hash: HashSchema, utf8Bytes: Count })),
   caseHandle: RetrievalHandleSchema,
   original: PayloadSchema, prepared: PayloadSchema, tokenChange: TokenChangeSchema,
-  readiness: ReadinessSchema, evidenceGate: EvidenceGateSchema, sufficiencyV2: SufficiencyV2PairSchema, gate: GateSchema,
+  readiness: ReadinessSchema, evidenceGate: EvidenceGateSchema,
+  sufficiencyV2: PreparedSufficiencyV2ResultSchema.nullable().default(null), gate: GateSchema,
   liveEligible: z.boolean(),
 });
 export type FixtureReport = z.infer<typeof FixtureReportSchema>;

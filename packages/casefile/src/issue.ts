@@ -20,8 +20,6 @@ export function renderIssueBody(file: CaseFile, options: { readonly attachmentNa
     "",
     `> ${safeDisplay(sufficiency.statement)}`,
     "",
-    `Shadow v2: raw ${file.sufficiencyV2.raw.composite.percent}% -> prepared ${file.sufficiencyV2.prepared?.composite.percent ?? "unavailable"} (${file.sufficiencyV2.prepared?.effectiveVerdict ?? "unavailable"}); v1 remains enforcement authority.`,
-    "",
     `**Gate: ${file.gate.decision}.** ${safeDisplay(file.gate.reasons[0] ?? "")}`,
     "",
     "| Required evidence | Status | Weight | Finding |",

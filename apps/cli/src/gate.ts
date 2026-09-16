@@ -1,15 +1,12 @@
 import { parseArgs } from "node:util";
 import {
   countTokens,
-  createPipelineFeatureSnapshot,
-  createSufficiencyV2Pair,
   evaluateEvidenceGate,
   formatSufficiency,
   isPermitted,
-  scoreDeveloperWorkflowEvidence,
   utf8EstimateTokenizer,
 } from "@context-overflow/core";
-import type { EvidenceGate, RequestedAction, SufficiencyV2Pair } from "@context-overflow/core";
+import type { EvidenceGate, RequestedAction } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError } from "./input.js";
@@ -56,14 +53,8 @@ function parseAction(value: string | undefined): RequestedAction {
   );
 }
 
-export function renderGate(gate: EvidenceGate, sufficiencyV2?: SufficiencyV2Pair): string {
+export function renderGate(gate: EvidenceGate): string {
   const lines = [formatSufficiency(gate.sufficiency), ""];
-  if (sufficiencyV2 !== undefined) {
-    lines.push(
-      `Shadow v2 raw score (pre-validation, non-enforcing): ${sufficiencyV2.raw.composite.percent}% (${sufficiencyV2.raw.effectiveVerdict}).`,
-      "",
-    );
-  }
   lines.push(`Requested action: ${gate.requestedAction}`);
   lines.push(`Decision: ${gate.decision} (${gate.enforcement})`);
   if (gate.enforcement === "caution") {
@@ -128,26 +119,7 @@ export async function gateCommand(args: string[]): Promise<void> {
       override: { actor: values.override, at: new Date().toISOString(), reason: values.reason ?? null },
     }),
   });
-  const snapshot = createPipelineFeatureSnapshot({
-    request: intake.request,
-    intent: intake.intent.intent,
-    intentStatus: intake.intent.status,
-    sources: intake.sources.map(({ artifact }) => artifact),
-    integrity: "unvalidated",
-    readiness: { status: "unvalidated", reasons: ["This command scores raw supplied sources before preparation."] },
-    requestedAction: requestedAction === "write" ? "durable-write" : "read",
-  });
-  const rawV2 = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
-    snapshot,
-    sources: intake.sources.map(({ artifact }) => artifact),
-    evidence: ledger.evidence,
-    warnings: [],
-  });
-  const sufficiencyV2 = createSufficiencyV2Pair(rawV2, null, null);
-  process.stdout.write(values.json === true
-    ? `${JSON.stringify({ ...gate, sufficiencyV2 }, null, 2)}\n`
-    : renderGate(gate, sufficiencyV2));
+  process.stdout.write(values.json === true ? `${JSON.stringify(gate, null, 2)}\n` : renderGate(gate));
   if (!isPermitted(gate)) {
     process.exitCode = BLOCKED_EXIT_CODE;
   }

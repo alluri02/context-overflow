@@ -44,7 +44,6 @@ export async function exportCaseFile(store: ReviewStore, expectedAnchor: string,
     binding: summary.binding,
     readiness: summary.readiness,
     sufficiency: summary.gate.sufficiency,
-    sufficiencyV2: summary.sufficiencyV2,
     gate: summary.gate,
     tokenChange: summary.tokenChange,
     sources: summary.sources.map((source) => ({

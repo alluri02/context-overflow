@@ -1,16 +1,16 @@
 import {
-  compareEvidenceSufficiencyV2,
   createPipelineFeatureSnapshot,
+  createScoringRepresentation,
   createSourceIndex,
-  createSufficiencyV2Pair,
   evaluateEvidenceGate,
   formatSufficiency,
   hashText,
   scoreDeveloperWorkflowEvidence,
+  selectScoringProfileV2Detailed,
 } from "@context-overflow/core";
 import type {
   ArtifactType, ContextWarning, EvidenceCoverage, EvidencePriority, EvidenceSpan,
-  EvidenceGate, Readiness, RestorationChoice, SourceMapping, SourceRange, SufficiencyV2Pair,
+  EvidenceGate, PreparedSufficiencyV2Result, Readiness, RestorationChoice, SourceMapping, SourceRange,
   TokenChange, TransformationRecord,
 } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
@@ -43,7 +43,7 @@ export interface ReceiptSummary {
   summary: string;
   readiness: Readiness;
   gate: EvidenceGate;
-  sufficiencyV2: SufficiencyV2Pair;
+  sufficiencyV2: PreparedSufficiencyV2Result;
   tokenChange: TokenChange;
   original: { utf8Bytes: number; utf16Units: number };
   prepared: { utf8Bytes: number; utf16Units: number };
@@ -72,45 +72,41 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
       omissionCounts.set(mapping.source.artifactId, (omissionCounts.get(mapping.source.artifactId) ?? 0) + 1);
     }
   }
-  const rawLedger = extractEvidence(root.intake);
-  const rawSnapshot = createPipelineFeatureSnapshot({
-    request: root.intake.request,
-    intent: root.intake.intent.intent,
-    intentStatus: root.intake.intent.status,
-    sources: root.intake.sources.map(({ artifact }) => artifact),
-    integrity: "unvalidated",
-    readiness: { status: "unvalidated", reasons: ["Raw intake is scored before preparation and integrity validation."] },
-    requestedAction: "read",
-  });
-  const rawV2 = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
-    snapshot: rawSnapshot,
-    sources: root.intake.sources.map(({ artifact }) => artifact),
-    evidence: rawLedger.evidence,
-    warnings: [],
-  });
   const preparedSnapshot = createPipelineFeatureSnapshot({
     request: root.intake.request,
     intent: root.intake.intent.intent,
     intentStatus: root.intake.intent.status,
     sources: root.intake.sources.map(({ artifact }) => artifact),
+    profileSelection: selectScoringProfileV2Detailed({
+      explicitProfile: null,
+      intent: root.intake.intent.intent,
+      intentStatus: root.intake.intent.status,
+      request: root.intake.request,
+      sourceTypes: root.intake.sources.map(({ artifact }) => artifact.type),
+    }),
     integrity: review.preparation.integrity,
     readiness: document.context.readiness,
     requestedAction: "read",
-    parentSnapshotHash: rawV2.lineage.sourceSnapshotHash,
   });
-  const preparedV2 = scoreDeveloperWorkflowEvidence({
+  const sufficiencyV2 = scoreDeveloperWorkflowEvidence({
     phase: "prepared",
     snapshot: preparedSnapshot,
     sources: root.intake.sources.map(({ artifact }) => artifact),
     evidence: document.context.evidenceManifest,
     warnings: document.context.warnings,
+    representation: createScoringRepresentation({
+      payload: document.context.preparedText,
+      evidence: document.context.evidenceManifest,
+      visibleEvidenceIds: document.evidenceCoverage
+        .filter((coverage) => coverage.outputRange !== null)
+        .map((coverage) => coverage.evidenceId),
+      tokenChange: document.tokenChange,
+      transformations: document.context.transformations,
+      mappings: document.mappings,
+      restorations: root.schemaVersion === 2 ? root.restorations : [],
+      warnings: document.context.warnings,
+    }),
   });
-  const sufficiencyV2 = createSufficiencyV2Pair(
-    rawV2,
-    preparedV2,
-    compareEvidenceSufficiencyV2(rawV2, preparedV2),
-  );
   return {
     kind: "local-context-receipt", schemaVersion: 1, binding: review.binding,
     status: review.state.status, decision: review.state.decision,
@@ -299,7 +295,9 @@ export function formatReceipt(summary: ReceiptSummary): string {
     "",
     sufficiency.statement,
     ...formatSufficiency(sufficiency).split("\n").slice(1),
-    `Shadow v2: raw ${summary.sufficiencyV2.raw.composite.percent}% -> prepared ${summary.sufficiencyV2.prepared?.composite.percent ?? "unavailable"} (${summary.sufficiencyV2.prepared?.effectiveVerdict ?? "unavailable"}); v1 remains enforcement authority.`,
+    summary.sufficiencyV2.status === "scored"
+      ? `Shadow v2 prepared score: ${summary.sufficiencyV2.report.composite.percent}% (${summary.sufficiencyV2.report.effectiveVerdict}); v1 remains enforcement authority.`
+      : `Shadow v2 prepared score unavailable: ${summary.sufficiencyV2.reason}; v1 remains enforcement authority.`,
     `Gate: ${summary.gate.decision}. ${summary.gate.reasons.join(" ")}`,
     "",
     `Review: ${summary.status}; readiness: ${summary.readiness.status}`,

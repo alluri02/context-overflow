@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   ContextWarningSchema, DescriptionSchema, EvidenceIdSchema, EvidenceSpanSchema, HashSchema,
   IdentifierSchema, IntentSchema, ReadinessSchema, RetrievalHandleSchema, SourceRangeSchema,
-  SufficiencyReportSchema, SufficiencyV2PairSchema, EvidenceGateSchema, TextSchema, TokenChangeSchema, hashText,
+  SufficiencyReportSchema, EvidenceGateSchema, TextSchema, TokenChangeSchema, hashText,
 } from "@context-overflow/core";
 import { ReviewBindingSchema } from "@context-overflow/review";
 
@@ -76,7 +76,6 @@ export const CaseFileBodySchema = z.strictObject({
   binding: ReviewBindingSchema,
   readiness: ReadinessSchema,
   sufficiency: SufficiencyReportSchema,
-  sufficiencyV2: SufficiencyV2PairSchema,
   gate: EvidenceGateSchema,
   tokenChange: TokenChangeSchema,
   sources: z.array(CaseFileSourceSchema).min(1).max(CASEFILE_LIMITS.maxSources),
@@ -92,7 +91,7 @@ export const CaseFileBodySchema = z.strictObject({
 export type CaseFileBody = z.infer<typeof CaseFileBodySchema>;
 
 export type EvidenceDigestInput = Pick<CaseFileBody,
-  "task" | "readiness" | "sufficiency" | "sufficiencyV2" | "sources" | "evidence" | "omissions" | "warnings" | "preparedTextHash">;
+  "task" | "readiness" | "sufficiency" | "sources" | "evidence" | "omissions" | "warnings" | "preparedTextHash">;
 
 // Identity of the evidence itself, independent of which review generation produced it, so two
 // runs over the same artifacts are comparable and a later rerun is diffable.
@@ -101,7 +100,6 @@ export function digestEvidence(input: EvidenceDigestInput): string {
     task: input.task,
     readiness: input.readiness,
     sufficiency: input.sufficiency,
-    sufficiencyV2: input.sufficiencyV2,
     sources: input.sources.map((source) => ({ id: source.id, type: source.type, hash: source.hash, utf8Bytes: source.utf8Bytes })),
     evidence: input.evidence.map((entry) => ({ id: entry.id, hash: entry.hash, category: entry.category, priority: entry.priority, visible: entry.visible })),
     omissions: input.omissions.map((omission) => ({ transformationId: omission.transformationId, operation: omission.operation, retrievalHandle: omission.retrievalHandle })),

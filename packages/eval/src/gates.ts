@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
-  compareEvidenceSufficiencyV2, countTokens, createPipelineFeatureSnapshot, createSufficiencyV2Pair,
-  evaluateEvidenceGate, hashBytes, hashText, scoreDeveloperWorkflowEvidence, utf8EstimateTokenizer,
+  countTokens, createPipelineFeatureSnapshot, createScoringRepresentation, evaluateEvidenceGate,
+  hashBytes, hashText, scoreDeveloperWorkflowEvidence, selectScoringProfileV2Detailed, utf8EstimateTokenizer,
 } from "@context-overflow/core";
 import type { ScoringProfile } from "@context-overflow/core";
 import type { Readiness } from "@context-overflow/core";
@@ -184,48 +184,42 @@ export async function prepareFixture(fixture: SyntheticFixture, store: ContentSt
     artifactIds: intake.sources.map(({ artifact }) => artifact.id),
     authoritativePaths: [],
   };
-  const rawSnapshot = createPipelineFeatureSnapshot({
-    request: intake.request,
-    intent: intake.intent.intent,
-    intentStatus: intake.intent.status,
-    explicitProfile: scoringProfileFor(fixture),
-    sources: intake.sources.map(({ artifact }) => artifact),
-    integrity: "unvalidated",
-    readiness: { status: "unvalidated", reasons: ["Raw synthetic fixture is scored before preparation validation."] },
-    requestedAction: "read",
-    target: scoringTarget,
-  });
-  const rawV2 = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
-    snapshot: rawSnapshot,
-    sources: intake.sources.map(({ artifact }) => artifact),
-    evidence: plan.document.context.evidenceManifest,
-    warnings: plan.document.context.warnings,
-  });
   const preparedSnapshot = createPipelineFeatureSnapshot({
     request: intake.request,
     intent: intake.intent.intent,
     intentStatus: intake.intent.status,
-    explicitProfile: scoringProfileFor(fixture),
     sources: intake.sources.map(({ artifact }) => artifact),
+    profileSelection: selectScoringProfileV2Detailed({
+      explicitProfile: scoringProfileFor(fixture),
+      intent: intake.intent.intent,
+      intentStatus: intake.intent.status,
+      request: intake.request,
+      sourceTypes: intake.sources.map(({ artifact }) => artifact.type),
+    }),
     integrity: integrity === "validated" ? "validated" : "failed",
     readiness,
     requestedAction: "read",
     target: scoringTarget,
-    parentSnapshotHash: rawV2.lineage.sourceSnapshotHash,
   });
-  const preparedV2 = scoreDeveloperWorkflowEvidence({
+  const sufficiencyV2 = scoreDeveloperWorkflowEvidence({
     phase: "prepared",
     snapshot: preparedSnapshot,
     sources: intake.sources.map(({ artifact }) => artifact),
     evidence: document.context.evidenceManifest,
     warnings: document.context.warnings,
+    representation: createScoringRepresentation({
+      payload: preparedText,
+      evidence: document.context.evidenceManifest,
+      visibleEvidenceIds: document.evidenceCoverage
+        .filter((coverage) => coverage.outputRange !== null)
+        .map((coverage) => coverage.evidenceId),
+      tokenChange: document.tokenChange,
+      transformations: document.context.transformations,
+      mappings: document.mappings,
+      restorations: root.schemaVersion === 2 ? root.restorations : [],
+      warnings: document.context.warnings,
+    }),
   });
-  const sufficiencyV2 = createSufficiencyV2Pair(
-    rawV2,
-    preparedV2,
-    compareEvidenceSufficiencyV2(rawV2, preparedV2),
-  );
   const report = FixtureReportSchema.parse({
     id: fixture.id, version: FIXTURE_VERSION, family: fixture.family, dataKind: "independently-authored-synthetic",
     fixtureHash, oracleHash: hashText(JSON.stringify(oracle)), questionHash: hashText(request),

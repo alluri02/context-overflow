@@ -1,14 +1,13 @@
 import { parseArgs } from "node:util";
 import {
-  compareEvidenceSufficiencyV2,
   createPipelineFeatureSnapshot,
-  createSufficiencyV2Pair,
+  createScoringRepresentation,
   evaluateEvidenceGate,
   formatSufficiency,
   scoreDeveloperWorkflowEvidence,
+  selectScoringProfileV2Detailed,
 } from "@context-overflow/core";
 import type { EvidenceGate, IntakeOutput } from "@context-overflow/core";
-import { extractEvidence } from "@context-overflow/evidence";
 import { prepareContext } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { ingest } from "./ingest.js";
@@ -89,23 +88,6 @@ export async function askCommand(args: string[]): Promise<void> {
   });
 
   const originalText = intake.sources.map(({ artifact }) => artifact.content).join("\n");
-  const rawLedger = extractEvidence(intake);
-  const rawSnapshot = createPipelineFeatureSnapshot({
-    request: intake.request,
-    intent: intake.intent.intent,
-    intentStatus: intake.intent.status,
-    sources: intake.sources.map(({ artifact }) => artifact),
-    integrity: "unvalidated",
-    readiness: { status: "unvalidated", reasons: ["Raw intake is scored before preparation and integrity validation."] },
-    requestedAction: "durable-write",
-  });
-  const rawV2 = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
-    snapshot: rawSnapshot,
-    sources: intake.sources.map(({ artifact }) => artifact),
-    evidence: rawLedger.evidence,
-    warnings: [],
-  });
   const store = await FileSystemStore.open(values.store ?? ".context-overflow");
   const prepared = await prepareContext(intake, store);
   const gate = evaluateEvidenceGate({
@@ -121,28 +103,41 @@ export async function askCommand(args: string[]): Promise<void> {
     // absent cause is enforced rather than merely noted.
     requestedAction: "write",
   });
-  const preparedSnapshot = createPipelineFeatureSnapshot({
+  const scoringSnapshot = createPipelineFeatureSnapshot({
     request: intake.request,
     intent: intake.intent.intent,
     intentStatus: intake.intent.status,
     sources: intake.sources.map(({ artifact }) => artifact),
+    profileSelection: selectScoringProfileV2Detailed({
+      explicitProfile: null,
+      intent: intake.intent.intent,
+      intentStatus: intake.intent.status,
+      request: intake.request,
+      sourceTypes: intake.sources.map(({ artifact }) => artifact.type),
+    }),
     integrity: prepared.integrity,
     readiness: prepared.document.context.readiness,
     requestedAction: "durable-write",
-    parentSnapshotHash: rawV2.lineage.sourceSnapshotHash,
   });
-  const preparedV2 = scoreDeveloperWorkflowEvidence({
+  const sufficiencyV2 = scoreDeveloperWorkflowEvidence({
     phase: "prepared",
-    snapshot: preparedSnapshot,
+    snapshot: scoringSnapshot,
     sources: intake.sources.map(({ artifact }) => artifact),
     evidence: prepared.document.context.evidenceManifest,
     warnings: prepared.document.context.warnings,
+    representation: createScoringRepresentation({
+      payload: prepared.document.context.preparedText,
+      evidence: prepared.document.context.evidenceManifest,
+      visibleEvidenceIds: prepared.document.evidenceCoverage
+        .filter((coverage) => coverage.outputRange !== null)
+        .map((coverage) => coverage.evidenceId),
+      tokenChange: prepared.document.tokenChange,
+      transformations: prepared.document.context.transformations,
+      mappings: prepared.document.mappings,
+      restorations: prepared.root.schemaVersion === 2 ? prepared.root.restorations : [],
+      warnings: prepared.document.context.warnings,
+    }),
   });
-  const sufficiencyV2 = createSufficiencyV2Pair(
-    rawV2,
-    preparedV2,
-    compareEvidenceSufficiencyV2(rawV2, preparedV2),
-  );
 
   const before = prepared.document.tokenChange.before.count;
   const after = prepared.document.tokenChange.after.count;
@@ -174,7 +169,9 @@ export async function askCommand(args: string[]): Promise<void> {
 
   out.push(heading("2. Is the answer even in there?"));
   out.push(formatSufficiency(gate.sufficiency));
-  out.push(`Shadow v2 (non-enforcing): raw ${rawV2.composite.percent}% -> prepared ${preparedV2.composite.percent}% (${preparedV2.effectiveVerdict}).`);
+  out.push(sufficiencyV2.status === "scored"
+    ? `Shadow v2 prepared score (non-enforcing): ${sufficiencyV2.report.composite.percent}% (${sufficiencyV2.report.effectiveVerdict}).`
+    : `Shadow v2 prepared score unavailable: ${sufficiencyV2.reason}.`);
 
   if (blocked) {
     out.push(heading(values.autopilot === true ? "3. Autopilot: sending with caution" : "3. Not enough evidence to answer"));

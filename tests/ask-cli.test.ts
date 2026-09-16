@@ -94,22 +94,17 @@ test("v1 behavior freeze: ask gates on validated prepared evidence", async (cont
       sufficiency: { method: string };
     };
     sufficiencyV2: {
-      mode: string;
-      enforcementAuthority: string;
-      raw: { phase: string };
-      prepared: { phase: string } | null;
-      delta: { criteria: unknown[] } | null;
+      status: string;
+      report?: { phase: string; composite: { percent: number } };
     };
   };
   assert.equal(payload.gate.method, "evidence-gate-v1");
   assert.equal(payload.gate.inputs.integrity, "validated");
   assert.equal(payload.gate.inputs.readiness, "needs-evidence");
   assert.equal(payload.gate.sufficiency.method, "evidence-sufficiency-v1");
-  assert.equal(payload.sufficiencyV2.mode, "shadow");
-  assert.equal(payload.sufficiencyV2.enforcementAuthority, "v1");
-  assert.equal(payload.sufficiencyV2.raw.phase, "raw");
-  assert.equal(payload.sufficiencyV2.prepared?.phase, "prepared");
-  assert.equal(payload.sufficiencyV2.delta?.criteria.length, 10);
+  assert.equal(payload.sufficiencyV2.status, "scored");
+  assert.equal(payload.sufficiencyV2.report?.phase, "prepared");
+  assert.ok(Number.isInteger(payload.sufficiencyV2.report?.composite.percent));
 });
 
 test("ask reads a pasted log from stdin, which is how it is actually used", async (context) => {
