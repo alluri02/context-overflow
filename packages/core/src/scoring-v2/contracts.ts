@@ -1,6 +1,20 @@
 import { z } from "zod";
-import { EvidenceIdSchema } from "../contracts.js";
-import { DescriptionSchema, HashSchema, IdentifierSchema, SourceRangeSchema, hashText } from "../source.js";
+import {
+  ArtifactSchema,
+  ContextWarningSchema,
+  EvidenceIdSchema,
+  EvidenceSpanSchema,
+  IntentSchema,
+  ReadinessSchema,
+} from "../contracts.js";
+import {
+  DescriptionSchema,
+  HashSchema,
+  IdentifierSchema,
+  SourceRangeSchema,
+  hashText,
+  sliceSource,
+} from "../source.js";
 import { TokenChangeSchema } from "../tokenizer.js";
 
 export const SCORING_V2_METHOD = "developer-workflow-evidence-sufficiency-v2" as const;
@@ -11,7 +25,7 @@ export const SCORING_V2_LIMITS = Object.freeze({
   maxWarnings: 2048,
   maxFacts: 40,
   maxCriterionCitations: 8,
-  maxProvenance: 88,
+  maxProvenance: 152,
 });
 
 export const ScoringProfileSchema = z.enum([
@@ -72,6 +86,14 @@ export const PermilleSchema = z.number().int().min(0).max(1000);
 
 export const ScoringPhaseSchema = z.literal("prepared");
 export type ScoringPhase = z.infer<typeof ScoringPhaseSchema>;
+
+export const RequestedActionV2Schema = z.enum([
+  "read",
+  "ephemeral-write",
+  "durable-write",
+  "permission-data-expansion",
+]);
+export type RequestedActionV2 = z.infer<typeof RequestedActionV2Schema>;
 
 export const ProfileSelectionV2Schema = z.strictObject({
   profile: ScoringProfileSchema.nullable(),
@@ -194,14 +216,211 @@ export const ScoringTargetSchema = ScoringTargetDescriptorSchema.extend({
 });
 export type ScoringTarget = z.infer<typeof ScoringTargetSchema>;
 
-export const ValidationBindingSchema = z.strictObject({
+export const ValidationEvidenceSchema = z.strictObject({
   status: z.enum(["not-run", "passed", "failed", "unknown"]),
   boundTargetHash: HashSchema.nullable(),
   resultEvidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations),
   negativeTests: z.boolean(),
+});
+export type ValidationEvidence = z.infer<typeof ValidationEvidenceSchema>;
+
+export const ValidationBindingSchema = ValidationEvidenceSchema.extend({
   evidenceVisible: z.boolean(),
 });
 export type ValidationBinding = z.infer<typeof ValidationBindingSchema>;
+
+export const TrustedFeatureFactSchema = z.strictObject({
+  id: IdentifierSchema,
+  criterion: CriterionIdSchema,
+  level: z.number().int().min(1).max(4),
+  state: z.enum(["present", "missing", "unknown", "contradicted"]),
+  authority: z.enum(["pipeline-observed", "validated-attestation", "declared-task"]),
+  evidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations),
+  finding: DescriptionSchema,
+});
+export type TrustedFeatureFact = z.infer<typeof TrustedFeatureFactSchema>;
+
+export const SecurityFindingSchema = z.strictObject({
+  code: z.enum([
+    "wrong-target",
+    "unverifiable-provenance",
+    "required-evidence-lost",
+    "secret-sensitive",
+    "prompt-injection",
+    "decisive-contradiction",
+    "material-contradiction",
+    "protected-evidence-mutation",
+    "permission-data-expansion",
+  ]),
+  artifactId: IdentifierSchema.nullable(),
+  evidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations),
+  detail: DescriptionSchema,
+});
+export type SecurityFinding = z.infer<typeof SecurityFindingSchema>;
+
+export const TrustedFeatureSnapshotBodySchema = z.strictObject({
+  producer: z.literal("context-overflow-pipeline-v2"),
+  task: z.strictObject({
+    request: DescriptionSchema.nullable(),
+    intent: IntentSchema.nullable(),
+    intentStatus: z.enum(["inferred", "explicit", "ambiguous", "unknown"]),
+    profileSelection: ProfileSelectionV2Schema,
+    audience: DescriptionSchema.nullable(),
+    scope: DescriptionSchema.nullable(),
+    successCriteria: z.array(DescriptionSchema),
+  }),
+  target: ScoringTargetSchema,
+  validation: ValidationEvidenceSchema,
+  security: z.strictObject({
+    scanCompleted: z.boolean(),
+    sourceTrust: z.array(z.strictObject({
+      artifactId: IdentifierSchema,
+      trust: z.enum(["trusted-primary", "trusted-derived", "untrusted"]),
+    })).max(SCORING_V2_LIMITS.maxSources),
+    findings: z.array(SecurityFindingSchema).max(64),
+    permissionAnalysis: z.boolean(),
+    negativeTests: z.boolean(),
+  }),
+  continuity: z.strictObject({
+    repository: DescriptionSchema.nullable(),
+    ref: DescriptionSchema.nullable(),
+    worktree: DescriptionSchema.nullable(),
+    completed: z.array(DescriptionSchema),
+    remaining: z.array(DescriptionSchema),
+    changedFiles: z.array(DescriptionSchema),
+    decisions: z.array(DescriptionSchema),
+    blockers: z.array(DescriptionSchema),
+    nextSafeAction: DescriptionSchema.nullable(),
+    owner: DescriptionSchema.nullable(),
+    approval: DescriptionSchema.nullable(),
+  }),
+  integrity: z.enum(["validated", "unvalidated", "failed"]),
+  readiness: ReadinessSchema,
+  action: z.strictObject({
+    requested: RequestedActionV2Schema,
+    explicitlyAuthorized: z.boolean(),
+  }),
+  lineage: z.strictObject({
+    lineageId: HashSchema,
+  }),
+  facts: z.array(TrustedFeatureFactSchema).max(SCORING_V2_LIMITS.maxFacts),
+});
+
+export const TrustedFeatureSnapshotSchema = TrustedFeatureSnapshotBodySchema.extend({
+  snapshotHash: HashSchema,
+}).superRefine((snapshot, context) => {
+  const { snapshotHash, ...body } = snapshot;
+  if (snapshotHash !== hashScoringSpec(body)) {
+    context.addIssue({ code: "custom", path: ["snapshotHash"], message: "Trusted feature snapshot hash must bind its complete pipeline-owned body." });
+  }
+  const facts = snapshot.facts.map((fact) => `${fact.criterion}:${fact.level}`);
+  if (new Set(facts).size !== facts.length) {
+    context.addIssue({ code: "custom", path: ["facts"], message: "Each criterion level may have at most one normalized fact." });
+  }
+  if (snapshot.validation.status === "passed"
+    && (snapshot.validation.boundTargetHash === null || snapshot.validation.resultEvidenceIds.length === 0)) {
+    context.addIssue({ code: "custom", path: ["validation"], message: "Passed validation requires a target binding and at least one result evidence ID." });
+  }
+  snapshot.facts.forEach((fact, index) => {
+    if (fact.authority === "declared-task" && fact.criterion !== "I") {
+      context.addIssue({ code: "custom", path: ["facts", index, "authority"], message: "Declared task text may only establish intent and answerability." });
+    }
+    if (fact.authority === "pipeline-observed" && (fact.criterion === "P" || fact.criterion === "V" || fact.criterion === "T")) {
+      context.addIssue({ code: "custom", path: ["facts", index, "authority"], message: "Provenance, validation, and trust require validated attestations or dedicated pipeline fields." });
+    }
+    if (fact.authority === "validated-attestation" && fact.evidenceIds.length === 0) {
+      context.addIssue({ code: "custom", path: ["facts", index, "evidenceIds"], message: "Validated attestations require evidence IDs." });
+    }
+  });
+});
+export type TrustedFeatureSnapshot = z.infer<typeof TrustedFeatureSnapshotSchema>;
+
+export const PreparedReductionEvidenceSchema = z.strictObject({
+  payloadHash: HashSchema,
+  payloadUtf8Bytes: z.number().int().nonnegative(),
+  visibleEvidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxEvidence),
+  retrievableEvidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxEvidence),
+  tokenChange: TokenChangeSchema,
+  transformationCount: z.number().int().nonnegative(),
+  mappingCount: z.number().int().nonnegative(),
+  restorationCount: z.number().int().nonnegative(),
+  warningCount: z.number().int().nonnegative(),
+  transformationsHash: HashSchema,
+  mappingsHash: HashSchema,
+  restorationsHash: HashSchema,
+  warningsHash: HashSchema,
+});
+export type PreparedReductionEvidence = z.infer<typeof PreparedReductionEvidenceSchema>;
+
+export const PreparedScoringEnvelopeBodySchema = z.strictObject({
+  version: z.literal("prepared-scoring-envelope-v2"),
+  snapshot: TrustedFeatureSnapshotSchema,
+  representation: PreparedReductionEvidenceSchema,
+  sources: z.array(ArtifactSchema).min(1).max(SCORING_V2_LIMITS.maxSources),
+  evidence: z.array(EvidenceSpanSchema).max(SCORING_V2_LIMITS.maxEvidence),
+  warnings: z.array(ContextWarningSchema).max(SCORING_V2_LIMITS.maxWarnings),
+});
+
+export const PreparedScoringEnvelopeSchema = PreparedScoringEnvelopeBodySchema.extend({
+  envelopeHash: HashSchema,
+}).superRefine((input, context) => {
+  const { envelopeHash, ...body } = input;
+  if (envelopeHash !== hashScoringSpec(body)) {
+    context.addIssue({ code: "custom", path: ["envelopeHash"], message: "Prepared scoring envelope hash must bind the complete reduced package input." });
+  }
+  const sourceIds = input.sources.map((source) => source.id);
+  if (new Set(sourceIds).size !== sourceIds.length) {
+    context.addIssue({ code: "custom", path: ["sources"], message: "Source IDs must be unique." });
+  }
+  const evidenceIds = input.evidence.map((span) => span.id);
+  if (new Set(evidenceIds).size !== evidenceIds.length) {
+    context.addIssue({ code: "custom", path: ["evidence"], message: "Evidence IDs must be unique; duplicate occurrences cannot increase coverage." });
+  }
+  const suppliedEvidence = new Set(evidenceIds);
+  const retrievable = new Set(input.representation.retrievableEvidenceIds);
+  if (new Set(input.representation.visibleEvidenceIds).size !== input.representation.visibleEvidenceIds.length
+    || retrievable.size !== input.representation.retrievableEvidenceIds.length) {
+    context.addIssue({ code: "custom", path: ["representation"], message: "Representation evidence IDs must be unique." });
+  }
+  if (input.representation.visibleEvidenceIds.some((id) => !retrievable.has(id))
+    || input.representation.retrievableEvidenceIds.some((id) => !suppliedEvidence.has(id))) {
+    context.addIssue({ code: "custom", path: ["representation"], message: "Visible evidence must be retrievable and every represented ID must be supplied." });
+  }
+  const authorized = retrievable;
+  const cited = [
+    ...input.snapshot.validation.resultEvidenceIds,
+    ...input.snapshot.security.findings.flatMap((finding) => finding.evidenceIds),
+    ...input.snapshot.facts.flatMap((fact) => fact.evidenceIds),
+  ];
+  if (cited.some((id) => !authorized.has(id))) {
+    context.addIssue({ code: "custom", path: ["snapshot"], message: "Trusted facts and attestations may cite only evidence authorized by the reduced package." });
+  }
+  input.snapshot.facts.forEach((fact, index) => {
+    if (fact.authority === "pipeline-observed" && fact.state === "present" && fact.evidenceIds.length === 0) {
+      context.addIssue({ code: "custom", path: ["snapshot", "facts", index, "evidenceIds"], message: "Present pipeline-observed facts require evidence IDs." });
+    }
+  });
+  const byId = new Map(input.sources.map((source) => [source.id, source]));
+  input.evidence.forEach((span, index) => {
+    const source = byId.get(span.artifactId);
+    if (source === undefined) {
+      context.addIssue({ code: "custom", path: ["evidence", index, "artifactId"], message: "Evidence must identify a supplied source." });
+      return;
+    }
+    try {
+      if (sliceSource(source.content, span.range) !== span.content) {
+        context.addIssue({ code: "custom", path: ["evidence", index, "content"], message: "Evidence content must match the exact source range." });
+      }
+    } catch (error) {
+      context.addIssue({
+        code: "custom",
+        path: ["evidence", index, "range"],
+        message: error instanceof Error ? error.message : "Evidence range is invalid.",
+      });
+    }
+  });
+});
+export type PreparedScoringEnvelope = z.infer<typeof PreparedScoringEnvelopeSchema>;
 
 export const EvidenceProvenanceSchema = z.strictObject({
   evidenceId: EvidenceIdSchema,
@@ -376,14 +595,6 @@ export const EffectiveVerdictV2Schema = z.enum([
   "quarantined",
 ]);
 export type EffectiveVerdictV2 = z.infer<typeof EffectiveVerdictV2Schema>;
-
-export const RequestedActionV2Schema = z.enum([
-  "read",
-  "ephemeral-write",
-  "durable-write",
-  "permission-data-expansion",
-]);
-export type RequestedActionV2 = z.infer<typeof RequestedActionV2Schema>;
 
 export const ScoringCompositeSchema = z.strictObject({
   lowerPermille: PermilleSchema,
@@ -563,7 +774,7 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   profileVersion: DescriptionSchema,
   profileHash: HashSchema,
   target: ScoringTargetSchema,
-  featureSnapshotCanonical: z.string().min(2).max(256 * 1024),
+  featureSnapshot: TrustedFeatureSnapshotSchema,
   featureSnapshotHash: HashSchema,
   representation: ScoringRepresentationSchema,
   representationHash: HashSchema,
@@ -617,17 +828,18 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   if (report.profileSelection.profile !== report.profile || report.profileSelection.ambiguous) {
     context.addIssue({ code: "custom", path: ["profileSelection"], message: "Persisted profile selection must identify the scored profile." });
   }
-  if (report.featureSnapshotHash !== hashText(report.featureSnapshotCanonical)) {
-    context.addIssue({ code: "custom", path: ["featureSnapshotHash"], message: "Feature snapshot hash must bind its canonical serialized body." });
-  }
-  try {
-    const snapshot = JSON.parse(report.featureSnapshotCanonical) as { target?: unknown };
-    if (canonicalJson(snapshot) !== report.featureSnapshotCanonical
-      || canonicalJson(snapshot.target) !== canonicalJson(report.target)) {
-      context.addIssue({ code: "custom", path: ["featureSnapshotCanonical"], message: "Feature snapshot must be canonical and contain the reported target." });
-    }
-  } catch {
-    context.addIssue({ code: "custom", path: ["featureSnapshotCanonical"], message: "Feature snapshot must be canonical JSON." });
+  if (report.featureSnapshotHash !== report.featureSnapshot.snapshotHash
+    || canonicalJson(report.featureSnapshot.target) !== canonicalJson(report.target)
+    || canonicalJson(report.featureSnapshot.task.profileSelection) !== canonicalJson(report.profileSelection)
+    || report.featureSnapshot.validation.status !== report.validation.status
+    || report.featureSnapshot.validation.boundTargetHash !== report.validation.boundTargetHash
+    || canonicalJson(report.featureSnapshot.validation.resultEvidenceIds) !== canonicalJson(report.validation.resultEvidenceIds)
+    || report.featureSnapshot.validation.negativeTests !== report.validation.negativeTests
+    || report.featureSnapshot.action.requested !== report.requestedAction
+    || report.featureSnapshot.action.explicitlyAuthorized !== report.explicitlyAuthorized
+    || report.featureSnapshot.lineage.lineageId !== report.lineage.lineageId
+    || report.featureSnapshot.integrity === "unvalidated") {
+    context.addIssue({ code: "custom", path: ["featureSnapshot"], message: "Report fields must match a complete validated trusted feature snapshot." });
   }
   const provenanceIdsForValidation = new Set(report.provenance.map((entry) => entry.evidenceId));
   const expectedCurrentValidation = report.validation.status === "passed"
@@ -763,7 +975,7 @@ export const PreparedSufficiencyV2ResultSchema = z.union([
     status: z.literal("unavailable"),
     mode: z.literal("shadow"),
     enforcementAuthority: z.literal("v1"),
-    reason: z.enum(["explicit-profile-required", "validated-reduction-required"]),
+    reason: z.enum(["explicit-profile-required", "validated-reduction-required", "failed-integrity", "target-identity-required"]),
     profileSelection: ProfileSelectionV2Schema,
     targetHash: HashSchema,
     featureSnapshotHash: HashSchema,

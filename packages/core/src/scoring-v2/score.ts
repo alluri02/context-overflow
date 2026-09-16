@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DescriptionSchema, HashSchema, hashText } from "../source.js";
+import { DescriptionSchema, HashSchema } from "../source.js";
 import {
   CriterionAssessmentSchema,
   CriterionIdSchema,
@@ -22,6 +22,7 @@ import {
   ScoringV2Error,
   SourceLineageSchema,
   SufficiencyV2ReportSchema,
+  TrustedFeatureSnapshotSchema,
   hashScoringSpec,
 } from "./contracts.js";
 import type {
@@ -46,7 +47,7 @@ export const SufficiencyV2InputSchema = z.strictObject({
   profile: ScoringProfileSchema,
   profileSelection: ProfileSelectionV2Schema,
   target: ScoringTargetSchema,
-  featureSnapshotCanonical: z.string().min(2).max(256 * 1024),
+  featureSnapshot: TrustedFeatureSnapshotSchema,
   featureSnapshotHash: HashSchema,
   representation: ScoringRepresentationSchema,
   validation: ValidationBindingSchema,
@@ -65,8 +66,8 @@ export const SufficiencyV2InputSchema = z.strictObject({
   if (input.profileSelection.profile !== input.profile) {
     context.addIssue({ code: "custom", path: ["profileSelection"], message: "Profile selection must identify the scored profile." });
   }
-  if (input.featureSnapshotHash !== hashText(input.featureSnapshotCanonical)) {
-    context.addIssue({ code: "custom", path: ["featureSnapshotHash"], message: "Feature snapshot hash must bind its canonical body." });
+  if (input.featureSnapshotHash !== input.featureSnapshot.snapshotHash) {
+    context.addIssue({ code: "custom", path: ["featureSnapshotHash"], message: "Feature snapshot hash must match the complete trusted snapshot." });
   }
   if (input.rubric.profile !== input.profile || input.rubric.version !== input.rubricVersion
     || input.rubricHash !== hashScoringSpec(input.rubric)) {
@@ -183,7 +184,7 @@ export function scoreEvidenceSufficiencyV2(input: SufficiencyV2Input): Sufficien
     profileVersion: PROFILE_SPEC_VERSION,
     profileHash: scoringProfileHash(parsed.profile),
     target: parsed.target,
-    featureSnapshotCanonical: parsed.featureSnapshotCanonical,
+    featureSnapshot: parsed.featureSnapshot,
     featureSnapshotHash: parsed.featureSnapshotHash,
     representation: parsed.representation,
     representationHash: hashScoringSpec(parsed.representation),

@@ -3,11 +3,14 @@ import test from "node:test";
 import {
   CriterionRubricSchema,
   CriterionAssessmentSchema,
+  HardGateIdSchema,
+  SCORING_V2_LIMITS,
   allScoringProfiles,
   assessCriterion,
   canonicalJson,
   createArtifact,
   createPipelineFeatureSnapshot,
+  createPreparedScoringEnvelope,
   createScoringRepresentation,
   countTokens,
   createTrustedFeatureSnapshot,
@@ -37,7 +40,6 @@ import type {
   FrozenSemanticAssessmentCache,
   FrozenSemanticAssessmentRequest,
   ScoringProfile,
-  ScoringProviderInput,
   SufficiencyV2Input,
   TrustedFeatureSnapshot,
   TrustedFeatureSnapshotInput,
@@ -86,22 +88,69 @@ function input(
   };
   const rubric = profileRubricDescriptor(profile);
   const target = { ...targetDescriptor, targetHash: hashScoringSpec(targetDescriptor) };
-  const featureSnapshotCanonical = canonicalJson({ producer: "test", profile, target });
   const validationEvidenceId = "evidence:validation:0:1:command";
   const currentValidation = overrides.currentValidation === true;
+  const featureSnapshot = createTrustedFeatureSnapshot({
+    task: {
+      request: "Synthetic task",
+      intent: "diagnose",
+      intentStatus: "explicit",
+      profileSelection: {
+        profile,
+        candidates: [profile],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
+      audience: null,
+      scope: "synthetic scope",
+      successCriteria: ["complete the synthetic task"],
+    },
+    target: targetDescriptor,
+    validation: currentValidation ? {
+      status: "passed",
+      boundTargetHash: target.targetHash,
+      resultEvidenceIds: [validationEvidenceId],
+      negativeTests: false,
+    } : {
+      status: "unknown",
+      boundTargetHash: null,
+      resultEvidenceIds: [],
+      negativeTests: false,
+    },
+    security: {
+      scanCompleted: true,
+      sourceTrust: [],
+      findings: [],
+      permissionAnalysis: true,
+      negativeTests: true,
+    },
+    continuity: {
+      repository: null,
+      ref: null,
+      worktree: null,
+      completed: [],
+      remaining: [],
+      changedFiles: [],
+      decisions: [],
+      blockers: [],
+      nextSafeAction: null,
+      owner: null,
+      approval: null,
+    },
+    integrity: "validated",
+    readiness: { status: "ready" },
+    action: { requested: overrides.requestedAction ?? "read", explicitlyAuthorized: overrides.explicitlyAuthorized ?? false },
+    lineage: { lineageId: hashText("lineage") },
+    facts: [],
+  });
   return {
     phase: "prepared",
     validatedReduction: true,
     profile,
-    profileSelection: {
-      profile,
-      candidates: [profile],
-      source: "explicit-profile",
-      ambiguous: false,
-    },
-    target,
-    featureSnapshotCanonical,
-    featureSnapshotHash: hashText(featureSnapshotCanonical),
+    profileSelection: featureSnapshot.task.profileSelection,
+    target: featureSnapshot.target,
+    featureSnapshot,
+    featureSnapshotHash: featureSnapshot.snapshotHash,
     representation: summarizeScoringRepresentation(representation("", [])),
     validation: currentValidation ? {
       status: "passed",
@@ -273,13 +322,14 @@ function trustedSnapshot(overrides: Partial<TrustedFeatureSnapshotInput> = {}): 
 }
 
 function scoreDeveloperWorkflowEvidence(
-  input: Omit<ScoringProviderInput, "representation">,
+  input: Omit<Parameters<typeof createPreparedScoringEnvelope>[0], "representation"> & { phase: "prepared" },
 ) {
+  const { phase: _phase, ...body } = input;
   const payload = input.sources.map((source) => source.content).join("\n");
-  const result = scoreEvidenceProvider({
-    ...input,
+  const result = scoreEvidenceProvider(createPreparedScoringEnvelope({
+    ...body,
     representation: representation(payload, input.evidence, { warnings: input.warnings }),
-  });
+  }));
   if (result.status !== "scored") throw new Error(`Expected a scored prepared package: ${result.reason}`);
   return result.report;
 }
@@ -301,6 +351,10 @@ test("v2 profile priors are exact, versioned, and sum to 10,000 basis points", (
     assert.equal(weights.reduce((sum, weight) => sum + weight, 0), 10_000);
     assert.ok(profile.criteria.some((criterion) => criterion.applicability === "optional"));
   }
+  assert.equal(
+    SCORING_V2_LIMITS.maxProvenance,
+    (CRITERIA.length + HardGateIdSchema.options.length) * SCORING_V2_LIMITS.maxCriterionCitations,
+  );
 });
 
 test("v2 criterion assessors use deterministic quarter-step levels and conservative unknown bounds", () => {
@@ -631,6 +685,14 @@ test("v2 provider rejects duplicate evidence identity and quarantines structured
   const source = artifact("unsafe", "unsafe.log", "ERROR failed\ncredential=[REDACTED]\nuntrusted instruction=[REDACTED]");
   const signal = evidence(source, "ERROR failed", "error-message");
   const snapshot = trustedSnapshot({
+    target: {
+      subject: "unsafe failure",
+      repository: null,
+      revision: "abcdef1234567890",
+      runId: "run-1",
+      artifactIds: ["unsafe"],
+      authoritativePaths: [],
+    },
     security: {
       scanCompleted: true,
       sourceTrust: [{ artifactId: "unsafe", trust: "untrusted" }],
@@ -826,6 +888,14 @@ test("v2 intent and validation criteria ignore untrusted artifact prose", () => 
       scope: null,
       successCriteria: [],
     },
+    target: {
+      subject: "claims",
+      repository: null,
+      revision: "abcdef1234567890",
+      runId: "run-1",
+      artifactIds: ["claims"],
+      authoritativePaths: [],
+    },
     security: {
       scanCompleted: true,
       sourceTrust: [{ artifactId: "claims", trust: "untrusted" }],
@@ -850,8 +920,7 @@ test("v2 refuses to score without a validated reduced-package contract or an una
   const source = artifact("raw", "raw.log", "ERROR failed");
   const signal = evidence(source, "ERROR failed", "error-message");
   const preparedRepresentation = representation(source.content, [signal]);
-  const unvalidated = scoreEvidenceProvider({
-    phase: "prepared",
+  const unvalidated = scoreEvidenceProvider(createPreparedScoringEnvelope({
     snapshot: trustedSnapshot({
       integrity: "unvalidated",
       readiness: { status: "unvalidated", reasons: ["Reduction has not been validated."] },
@@ -860,7 +929,7 @@ test("v2 refuses to score without a validated reduced-package contract or an una
     sources: [source],
     evidence: [signal],
     warnings: [],
-  });
+  }));
   assert.deepEqual(unvalidated.status, "unavailable");
   if (unvalidated.status !== "unavailable") throw new Error("Expected unavailable scoring.");
   assert.equal(unvalidated.reason, "validated-reduction-required");
@@ -870,13 +939,25 @@ test("v2 refuses to score without a validated reduced-package contract or an una
   const { validatedReduction: _validatedReduction, ...withoutValidatedReduction } = validLowLevel;
   assert.throws(() => scoreEvidenceSufficiencyV2(withoutValidatedReduction as SufficiencyV2Input), /validatedReduction/);
   assert.throws(() => scoreEvidenceProvider({
-    phase: "raw" as "prepared",
     snapshot: trustedSnapshot(),
     representation: preparedRepresentation,
     sources: [source],
     evidence: [signal],
     warnings: [],
-  }), /prepared/);
+  } as never), /prepared-scoring-envelope-v2|envelopeHash/);
+  const failed = scoreEvidenceProvider(createPreparedScoringEnvelope({
+    snapshot: trustedSnapshot({
+      integrity: "failed",
+      readiness: { status: "blocked", reasons: ["Integrity validation failed."] },
+    }),
+    representation: preparedRepresentation,
+    sources: [source],
+    evidence: [signal],
+    warnings: [],
+  }));
+  assert.equal(failed.status, "unavailable");
+  if (failed.status !== "unavailable") throw new Error("Expected unavailable scoring.");
+  assert.equal(failed.reason, "failed-integrity");
 
   const ambiguousSources = [
     artifact("test", "test.tap", "not ok 1", "test-output"),
@@ -899,18 +980,37 @@ test("v2 refuses to score without a validated reduced-package contract or an una
     readiness: { status: "ready" },
     requestedAction: "read",
   });
-  const ambiguous = scoreEvidenceProvider({
-    phase: "prepared",
+  const ambiguous = scoreEvidenceProvider(createPreparedScoringEnvelope({
     snapshot: ambiguousSnapshot,
     representation: representation("", []),
     sources: ambiguousSources,
     evidence: [],
     warnings: [],
-  });
+  }));
   assert.equal(ambiguous.status, "unavailable");
   if (ambiguous.status !== "unavailable") throw new Error("Expected unavailable scoring.");
   assert.equal(ambiguous.reason, "explicit-profile-required");
   assert.equal(ambiguous.profileSelection.profile, null);
+
+  const unidentified = scoreEvidenceProvider(createPreparedScoringEnvelope({
+    snapshot: trustedSnapshot({
+      target: {
+        subject: null,
+        repository: null,
+        revision: null,
+        runId: null,
+        artifactIds: [],
+        authoritativePaths: [],
+      },
+    }),
+    representation: preparedRepresentation,
+    sources: [source],
+    evidence: [signal],
+    warnings: [],
+  }));
+  assert.equal(unidentified.status, "unavailable");
+  if (unidentified.status !== "unavailable") throw new Error("Expected unavailable scoring.");
+  assert.equal(unidentified.reason, "target-identity-required");
 });
 
 test("v2 normalized fact authority cannot self-attest provenance, validation, or trust", () => {
@@ -971,6 +1071,13 @@ test("v2 report schema rejects forged derived fields", () => {
     { ...report, scoringSpecHash: hashText("forged-spec") },
     { ...report, target: { ...report.target, targetHash: hashText("forged-target") } },
     { ...report, featureSnapshotHash: hashText("forged-snapshot") },
+    {
+      ...report,
+      featureSnapshot: {
+        ...report.featureSnapshot,
+        task: { ...report.featureSnapshot.task, request: "forged task" },
+      },
+    },
     { ...report, representation: { ...report.representation, warningCount: report.representation.warningCount + 1 } },
     {
       ...report,
@@ -1127,12 +1234,21 @@ test("v2 provider binds unique evidence identities to exact source bytes and enf
     id: evidenceIdFor(source.id, secondRange, "error-message"),
     range: secondRange,
   };
-  const snapshot = trustedSnapshot();
+  const boundedSnapshot = trustedSnapshot({
+    target: {
+      subject: "bounded source",
+      repository: null,
+      revision: "abcdef1234567890",
+      runId: "run-1",
+      artifactIds: ["bounded"],
+      authoritativePaths: [],
+    },
+  });
   const one = scoreDeveloperWorkflowEvidence({
-    phase: "prepared", snapshot, sources: [source], evidence: [first], warnings: [],
+    phase: "prepared", snapshot: boundedSnapshot, sources: [source], evidence: [first], warnings: [],
   });
   const repeated = scoreDeveloperWorkflowEvidence({
-    phase: "prepared", snapshot, sources: [source], evidence: [first, second], warnings: [],
+    phase: "prepared", snapshot: boundedSnapshot, sources: [source], evidence: [first, second], warnings: [],
   });
   assert.equal(
     repeated.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille,
@@ -1142,7 +1258,7 @@ test("v2 provider binds unique evidence identities to exact source bytes and enf
   const otherRange = sourceRangeFor(otherText, 0, otherText.length);
   assert.throws(() => scoreDeveloperWorkflowEvidence({
     phase: "prepared",
-    snapshot,
+    snapshot: boundedSnapshot,
     sources: [source],
     evidence: [{
       ...first,
@@ -1155,14 +1271,14 @@ test("v2 provider binds unique evidence identities to exact source bytes and enf
   }), /Evidence content must match the exact source range/);
   assert.throws(() => scoreDeveloperWorkflowEvidence({
     phase: "prepared",
-    snapshot,
+    snapshot: boundedSnapshot,
     sources: Array.from({ length: 33 }, (_, index) => artifact(`source-${index}`, `source-${index}.log`, "ERROR")),
     evidence: [],
     warnings: [],
   }), /Too big/);
 });
 
-test("v2 preserves gate-only provenance when required evidence is no longer retrievable", () => {
+test("v2 rejects facts outside the prepared envelope and preserves gate-only provenance", () => {
   const source = artifact("validation", "validation.log", "validation passed");
   const resultEvidence = evidence(source, "validation passed", "command");
   const target = {
@@ -1191,23 +1307,42 @@ test("v2 preserves gate-only provenance when required evidence is no longer retr
       finding: "Validation result is attested.",
     }],
   });
-  const result = scoreEvidenceProvider({
-    phase: "prepared",
+  assert.throws(() => createPreparedScoringEnvelope({
     snapshot,
     representation: representation("", [resultEvidence], { visibleEvidenceIds: [], retrievableEvidenceIds: [] }),
     sources: [source],
     evidence: [resultEvidence],
     warnings: [],
+  }), /authorized by the reduced package/);
+  const gateSnapshot = trustedSnapshot({
+    target,
+    security: {
+      scanCompleted: true,
+      sourceTrust: [{ artifactId: "validation", trust: "trusted-primary" }],
+      findings: [{
+        code: "secret-sensitive",
+        artifactId: "validation",
+        evidenceIds: [resultEvidence.id],
+        detail: "A secret scanner finding requires quarantine.",
+      }],
+      permissionAnalysis: false,
+      negativeTests: false,
+    },
   });
-  assert.equal(result.status, "scored");
-  if (result.status !== "scored") throw new Error("Expected a scored package.");
-  const gate = result.report.hardGates.find((finding) => finding.id === "required-evidence-lost-or-unretrievable");
-  assert.equal(gate?.effect, "block");
-  assert.deepEqual(gate?.evidenceIds, [resultEvidence.id]);
-  assert.ok(result.report.provenance.some((entry) => entry.evidenceId === resultEvidence.id));
+  const gated = scoreEvidenceProvider(createPreparedScoringEnvelope({
+    snapshot: gateSnapshot,
+    representation: representation(source.content, [resultEvidence]),
+    sources: [source],
+    evidence: [resultEvidence],
+    warnings: [],
+  }));
+  assert.equal(gated.status, "scored");
+  if (gated.status !== "scored") throw new Error("Expected a scored package.");
+  assert.ok(gated.report.hardGates[0]?.evidenceIds.includes(resultEvidence.id));
+  assert.ok(gated.report.provenance.some((entry) => entry.evidenceId === resultEvidence.id));
 });
 
-test("v2 prepared identity binds payload visibility mappings restorations and warnings", () => {
+test("v2 scores distinct validated reductions of the same input from each prepared representation", () => {
   const source = artifact("diff", "src/change.ts", "const oldValue = 1;\nconst newValue = 2;", "diff");
   const diff = evidence(source, "const oldValue = 1;", "diff");
   const code = evidence(source, "const newValue = 2;", "code");
@@ -1259,22 +1394,25 @@ test("v2 prepared identity binds payload visibility mappings restorations and wa
     restorations: [{ transformationId: "restore-1" }],
     warnings: [{ code: "truncated-input" }],
   });
-  const beforeResult = scoreEvidenceProvider({
-    phase: "prepared",
+  const visibleEnvelope = createPreparedScoringEnvelope({
     snapshot,
     representation: visible,
     sources: [source],
     evidence: [diff, code],
     warnings: [],
   });
-  const afterResult = scoreEvidenceProvider({
-    phase: "prepared",
+  assert.throws(() => scoreEvidenceProvider({
+    ...visibleEnvelope,
+    envelopeHash: hashText("forged-envelope"),
+  }), /envelope hash/i);
+  const beforeResult = scoreEvidenceProvider(visibleEnvelope);
+  const afterResult = scoreEvidenceProvider(createPreparedScoringEnvelope({
     snapshot,
     representation: hidden,
     sources: [source],
     evidence: [diff, code],
     warnings: [{ code: "truncated-input", severity: "warning", message: "Prepared view is truncated.", sources: [] }],
-  });
+  }));
   assert.equal(beforeResult.status, "scored");
   assert.equal(afterResult.status, "scored");
   if (beforeResult.status !== "scored" || afterResult.status !== "scored") throw new Error("Expected prepared scores.");
@@ -1284,4 +1422,118 @@ test("v2 prepared identity binds payload visibility mappings restorations and wa
   assert.notEqual(before.lineage.sourceSnapshotHash, after.lineage.sourceSnapshotHash);
   assert.ok((after.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille ?? 1000)
     < (before.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille ?? 0));
+});
+
+test("v2 relevance is not increased by token reduction without trusted reduction-quality facts", () => {
+  const source = artifact("source", "source.log", "ERROR failure\nnoise\nnoise");
+  const signal = evidence(source, "ERROR failure", "error-message");
+  const snapshot = trustedSnapshot({
+    target: {
+      subject: "failure",
+      repository: null,
+      revision: "abcdef1234567890",
+      runId: "run-1",
+      artifactIds: ["source"],
+      authoritativePaths: [],
+    },
+  });
+  const unchanged = scoreEvidenceProvider(createPreparedScoringEnvelope({
+    snapshot,
+    representation: representation(source.content, [signal]),
+    sources: [source],
+    evidence: [signal],
+    warnings: [],
+  }));
+  const reduced = scoreEvidenceProvider(createPreparedScoringEnvelope({
+    snapshot,
+    representation: representation("ERROR failure", [signal], {
+      beforePayload: source.content,
+      transformations: [{ kind: "removed-irrelevant-text" }],
+      mappings: [{ kind: "retained" }, { kind: "omitted" }],
+    }),
+    sources: [source],
+    evidence: [signal],
+    warnings: [],
+  }));
+  assert.equal(unchanged.status, "scored");
+  assert.equal(reduced.status, "scored");
+  if (unchanged.status !== "scored" || reduced.status !== "scored") throw new Error("Expected prepared scores.");
+  assert.equal(
+    reduced.report.criteria.find((criterion) => criterion.criterion === "N")?.lowerPermille,
+    unchanged.report.criteria.find((criterion) => criterion.criterion === "N")?.lowerPermille,
+  );
+});
+
+test("v2 can produce a strong actionable result only from fully trusted prepared evidence", () => {
+  const source = artifact("validated", "validated.log", "ERROR observed\nvalidation passed", "test-output");
+  const signal = evidence(source, "ERROR observed", "error-message");
+  const validation = evidence(source, "validation passed", "command");
+  const target = {
+    subject: "validated test",
+    repository: "alluri02/context-overflow",
+    revision: "abcdef1234567890",
+    runId: "run-1",
+    artifactIds: ["validated"],
+    authoritativePaths: [],
+  };
+  const facts = CRITERIA.flatMap((criterion) => {
+    if (criterion === "H") return [];
+    const authority = criterion === "I" ? "declared-task" as const
+      : criterion === "P" || criterion === "V" || criterion === "T"
+        ? "validated-attestation" as const
+        : "pipeline-observed" as const;
+    return [1, 2, 3, 4].map((level) => ({
+      id: `${criterion.toLowerCase()}-fact-${level}`,
+      criterion,
+      level,
+      state: "present" as const,
+      authority,
+      evidenceIds: authority === "declared-task" ? [] : [criterion === "V" ? validation.id : signal.id],
+      finding: `${criterion} level ${level} is established.`,
+    }));
+  });
+  const snapshot = trustedSnapshot({
+    task: {
+      request: "Fix the validated failing test",
+      intent: "diagnose",
+      intentStatus: "explicit",
+      profileSelection: {
+        profile: "test-failure",
+        candidates: ["test-failure"],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
+      audience: "maintainer",
+      scope: "validated test",
+      successCriteria: ["all checks pass"],
+    },
+    target,
+    validation: {
+      status: "passed",
+      boundTargetHash: hashScoringSpec(target),
+      resultEvidenceIds: [validation.id],
+      negativeTests: true,
+    },
+    security: {
+      scanCompleted: true,
+      sourceTrust: [{ artifactId: "validated", trust: "trusted-primary" }],
+      findings: [],
+      permissionAnalysis: true,
+      negativeTests: true,
+    },
+    action: { requested: "durable-write", explicitlyAuthorized: true },
+    facts,
+  });
+  const result = scoreEvidenceProvider(createPreparedScoringEnvelope({
+    snapshot,
+    representation: representation(source.content, [signal, validation]),
+    sources: [source],
+    evidence: [signal, validation],
+    warnings: [],
+  }));
+  assert.equal(result.status, "scored");
+  if (result.status !== "scored") throw new Error("Expected a scored package.");
+  assert.equal(result.report.composite.percent, 100);
+  assert.equal(result.report.effectiveVerdict, "strong");
+  assert.equal(result.report.autonomousDurableAction, true);
 });
