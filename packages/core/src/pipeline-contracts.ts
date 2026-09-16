@@ -7,6 +7,7 @@ import {
   EvidenceContractSchema,
   ClassifierVersionSchema,
   PipelineClassificationEnvelopeSchema,
+  type PipelineClassificationEnvelope,
   TaskBindingSchema,
   WorkflowClassificationSchema,
   WorkflowSourceBindingSchema,
@@ -220,6 +221,7 @@ export type NoiseResult = z.infer<typeof NoiseResultSchema>;
 export const OptimizationResultSchema = z.strictObject({
   classification: WorkflowClassificationSchema,
   evidenceContract: EvidenceContractSchema.nullable(),
+  classificationEnvelope: PipelineClassificationEnvelopeSchema.optional(),
   originalAnalysis: OriginalAnalysisSchema,
   noise: NoiseResultSchema,
   gapEvaluations: z.array(CqEvaluationSchema).max(2),
@@ -230,6 +232,26 @@ export const OptimizationResultSchema = z.strictObject({
 }).superRefine((result, context) => {
   if (result.classification.status === "classified" && result.evidenceContract === null) {
     context.addIssue({ code: "custom", path: ["evidenceContract"], message: "Classified workflows require an evidence contract." });
+  }
+  const envelope = result.classificationEnvelope;
+  if (envelope !== undefined) {
+    const analysisSources = result.originalAnalysis.sources.map(({ sourceId, hash }) => ({ id: sourceId, hash }));
+    if (envelope.binary.inputBinding.taskHash !== result.originalAnalysis.task.hash
+      || JSON.stringify(envelope.binary.inputBinding.sourceBindings) !== JSON.stringify(analysisSources)) {
+      context.addIssue({
+        code: "custom",
+        path: ["classificationEnvelope"],
+        message: "Optimization classification envelope must bind to the original analysis.",
+      });
+    }
+    if (result.originalAnalysis.routing !== undefined
+      && envelope.routing.kind !== result.originalAnalysis.routing) {
+      context.addIssue({
+        code: "custom",
+        path: ["classificationEnvelope", "routing", "kind"],
+        message: "Optimization classification envelope routing must match original analysis.",
+      });
+    }
   }
   if (result.orderedStageOutcomes.join("|") !== "classify|analyze|optimize-noise|optimize-gap|optimize-conflict") {
     context.addIssue({ code: "custom", path: ["orderedStageOutcomes"], message: "Optimization stages must be recorded in canonical order." });
@@ -246,6 +268,7 @@ export interface OptimizationInput {
   readonly evidenceContract: z.infer<typeof EvidenceContractSchema> | null;
   readonly intake: z.infer<typeof IntakeOutputSchema>;
   readonly originalAnalysis: OriginalAnalysis;
+  readonly classificationEnvelope?: PipelineClassificationEnvelope;
 }
 
 export interface ProtectionInput {

@@ -7,12 +7,14 @@ import {
   type Finding,
   type NoiseResult,
   type OriginalAnalysis,
+  type PipelineClassificationEnvelope,
   SourceReferenceSchema,
 } from "@context-overflow/core";
 
 export interface ConflictInput {
   readonly originalAnalysis: OriginalAnalysis;
   readonly noise: NoiseResult;
+  readonly classificationEnvelope?: PipelineClassificationEnvelope;
 }
 
 export interface ConflictObservation {

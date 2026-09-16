@@ -8,12 +8,14 @@ import {
   type Finding,
   type NoiseResult,
   type OriginalAnalysis,
+  type PipelineClassificationEnvelope,
 } from "@context-overflow/core";
 
 export interface GapInput {
   readonly originalAnalysis: OriginalAnalysis;
   readonly noise: NoiseResult;
   readonly evidenceContract?: EvidenceContract | null;
+  readonly classificationEnvelope?: PipelineClassificationEnvelope;
 }
 
 export interface GapResult {

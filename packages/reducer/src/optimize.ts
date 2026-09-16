@@ -2,12 +2,17 @@ import {
   CompressionMetadataSchema,
   CqEvaluationSchema,
   NoiseResultSchema,
+  FindingSchema,
+  OriginalAnalysisSchema,
+  OptimizationResultSchema,
+  PipelineClassificationEnvelopeSchema,
   hashText,
   type CqEvaluation,
   type NoiseResult,
   type OptimizationInput,
   type OptimizationResult,
   type OriginalAnalysis,
+  type PipelineClassificationEnvelope,
   type PreparedContext,
   type Tokenizer,
   type ExplicitSourceScope,
@@ -18,6 +23,13 @@ import type { ContentStore } from "@context-overflow/retrieval";
 import { buildPlan } from "./plan.js";
 import { persistReductionPlan } from "./pipeline.js";
 import { createPipelinePreparationRoot } from "./records.js";
+import {
+  evaluateConflict,
+  evaluateDeterministicConflict,
+  type ConflictResult,
+  type DeterministicConflictResult,
+} from "./conflict.js";
+import { evaluateGap, type GapResult } from "./gap.js";
 
 /**
  * The full optimizer remains a future composition boundary. S3a exposes the
@@ -32,6 +44,144 @@ export interface NoiseInput extends OptimizationInput {
   readonly store: ContentStore;
   readonly tokenizer?: Tokenizer;
   readonly scope?: ExplicitSourceScope;
+}
+
+export interface OptimizationCompositionInput extends NoiseInput {
+  /**
+   * The binary classifier payload is optional only for compatibility with the
+   * existing normalized workflow fixture. When present, it is validated and
+   * never converted into a fabricated multi-label classification.
+   */
+}
+
+export interface OptimizationStageAdapters {
+  readonly noise: (input: NoiseInput) => Promise<NoiseResult>;
+  readonly gap: (input: {
+    readonly originalAnalysis: OriginalAnalysis;
+    readonly noise: NoiseResult;
+    readonly evidenceContract?: OptimizationInput["evidenceContract"];
+    readonly classificationEnvelope?: PipelineClassificationEnvelope;
+  }) => GapResult | Promise<GapResult>;
+  readonly conflict: (input: {
+    readonly originalAnalysis: OriginalAnalysis;
+    readonly noise: NoiseResult;
+    readonly classificationEnvelope?: PipelineClassificationEnvelope;
+  }) => ConflictResult | Promise<ConflictResult>;
+  readonly legacyConflict: (input: {
+    readonly originalAnalysis: OriginalAnalysis;
+    readonly noise: NoiseResult;
+    readonly classificationEnvelope?: PipelineClassificationEnvelope;
+  }) => DeterministicConflictResult | Promise<DeterministicConflictResult>;
+}
+
+export interface OptimizationOptions {
+  readonly signal?: AbortSignal;
+  readonly stages?: Partial<OptimizationStageAdapters>;
+}
+
+const defaultOptimizationStages: OptimizationStageAdapters = {
+  noise: prepareNoise,
+  gap: evaluateGap,
+  conflict: evaluateConflict,
+  legacyConflict: evaluateDeterministicConflict,
+};
+
+function optimizationAbortError(): Error {
+  const error = new Error("Optimization was cancelled.");
+  error.name = "AbortError";
+  return error;
+}
+
+function throwIfCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw optimizationAbortError();
+}
+
+function assertNoiseIdentity(expected: NoiseResult, actual: NoiseResult, stage: string): void {
+  if (actual !== expected || JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${stage} stage mutated the Noise result.`);
+  }
+}
+
+function validateGapResult(result: GapResult): GapResult {
+  if (!result || typeof result !== "object") throw new TypeError("Gap stage returned a malformed result.");
+  if (!NoiseResultSchema.safeParse(result.noise).success) {
+    throw new TypeError("Gap stage returned a malformed Noise result.");
+  }
+  if (!Array.isArray(result.observations)) throw new TypeError("Gap stage returned malformed observations.");
+  const gapEvaluations = CqEvaluationSchema.array().length(2).parse(result.gapEvaluations);
+  if (gapEvaluations.some(({ category }) => category !== "gap")) {
+    throw new TypeError("Gap stage returned a non-gap evaluation.");
+  }
+  const gapFindings = FindingSchema.array().parse(result.gapFindings);
+  if (gapFindings.some(({ category, detectorId }) => category !== "gap" || (detectorId !== "CQ-03" && detectorId !== "CQ-06"))) {
+    throw new TypeError("Gap stage returned a malformed finding.");
+  }
+  return { ...result, gapEvaluations: [gapEvaluations[0]!, gapEvaluations[1]!], gapFindings };
+}
+
+function validateConflictResult(result: ConflictResult): ConflictResult {
+  if (!result || typeof result !== "object") throw new TypeError("Conflict stage returned a malformed result.");
+  if (!NoiseResultSchema.safeParse(result.noise).success) {
+    throw new TypeError("Conflict stage returned a malformed Noise result.");
+  }
+  if (!Array.isArray(result.observations)) throw new TypeError("Conflict stage returned malformed observations.");
+  const conflictEvaluations = CqEvaluationSchema.array().length(1).parse(result.conflictEvaluations);
+  if (conflictEvaluations[0]?.detectorId !== "CQ-07" || conflictEvaluations[0].category !== "conflict") {
+    throw new TypeError("Conflict stage returned a non-CQ-07 evaluation.");
+  }
+  const conflictFindings = FindingSchema.array().parse(result.conflictFindings);
+  if (conflictFindings.some(({ category, detectorId }) => category !== "conflict" || detectorId !== "CQ-07")) {
+    throw new TypeError("Conflict stage returned a malformed finding.");
+  }
+  return { ...result, conflictEvaluations: [conflictEvaluations[0]!], conflictFindings };
+}
+
+function validateLegacyConflictResult(result: DeterministicConflictResult): DeterministicConflictResult {
+  if (!result || typeof result !== "object") throw new TypeError("Legacy conflict stage returned a malformed result.");
+  if (!NoiseResultSchema.safeParse(result.noise).success) {
+    throw new TypeError("Legacy conflict stage returned a malformed Noise result.");
+  }
+  if (!Array.isArray(result.declarations)) throw new TypeError("Legacy conflict stage returned malformed declarations.");
+  const conflictEvaluations = CqEvaluationSchema.array().length(1).parse(result.conflictEvaluations);
+  if (conflictEvaluations[0]?.detectorId !== "legacy-conflict" || conflictEvaluations[0].category !== "conflict") {
+    throw new TypeError("Legacy conflict stage returned a malformed evaluation.");
+  }
+  const conflictFindings = FindingSchema.array().parse(result.conflictFindings);
+  if (conflictFindings.some(({ category, detectorId }) => category !== "conflict" || detectorId !== "legacy-conflict")) {
+    throw new TypeError("Legacy conflict stage returned a malformed finding.");
+  }
+  return { ...result, conflictEvaluations: [conflictEvaluations[0]!], conflictFindings };
+}
+
+function validateClassificationEnvelope(
+  input: OptimizationCompositionInput,
+): void {
+  const envelope = input.classificationEnvelope;
+  if (envelope === undefined) return;
+  const parsed = PipelineClassificationEnvelopeSchema.parse(envelope);
+  const expectedTaskHash = input.intake.request === null ? null : hashText(input.intake.request);
+  const expectedSources = input.intake.sources.map(({ artifact }) => ({ id: artifact.id, hash: artifact.hash }));
+  if (parsed.binary.inputBinding.taskHash !== expectedTaskHash
+    || JSON.stringify(parsed.binary.inputBinding.sourceBindings) !== JSON.stringify(expectedSources)
+    || parsed.binary.inputBinding.taskHash !== input.originalAnalysis.task.hash
+    || JSON.stringify(parsed.binary.inputBinding.sourceBindings.map(({ id, hash }) => ({ sourceId: id, hash })))
+      !== JSON.stringify(input.originalAnalysis.sources)) {
+    throw new Error("Binary classification envelope is not bound to the original intake and analysis.");
+  }
+}
+
+export function canonicalEvaluations(result: OptimizationResult): readonly CqEvaluation[] {
+  const evaluations = [
+    ...result.noise.cqEvaluations.filter(({ category }) => category === "noise"),
+    ...result.gapEvaluations,
+    ...result.conflictEvaluations,
+  ];
+  const expected = ["CQ-01", "CQ-02", "CQ-04", "CQ-05", "CQ-03", "CQ-06", "CQ-07", "legacy-conflict"];
+  if (evaluations.length !== expected.length
+    || evaluations.some(({ detectorId }, index) => detectorId !== expected[index])) {
+    throw new Error("Optimization result does not contain exactly one canonical evaluation per detector.");
+  }
+  return evaluations;
 }
 
 type Transformation = PreparedContext["context"]["transformations"][number];
@@ -265,3 +415,71 @@ export async function prepareNoise(input: NoiseInput): Promise<NoiseResult> {
 }
 
 export const optimizeNoise = prepareNoise;
+
+export async function optimizePipeline(
+  input: OptimizationCompositionInput,
+  options: OptimizationOptions = {},
+): Promise<OptimizationResult> {
+  const signal = options.signal;
+  const stages = { ...defaultOptimizationStages, ...options.stages };
+  OriginalAnalysisSchema.parse(input.originalAnalysis);
+  validateClassificationEnvelope(input);
+  throwIfCancelled(signal);
+
+  const noise = NoiseResultSchema.parse(await stages.noise(input));
+  throwIfCancelled(signal);
+
+  const gap = validateGapResult(await stages.gap({
+    originalAnalysis: input.originalAnalysis,
+    noise,
+    evidenceContract: input.evidenceContract,
+    ...(input.classificationEnvelope === undefined ? {} : { classificationEnvelope: input.classificationEnvelope }),
+  }));
+  assertNoiseIdentity(noise, gap.noise, "Gap");
+  throwIfCancelled(signal);
+
+  const conflict = validateConflictResult(await stages.conflict({
+    originalAnalysis: input.originalAnalysis,
+    noise,
+    ...(input.classificationEnvelope === undefined ? {} : { classificationEnvelope: input.classificationEnvelope }),
+  }));
+  assertNoiseIdentity(noise, conflict.noise, "Conflict");
+  throwIfCancelled(signal);
+
+  const legacyConflict = validateLegacyConflictResult(await stages.legacyConflict({
+    originalAnalysis: input.originalAnalysis,
+    noise,
+    ...(input.classificationEnvelope === undefined ? {} : { classificationEnvelope: input.classificationEnvelope }),
+  }));
+  assertNoiseIdentity(noise, legacyConflict.noise, "Legacy conflict");
+  throwIfCancelled(signal);
+
+  const result = OptimizationResultSchema.parse({
+    classification: input.classification,
+    evidenceContract: input.evidenceContract,
+    ...(input.classificationEnvelope === undefined ? {} : { classificationEnvelope: input.classificationEnvelope }),
+    originalAnalysis: input.originalAnalysis,
+    noise,
+    gapEvaluations: gap.gapEvaluations,
+    gapFindings: gap.gapFindings,
+    conflictEvaluations: [
+      ...conflict.conflictEvaluations,
+      ...legacyConflict.conflictEvaluations,
+    ],
+    conflictFindings: [
+      ...conflict.conflictFindings,
+      ...legacyConflict.conflictFindings,
+    ],
+    orderedStageOutcomes: [
+      "classify",
+      "analyze",
+      "optimize-noise",
+      "optimize-gap",
+      "optimize-conflict",
+    ],
+  });
+  canonicalEvaluations(result);
+  return result;
+}
+
+export const optimize = optimizePipeline;

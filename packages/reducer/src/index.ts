@@ -8,8 +8,20 @@ export {
   loadPreparedContext, retrieveContent, restoreOmission, reprepareContext, persistReductionPlan,
 } from "./pipeline.js";
 export type { PreparationMigrationResult, RetrievalTarget, ValidatedPreparation } from "./pipeline.js";
-export { optimizeNoise, prepareNoise } from "./optimize.js";
-export type { NoiseInput, OptimizationWorker } from "./optimize.js";
+export {
+  optimize,
+  optimizeNoise,
+  optimizePipeline,
+  prepareNoise,
+  canonicalEvaluations,
+} from "./optimize.js";
+export type {
+  NoiseInput,
+  OptimizationWorker,
+  OptimizationCompositionInput,
+  OptimizationOptions,
+  OptimizationStageAdapters,
+} from "./optimize.js";
 export {
   evaluateConflict,
   evaluateDeterministicConflict,
