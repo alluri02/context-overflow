@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import {
   createPipelineFeatureSnapshot,
+  createPreparedScoringEnvelope,
   createScoringRepresentation,
   evaluateEvidenceGate,
   formatSufficiency,
@@ -119,8 +120,7 @@ export async function askCommand(args: string[]): Promise<void> {
     readiness: prepared.document.context.readiness,
     requestedAction: "durable-write",
   });
-  const sufficiencyV2 = scoreDeveloperWorkflowEvidence({
-    phase: "prepared",
+  const sufficiencyV2 = scoreDeveloperWorkflowEvidence(createPreparedScoringEnvelope({
     snapshot: scoringSnapshot,
     sources: intake.sources.map(({ artifact }) => artifact),
     evidence: prepared.document.context.evidenceManifest,
@@ -137,7 +137,7 @@ export async function askCommand(args: string[]): Promise<void> {
       restorations: prepared.root.schemaVersion === 2 ? prepared.root.restorations : [],
       warnings: prepared.document.context.warnings,
     }),
-  });
+  }));
 
   const before = prepared.document.tokenChange.before.count;
   const after = prepared.document.tokenChange.after.count;

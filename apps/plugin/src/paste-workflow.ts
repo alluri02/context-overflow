@@ -44,7 +44,7 @@ const SummarySchema = z.strictObject({
     }),
     z.strictObject({
       status: z.literal("unavailable"),
-      reason: z.enum(["explicit-profile-required", "validated-reduction-required"]),
+      reason: z.enum(["explicit-profile-required", "validated-reduction-required", "failed-integrity", "target-identity-required"]),
     }),
   ]).nullable().default(null),
   decision: z.enum(["proceed", "gather-more-evidence"]),

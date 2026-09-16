@@ -79,7 +79,7 @@ const V2ReceiptProjectionSchema = z.discriminatedUnion("status", [
     status: z.literal("unavailable"),
     mode: z.literal("shadow"),
     enforcementAuthority: z.literal("v1"),
-    reason: z.enum(["explicit-profile-required", "validated-reduction-required", "legacy-artifact"]),
+    reason: z.enum(["explicit-profile-required", "validated-reduction-required", "failed-integrity", "target-identity-required", "legacy-artifact"]),
   }),
   z.strictObject({
     status: z.literal("scored"),

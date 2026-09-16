@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
-  countTokens, createPipelineFeatureSnapshot, createScoringRepresentation, evaluateEvidenceGate,
+  countTokens, createPipelineFeatureSnapshot, createPreparedScoringEnvelope, createScoringRepresentation, evaluateEvidenceGate,
   hashBytes, hashText, scoreDeveloperWorkflowEvidence, selectScoringProfileV2Detailed, utf8EstimateTokenizer,
 } from "@context-overflow/core";
 import type { ScoringProfile } from "@context-overflow/core";
@@ -201,8 +201,7 @@ export async function prepareFixture(fixture: SyntheticFixture, store: ContentSt
     requestedAction: "read",
     target: scoringTarget,
   });
-  const sufficiencyV2 = scoreDeveloperWorkflowEvidence({
-    phase: "prepared",
+  const sufficiencyV2 = scoreDeveloperWorkflowEvidence(createPreparedScoringEnvelope({
     snapshot: preparedSnapshot,
     sources: intake.sources.map(({ artifact }) => artifact),
     evidence: document.context.evidenceManifest,
@@ -219,7 +218,7 @@ export async function prepareFixture(fixture: SyntheticFixture, store: ContentSt
       restorations: root.schemaVersion === 2 ? root.restorations : [],
       warnings: document.context.warnings,
     }),
-  });
+  }));
   const report = FixtureReportSchema.parse({
     id: fixture.id, version: FIXTURE_VERSION, family: fixture.family, dataKind: "independently-authored-synthetic",
     fixtureHash, oracleHash: hashText(JSON.stringify(oracle)), questionHash: hashText(request),

@@ -1,5 +1,6 @@
 import {
   createPipelineFeatureSnapshot,
+  createPreparedScoringEnvelope,
   createScoringRepresentation,
   createSourceIndex,
   evaluateEvidenceGate,
@@ -88,8 +89,7 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
     readiness: document.context.readiness,
     requestedAction: "read",
   });
-  const sufficiencyV2 = scoreDeveloperWorkflowEvidence({
-    phase: "prepared",
+  const sufficiencyV2 = scoreDeveloperWorkflowEvidence(createPreparedScoringEnvelope({
     snapshot: preparedSnapshot,
     sources: root.intake.sources.map(({ artifact }) => artifact),
     evidence: document.context.evidenceManifest,
@@ -106,7 +106,7 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
       restorations: root.schemaVersion === 2 ? root.restorations : [],
       warnings: document.context.warnings,
     }),
-  });
+  }));
   return {
     kind: "local-context-receipt", schemaVersion: 1, binding: review.binding,
     status: review.state.status, decision: review.state.decision,

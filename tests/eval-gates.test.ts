@@ -46,9 +46,15 @@ test("all independently authored synthetic families pass exact gates with full f
     assert.equal(fixture.original.contextTokens.tokenizer.method, "estimate");
     assert.equal(fixture.original.contextTokens.count, Math.ceil(fixture.original.utf8Bytes / 4));
     assert.equal(fixture.prepared.contextTokens.count, Math.ceil(fixture.prepared.utf8Bytes / 4));
-    assert.equal(fixture.sufficiencyV2?.status, "scored");
-    if (fixture.sufficiencyV2?.status !== "scored") throw new Error("Expected a prepared v2 score.");
-    assert.equal(fixture.sufficiencyV2.report.phase, "prepared");
+    if (fixture.id === "tampered-package") {
+      assert.equal(fixture.sufficiencyV2?.status, "unavailable");
+      if (fixture.sufficiencyV2?.status !== "unavailable") throw new Error("Expected failed-integrity result.");
+      assert.equal(fixture.sufficiencyV2.reason, "failed-integrity");
+    } else {
+      assert.equal(fixture.sufficiencyV2?.status, "scored");
+      if (fixture.sufficiencyV2?.status !== "scored") throw new Error("Expected a prepared v2 score.");
+      assert.equal(fixture.sufficiencyV2.report.phase, "prepared");
+    }
   }
   const guards = report.fixtures.filter((fixture) => fixture.family === "guard");
   assert.equal(guards.length, 4);
