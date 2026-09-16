@@ -38,11 +38,15 @@ test("legacy root dispatch remains v1 while explicit v4 policy changes identity"
   const legacy = createPreparationRoot(intake);
   const v4a = createPipelinePreparationRoot(intake, classification(intake, "unit-test-failure"));
   const v4b = createPipelinePreparationRoot(intake, classification(intake, "ci-failure"));
+  const binaryClassification = { ...classification(intake, "unit-test-failure"), classifierVersion: "binary-workflow-rules-v1" as const };
+  const v4Binary = createPipelinePreparationRoot(intake, binaryClassification);
   assert.equal(legacy.schemaVersion, 1);
   assert.equal(PreparationRootSchema.parse(legacy).schemaVersion, 1);
   assert.equal(v4a.schemaVersion, 4);
   assert.notEqual(caseHandleFor(v4a), caseHandleFor(v4b));
   assert.equal(v4a.policy.reductionPolicy.version, "v1");
+  assert.equal(v4a.policy.classifierVersion, "workflow-rules-v1");
+  assert.equal(v4Binary.policy.classifierVersion, "binary-workflow-rules-v1");
 });
 
 test("legacy review envelopes remain readable and v2 pipeline metadata is explicit", () => {

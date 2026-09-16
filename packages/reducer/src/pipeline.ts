@@ -2,7 +2,10 @@ import {
   DEFAULT_REDUCTION_OPTIONS, EvidenceIdSchema, PREPARATION_LIMITS, PreparationRootSchema,
   RetrievalHandleSchema, hashBytes, utf8EstimateTokenizer,
 } from "@context-overflow/core";
-import type { IntakeOutput, PreparationRoot, PreparedContext, ReductionOptions, Tokenizer, WorkflowClassification } from "@context-overflow/core";
+import type {
+  ExplicitSourceScope, IntakeOutput, PreparationRoot, PreparedContext, ReductionOptions, Tokenizer,
+  WorkflowClassification,
+} from "@context-overflow/core";
 import type { ContentStore } from "@context-overflow/retrieval";
 import { IntegrityError } from "./errors.js";
 import { buildPlan, planReduction } from "./plan.js";
@@ -63,8 +66,9 @@ export async function preparePipelineContext(
   store: ContentStore,
   options: ReductionOptions = DEFAULT_REDUCTION_OPTIONS,
   tokenizer: Tokenizer = utf8EstimateTokenizer,
+  scope?: ExplicitSourceScope,
 ): Promise<ValidatedPreparation> {
-  const plan = buildPlan(createPipelinePreparationRoot(intake, classification, options, tokenizer), tokenizer);
+  const plan = buildPlan(createPipelinePreparationRoot(intake, classification, options, tokenizer, scope), tokenizer);
   return persistReductionPlan(plan, store, tokenizer);
 }
 
@@ -85,6 +89,7 @@ export async function migrateToPipelinePreparation(
     store,
     options ?? current.root.options,
     tokenizer,
+    current.root.schemaVersion === 3 ? current.root.scope : undefined,
   );
   return { status: "migrated", previousCaseHandle: expectedCaseHandle, preparation, oldReviewInvalidated: true };
 }

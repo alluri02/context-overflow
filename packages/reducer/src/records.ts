@@ -12,7 +12,9 @@ import {
   sourceLines,
   utf8EstimateTokenizer,
 } from "@context-overflow/core";
-import type { IntakeOutput, PreparationRoot, ReductionOptions, Tokenizer, WorkflowClassification } from "@context-overflow/core";
+import type {
+  ExplicitSourceScope, IntakeOutput, PreparationRoot, ReductionOptions, Tokenizer, WorkflowClassification,
+} from "@context-overflow/core";
 import { classifyArtifact, classifyIntent } from "@context-overflow/classifiers";
 import { IntegrityError, PreparationLimitError } from "./errors.js";
 
@@ -183,6 +185,7 @@ export function createPipelinePreparationRoot(
   classification: WorkflowClassification,
   options: ReductionOptions = DEFAULT_REDUCTION_OPTIONS,
   tokenizer: Tokenizer = utf8EstimateTokenizer,
+  scope?: ExplicitSourceScope,
 ): Extract<PreparationRoot, { schemaVersion: 4 }> {
   const task = intake.request === null
     ? { presence: "absent" as const, hash: null }
@@ -194,13 +197,14 @@ export function createPipelinePreparationRoot(
     options,
     tokenizer: tokenizer.descriptor,
     policy: {
-      classifierVersion: "workflow-rules-v1",
+      classifierVersion: classification.classifierVersion,
       analysisVersion: "analysis-v1",
       reductionPolicy: { id: "reversible", version: "v1" },
     },
     task,
     classification,
     evidenceContract: classification.status === "classified" ? classification.evidenceContract : null,
+    ...(scope === undefined ? {} : { scope }),
   }) as Extract<PreparationRoot, { schemaVersion: 4 }>;
   checkRoot(root, tokenizer);
   encodeRecord(root, PREPARATION_LIMITS.maxRootBytes);

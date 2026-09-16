@@ -5,6 +5,7 @@ import { SufficiencyReportSchema } from "./sufficiency.js";
 import { TokenChangeSchema, TokenCountSchema } from "./tokenizer.js";
 import {
   EvidenceContractSchema,
+  ClassifierVersionSchema,
   PipelineClassificationEnvelopeSchema,
   TaskBindingSchema,
   WorkflowClassificationSchema,
@@ -22,7 +23,7 @@ const BoundedReasonSchema = IdentifierSchema.max(96);
 
 export const PipelineSchemaVersionSchema = z.literal(1);
 export const PipelinePolicyIdentitySchema = z.strictObject({
-  classifierVersion: z.enum(["workflow-rules-v1", "binary-workflow-rules-v1"]),
+  classifierVersion: ClassifierVersionSchema,
   analysisVersion: z.literal("analysis-v1"),
   reductionPolicy: z.strictObject({ id: z.literal("reversible"), version: z.literal("v1") }),
   protectionVersion: z.literal("passthrough-v1"),

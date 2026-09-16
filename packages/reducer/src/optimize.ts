@@ -10,6 +10,7 @@ import {
   type OriginalAnalysis,
   type PreparedContext,
   type Tokenizer,
+  type ExplicitSourceScope,
   utf8EstimateTokenizer,
   SourceError,
 } from "@context-overflow/core";
@@ -30,6 +31,7 @@ export interface OptimizationWorker {
 export interface NoiseInput extends OptimizationInput {
   readonly store: ContentStore;
   readonly tokenizer?: Tokenizer;
+  readonly scope?: ExplicitSourceScope;
 }
 
 type Transformation = PreparedContext["context"]["transformations"][number];
@@ -82,6 +84,7 @@ function rangesOverlap(left: { artifactId: string; range: { utf16: { start: numb
 function makeEvaluations(
   transformations: readonly Transformation[],
   analysis: OriginalAnalysis,
+  hasExplicitScope: boolean,
 ): CqEvaluation[] {
   const reductions = transformations.filter((record) => record.operation !== "restore");
   const cq04 = reductions.filter((record) => operationCategory(record.operation) === "CQ-04");
@@ -162,7 +165,13 @@ function makeEvaluations(
       cq04.length > 0 ? ["applied"] : unsafeRepetitions.length > 0 ? ["unsafe-protected-evidence"] : ["no-applicable-operation"],
       cq04.map((record) => record.id),
     ),
-    makeEvaluation("CQ-05", "noise", cq05.length > 0 ? "detected" : "not-applicable", cq05.length > 0 ? ["applied"] : ["deferred-s3d"], cq05.map((record) => record.id)),
+    makeEvaluation(
+      "CQ-05",
+      "noise",
+      cq05.length > 0 ? "detected" : "not-applicable",
+      cq05.length > 0 ? ["applied"] : [hasExplicitScope ? "no-scope-omission" : "no-explicit-scope"],
+      cq05.map((record) => record.id),
+    ),
     makeEvaluation("CQ-03", "gap", "not-evaluated", ["deferred-s4a"]),
     makeEvaluation("CQ-06", "gap", "not-evaluated", ["deferred-s4a"]),
     makeEvaluation("CQ-07", "conflict", "not-evaluated", ["deferred-s5a"]),
@@ -171,13 +180,11 @@ function makeEvaluations(
 }
 
 function createCompressionMetadata(
-  input: NoiseInput,
   originalText: string,
   document: PreparedContext,
   analysis: OriginalAnalysis,
+  root: Extract<import("@context-overflow/core").PreparationRoot, { schemaVersion: 4 }>,
 ): import("@context-overflow/core").CompressionMetadata {
-  const tokenizer = input.tokenizer ?? utf8EstimateTokenizer;
-  const root = createPipelinePreparationRoot(input.intake, input.classification, undefined, tokenizer);
   const transformations = document.context.transformations.filter((record) => record.operation !== "restore");
   const mappings = new Map(document.mappings
     .filter((mapping): mapping is Extract<typeof mapping, { kind: "omitted" }> => mapping.kind === "omitted")
@@ -232,7 +239,7 @@ function createCompressionMetadata(
 
 export async function prepareNoise(input: NoiseInput): Promise<NoiseResult> {
   const tokenizer = input.tokenizer ?? utf8EstimateTokenizer;
-  const root = createPipelinePreparationRoot(input.intake, input.classification, undefined, tokenizer);
+  const root = createPipelinePreparationRoot(input.intake, input.classification, undefined, tokenizer, input.scope);
   const expectedSources = root.intake.sources.map(({ artifact }) => ({ sourceId: artifact.id, hash: artifact.hash }));
   if (input.originalAnalysis.task.hash !== root.task.hash
     || input.originalAnalysis.task.presence !== root.task.presence
@@ -252,8 +259,8 @@ export async function prepareNoise(input: NoiseInput): Promise<NoiseResult> {
     },
     preparedContext: preparation.document,
     reducedTextHash: hashText(preparation.document.context.preparedText),
-    cqEvaluations: makeEvaluations(preparation.document.context.transformations, input.originalAnalysis),
-    compression: createCompressionMetadata(input, plan.originalText, preparation.document, input.originalAnalysis),
+    cqEvaluations: makeEvaluations(preparation.document.context.transformations, input.originalAnalysis, root.scope !== undefined),
+    compression: createCompressionMetadata(plan.originalText, preparation.document, input.originalAnalysis, root),
   });
 }
 

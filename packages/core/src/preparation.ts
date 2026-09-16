@@ -8,7 +8,9 @@ import {
 import { EVIDENCE_LIMITS, ExtractionInputSchema } from "./evidence.js";
 import { HashSchema, IdentifierSchema, SourceRangeSchema, createSourceIndex, hashText } from "./source.js";
 import { TokenChangeSchema, TokenizerDescriptorSchema } from "./tokenizer.js";
-import { EvidenceContractSchema, TaskBindingSchema, WorkflowClassificationSchema } from "./workflow-contracts.js";
+import {
+  ClassifierVersionSchema, EvidenceContractSchema, TaskBindingSchema, WorkflowClassificationSchema,
+} from "./workflow-contracts.js";
 
 export const PREPARATION_LIMITS = Object.freeze({
   maxLines: 262_144,
@@ -66,6 +68,7 @@ export const ExplicitSourceScopeSchema = z.strictObject({
   kind: z.literal("explicit-source-range"),
   ranges: z.array(ScopedRangeSchema).min(1).max(PREPARATION_LIMITS.maxMappings),
 });
+export type ExplicitSourceScope = z.infer<typeof ExplicitSourceScopeSchema>;
 
 const ScopedPreparationRootSchema = z.strictObject({
   schemaVersion: z.literal(3),
@@ -78,7 +81,7 @@ const ScopedPreparationRootSchema = z.strictObject({
 });
 
 export const PipelinePreparationPolicySchema = z.strictObject({
-  classifierVersion: z.literal("workflow-rules-v1"),
+  classifierVersion: ClassifierVersionSchema,
   analysisVersion: z.literal("analysis-v1"),
   reductionPolicy: z.strictObject({ id: z.literal("reversible"), version: z.literal("v1") }),
 });
@@ -117,14 +120,18 @@ export const PreparationRootSchema = z.discriminatedUnion("schemaVersion", [
   ScopedPreparationRootSchema,
   PipelinePreparationRootSchema,
 ]).superRefine((root, context) => {
-  if (root.schemaVersion !== 3) {
+  if (root.schemaVersion !== 3 && (root.schemaVersion !== 4 || root.scope === undefined)) {
+    return;
+  }
+  const scope = root.scope;
+  if (scope === undefined) {
     return;
   }
   const sources = new Map(root.intake.sources.map(({ artifact }) => [artifact.id, createSourceIndex(artifact.content)]));
   let previousArtifactId = "";
   let previousEnd = 0;
   let hasSelectedRange = false;
-  for (const [position, scopedRange] of root.scope.ranges.entries()) {
+  for (const [position, scopedRange] of scope.ranges.entries()) {
     const path: (string | number)[] = ["scope", "ranges", position];
     const source = sources.get(scopedRange.artifactId);
     if (source === undefined) {

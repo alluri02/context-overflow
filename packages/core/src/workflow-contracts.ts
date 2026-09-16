@@ -12,6 +12,8 @@ export const WorkflowKindSchema = z.enum(["unit-test-failure", "ci-failure", "ru
 export type WorkflowKind = z.infer<typeof WorkflowKindSchema>;
 export const CLASSIFIER_SCHEMA_VERSION = 1 as const;
 export const CLASSIFIER_VERSION = "workflow-rules-v1" as const;
+export const ClassifierVersionSchema = z.enum(["workflow-rules-v1", "binary-workflow-rules-v1"]);
+export type ClassifierVersion = z.infer<typeof ClassifierVersionSchema>;
 
 export const WorkflowSourceBindingSchema = z.strictObject({ sourceId: IdentifierSchema, hash: HashSchema });
 export type WorkflowSourceBinding = z.infer<typeof WorkflowSourceBindingSchema>;
@@ -56,7 +58,7 @@ export const EvidenceContractSchema = z.strictObject({
 export type EvidenceContract = z.infer<typeof EvidenceContractSchema>;
 
 const ClassificationBase = {
-  schemaVersion: z.literal(CLASSIFIER_SCHEMA_VERSION), classifierVersion: z.literal(CLASSIFIER_VERSION),
+  schemaVersion: z.literal(CLASSIFIER_SCHEMA_VERSION), classifierVersion: ClassifierVersionSchema,
   task: TaskBindingSchema, taskHash: HashSchema.nullable(),
   sourceBindings: z.array(WorkflowSourceBindingSchema).max(32),
   candidates: z.array(WorkflowKindSchema).max(3),
