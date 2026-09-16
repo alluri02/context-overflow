@@ -10,3 +10,5 @@ export {
 export type { PreparationMigrationResult, RetrievalTarget, ValidatedPreparation } from "./pipeline.js";
 export { optimizeNoise, prepareNoise } from "./optimize.js";
 export type { NoiseInput, OptimizationWorker } from "./optimize.js";
+export { evaluateGap, optimizeGap } from "./gap.js";
+export type { GapInput, GapResult } from "./gap.js";

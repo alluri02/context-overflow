@@ -102,7 +102,16 @@ export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAn
     };
   });
   const failures = diagnostics.flatMap(({ failures: sourceFailures }) => sourceFailures.map(({ failureId, sourceId }) => ({ failureId, sourceId })));
-  const citations = ledger.evidence.map((span) => ({ artifactId: span.artifactId, range: span.range }));
+  const citations = [
+    ...ledger.evidence.map((span) => ({ artifactId: span.artifactId, range: span.range })),
+    ...intake.sources.map(({ artifact }) => ({
+      artifactId: artifact.id,
+      range: {
+        utf16: { start: 0, end: artifact.content.length },
+        utf8: { start: 0, end: Buffer.byteLength(artifact.content, "utf8") },
+      },
+    })),
+  ];
   const scopes = intake.sources.map(({ artifact }) => ({
     sourceId: artifact.id,
     sourceHash: artifact.hash,
