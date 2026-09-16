@@ -1030,10 +1030,11 @@ F0 Baseline and fixture specification [implemented/reviewed local history]
 After F1:
   C1 -> C2 -> C3 -> C4       binary classifier adoption [implemented/reviewed]
   S1 -> S2 -> S3a -> S3b -> S3c -> S3d -> S4a -> S5a [implemented/reviewed]
-  S4b                          upcoming/unaccepted CQ-06
+  S4b                          implemented/reviewed CQ-06
   S5b                          implemented/reviewed
-  P1                           upcoming; F1 compile-only seam
-  V1                           upcoming; F1 compile-only seam
+  S6                           implemented/reviewed; composes Noise/Gap/Conflict
+  P1                           implemented/reviewed; passthrough-v1 placeholder
+  V1                           implemented/reviewed; passthrough-v1 placeholder
   I1                           upcoming; fakes/contract seams only
   I2                           later integration/input work
 
@@ -1066,9 +1067,10 @@ fake classifier, fake successful verifier, or fake optimizer in a real host.
 
 Do not merge unrelated main changes, source-wrapper history, or future signal
 expansion while these checkpoints are in progress. The current local history
-has reviewed F0-F2, binary classifier adoption, S1, S2, S3a-S3d, S4a, and
-S5a. S5b is implemented/reviewed; S4b is upcoming/unaccepted. Complete
-S4b/CQ-06, then implement S6's ordered Optimize composition.
+has reviewed F0-F2, binary classifier adoption, S1, S2, S3a-S3d, S4a, S5a,
+S5b, S4b, S6, P1, and V1. The independent signals/placeholder workstream is
+complete; only the I (integration), E (end-to-end), and R (release)
+packets remain.
 
 ## 7. Shared contracts to freeze before parallel implementation
 
@@ -1657,26 +1659,47 @@ Subpackets such as S3a and S3b have separate gates for this reason.
 
 ### 9.0 Current packet state and dependency order
 
-Local feature history records F0-F2, binary classifier adoption, S1, S2,
-S3a-S3d, S4a, and S5a-S5b as implemented/reviewed. S4b remains
-upcoming/unaccepted. The remaining signals dependency is explicit:
+Local feature history records F0-F2, binary classifier adoption (C1-C4), S1,
+S2, S3a-S3d, S4a, S4b, S5a, S5b, S6, P1, and V1 as implemented/reviewed. The
+independent classifier and signals/placeholder workstreams are complete:
 
 ```text
-complete S4b / CQ-06
-  -> implement S6 ordered Optimize composition
-  -> later I3/I4/E integration
+S4b / CQ-06 [done]
+  -> S6 ordered Optimize composition [done]
+  -> P1 / V1 identity placeholders [done]
+  -> I1-I4c / E1-E3 / R1 integration remain
 ```
 
-S6 consumes the binary classifier output and `PipelineClassificationEnvelope`;
-it must pass original analysis plus that envelope through Noise, Gap, and
-Conflict and preserve every observation. It must not be written as a consumer
-of only the retained F1 three-workflow classifier. S4b uses binary routing and
-evidence facts while retaining the richer F1 contract only for compatibility
-or future refinement.
+S6 consumes the binary classifier output and `PipelineClassificationEnvelope`
+(`packages\reducer\src\optimize.ts`'s `optimizePipeline`); it passes original
+analysis plus that envelope through Noise, Gap, and Conflict and preserves
+every observation, with identity checks, DI stage overrides, and cancellation
+at each boundary. It does not consume only the retained F1 three-workflow
+classifier. S4b uses binary routing and evidence facts while retaining the
+richer F1 contract only for compatibility or future refinement. P1
+(`packages\review\src\stages\protect.ts`) and V1
+(`packages\review\src\stages\verify.ts`) are honest `passthrough-v1`/
+`not-implemented` placeholders; neither claims real protection or verification.
 
 The current classifier's source citations are still coarse whole-source ranges.
 Exact source-range citation is an explicit follow-up limitation and is not part
 of the completed local implementation status.
+
+**Known contract gap blocking a clean I1 (not yet resolved by any merged
+commit):** `packages\review\src\pipeline-ports.ts`'s `WorkflowClassifierPort.
+classify()` still returns the retained F1 `WorkflowClassification`
+(discriminated `classified|ambiguous|unsupported`), not
+`BinaryWorkflowClassification`, even though section 7.8 already specifies the
+binary return type. Separately, `OptimizationInput`/`AssessmentBodySchema` in
+`packages\core\src\pipeline-contracts.ts` still require a legacy-shaped
+`classification: WorkflowClassification` field unconditionally, while
+`classificationEnvelope` (the active binary payload) is only optional. No
+production adapter from `BinaryWorkflowClassification` to the legacy shape
+exists anywhere in `packages\`; only test fixtures (for example
+`tests\pipeline-optimize.test.ts`) hand-construct a fake `status: "classified"`
+value to satisfy the type. I1 must resolve this — see its packet section for
+the two candidate resolutions — before the real application coordinator can
+call Optimize/Protect/Verify with the real classifier's output.
 
 ### 9.1 Command discipline
 
@@ -2150,8 +2173,7 @@ node --test tests\pipeline-gap-completeness.test.ts tests\completeness.test.ts t
 
 ### S4b - Make CQ-06 consume binary routing plus evidence facts
 
-**Current status:** upcoming/unaccepted. Do not infer completion from the
-classifier or from the unsolicited worktree changes.
+**Current status:** implemented/reviewed in local feature history.
 
 **Owner:** S. **Depends on:** S4a.
 
@@ -2183,7 +2205,8 @@ node --test tests\pipeline-gap-missing-facts.test.ts tests\missing-facts.test.ts
 **Current status:** implemented/reviewed in local feature history.
 
 **Owner:** S. **Depends on:** S4a in the reviewed local history. S4b/CQ-06
-is a separate upcoming acceptance and must be completed before S6.
+is implemented/reviewed and was completed before S6, per the required
+dependency order.
 
 Steps:
 
@@ -2209,7 +2232,8 @@ node --test tests\pipeline-conflict-freshness.test.ts tests\signals.test.ts test
 ### S5b - Adapt deterministic contradictions and protect both sides
 
 **Current status:** implemented/reviewed in local feature history. S4b/CQ-06
-remains upcoming/unaccepted and must be completed before S6 composition starts.
+was completed first and S6 composition has since started/finished, per the
+required dependency order.
 
 **Owner:** S. **Depends on:** S5a.
 
@@ -2238,9 +2262,11 @@ node --test tests\pipeline-conflict-declarations.test.ts tests\pipeline-noise-di
 
 ### S6 - Compose the ordered Optimize stage and finish the independent signals gate
 
-**Current status:** not complete. Dependency order is S5b, then S4b/CQ-06,
-then S6. S6 must consume the binary classifier/envelope input and cannot
-assume the old F1 three-workflow classifier.
+**Current status:** implemented/reviewed in local feature history
+(`packages\reducer\src\optimize.ts`'s `optimizePipeline`). S4b/CQ-06 was
+completed first, per the required dependency order. S6 consumes the binary
+classifier/envelope input and does not assume the old F1 three-workflow
+classifier.
 
 **Owner:** S. **Depends on:** S5b.
 
@@ -2282,9 +2308,10 @@ classifier implementation or edit the canvas to make its tests pass.
 
 ### P1 - Implement the explicit Protect identity stage
 
-**Current status:** upcoming/not complete. The current tree has only the F1
-compile-only type seam; no implemented/reviewed Protect identity stage exists.
-Real protection remains future work.
+**Current status:** implemented/reviewed in local feature history
+(`packages\review\src\stages\protect.ts`). Real protection remains future
+work; this stage is an honest `passthrough-v1`/`not-implemented` placeholder
+only.
 
 **Owner:** P. **Depends on:** F1 only.
 
@@ -2311,9 +2338,10 @@ node --test tests\pipeline-protect.test.ts tests\pipeline-contracts.test.ts test
 
 ### V1 - Implement Verify identity and the legacy-score compatibility seam
 
-**Current status:** upcoming/not complete. The current tree has only the F1
-compile-only type seam; no implemented/reviewed Verify identity stage exists.
-Real verification remains future work.
+**Current status:** implemented/reviewed in local feature history
+(`packages\review\src\stages\verify.ts` and `legacy-score.ts`). Real
+verification remains future work; this stage is an honest
+`passthrough-v1`/`not-implemented`/`not-evaluated` placeholder only.
 
 **Owner:** V for the placeholder; I for the score adapter.
 **Depends on:** F1 only.
@@ -2353,8 +2381,36 @@ node --test tests\pipeline-verify.test.ts tests\pipeline-legacy-score.test.ts te
 
 ### I1 - Implement the shared application coordinator using only test fakes first
 
-**Current status:** upcoming/not complete. Only fakes and contract seams exist;
-the real application coordinator is not implemented.
+**Current status:** upcoming/not complete. `context-pipeline.ts` is still only
+the F1 compile-only type seam (`ContextPipelineAssessment = PipelineAssessment`);
+no real application coordinator exists yet.
+
+**Known contract gap to resolve before/while implementing this packet:**
+`packages\review\src\pipeline-ports.ts`'s `WorkflowClassifierPort.classify()`
+still returns the retained F1 `WorkflowClassification` (discriminated
+`classified|ambiguous|unsupported`), not `BinaryWorkflowClassification`, even
+though section 7.8 already specifies the binary return type for this port.
+Separately, `OptimizationInput`/`AssessmentBodySchema` in
+`packages\core\src\pipeline-contracts.ts` still require a legacy-shaped
+`classification: WorkflowClassification` field unconditionally, while
+`classificationEnvelope` (the active binary payload) is only optional. No
+production adapter from `BinaryWorkflowClassification` to the legacy shape
+exists anywhere in `packages\`; only test fixtures (for example
+`tests\pipeline-optimize.test.ts`) hand-construct a fake `status: "classified"`
+value to satisfy the type checker. Before this packet can call
+Optimize/Protect/Verify with the real classifier's output, pick and implement
+one of:
+
+  (a) add a real binary-to-legacy classification adapter so the field stays
+      populated and mandatory for every new assessment, or
+  (b) relax `OptimizationInput.classification` and
+      `AssessmentBodySchema.classification` to optional (mirroring
+      `classificationEnvelope`) and update `WorkflowClassifierPort`/
+      `OptimizerPort` to the binary type as primary, keeping the legacy shape
+      only for reading old persisted records.
+
+This decision is unresolved as of this plan update and is not implied by any
+merged commit; record which option was chosen and why once I1 starts.
 
 **Owner:** I. **Depends on:** F1; F2 for persisted-coordinator tests.
 
@@ -2396,7 +2452,12 @@ node --test tests\pipeline-orchestration.test.ts tests\pipeline-contracts.test.t
 ### I2a - Fix lossless automatic input and the real trigger boundary
 
 **Current status:** upcoming/not complete; this remains a later integration
-dependency.
+dependency. Step 3 below is already satisfied: `origin/main`'s `d283f3b`
+size-detection fix (trigger on 40 lines OR ~1,000 estimated tokens, ceil of
+UTF-8 bytes / 4) was merged into this branch in commit `1bfd8f8`, including
+its `isAutomaticPaste`/`isLargeAutomaticPaste` behavior in
+`paste-workflow.ts`/`extension.mjs` and its tests. Confirm it still holds;
+do not redo it.
 
 **Owner:** I. **Depends on:** F1; independent of C/S.
 
@@ -2408,8 +2469,9 @@ Steps:
 1. Establish the current feature branch's actual automatic trigger behavior.
 2. Add 39/40/41-physical-line cases, including CRLF, large byte size with few
    lines, recognized mixed evidence, and ordinary prose.
-3. If needed, carry over only the narrow behavior of main's `d283f3b` size
-   detection fix, with tests. Do not merge unrelated main changes.
+3. Already merged: main's `d283f3b` size-detection behavior (see status above).
+   Only add further tests/gaps found beyond what `1bfd8f8` already covers; do
+   not merge unrelated main changes.
 4. Split task/evidence with offsets into the original input; never
    `split(...).join("\n")` to construct a supposedly exact original snapshot.
 5. Preserve an early failure before a later blank line and constraints after
