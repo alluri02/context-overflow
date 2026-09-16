@@ -160,7 +160,7 @@ export interface PipelineFeatureSnapshotInput {
   readonly requestedAction: z.infer<typeof RequestedActionV2Schema>;
   readonly explicitlyAuthorized?: boolean;
   readonly profileSelection: ProfileSelectionV2;
-  readonly target?: z.input<typeof ScoringTargetDescriptorSchema>;
+  readonly target: z.input<typeof ScoringTargetDescriptorSchema>;
   readonly validation?: z.input<typeof TrustedFeatureSnapshotInputSchema.shape.validation>;
   readonly security?: z.input<typeof TrustedFeatureSnapshotInputSchema.shape.security>;
   readonly continuity?: z.input<typeof TrustedFeatureSnapshotInputSchema.shape.continuity>;
@@ -184,14 +184,7 @@ export function createPipelineFeatureSnapshot(input: PipelineFeatureSnapshotInpu
       scope: null,
       successCriteria: [],
     },
-    target: input.target ?? {
-      subject: "validated reduced evidence package",
-      repository: null,
-      revision: hashScoringSpec(sourceIdentity),
-      runId: null,
-      artifactIds: input.sources.map((source) => source.id),
-      authoritativePaths: [],
-    },
+    target: input.target,
     validation: input.validation ?? {
       status: "unknown",
       boundTargetHash: null,
@@ -301,18 +294,21 @@ export function summarizeScoringRepresentation(input: PreparedReductionEvidence)
   });
 }
 
-function normalizePath(value: string): string {
-  return value.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/$/, "").toLowerCase();
+function normalizePath(value: string, caseSensitivity: "sensitive" | "insensitive"): string {
+  const normalized = value.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/$/, "");
+  return caseSensitivity === "insensitive" ? normalized.toLowerCase() : normalized;
 }
 
 function pathIdentity(
   sources: readonly Artifact[],
   evidence: readonly EvidenceSpan[],
   authoritativePaths: readonly string[],
+  caseSensitivity: "sensitive" | "insensitive",
 ): boolean {
-  const expected = new Set(authoritativePaths.map(normalizePath));
-  const references = evidence.filter((span) => span.category === "path").map((span) => normalizePath(span.content));
-  const supplied = new Set(sources.map((source) => normalizePath(source.name)));
+  const expected = new Set(authoritativePaths.map((path) => normalizePath(path, caseSensitivity)));
+  const references = evidence.filter((span) => span.category === "path")
+    .map((span) => normalizePath(span.content, caseSensitivity));
+  const supplied = new Set(sources.map((source) => normalizePath(source.name, caseSensitivity)));
   if (expected.size === 0) return false;
   return [...expected].every((path) => supplied.has(path))
     && references.every((reference) => expected.has(reference));
@@ -327,7 +323,7 @@ function targetIdentity(
   const target = snapshot.target;
   const artifactsMatch = target.artifactIds.length > 0
     && target.artifactIds.every((artifactId) => sources.some((source) => source.id === artifactId));
-  const pathsMatch = pathIdentity(sources, evidence, target.authoritativePaths);
+  const pathsMatch = pathIdentity(sources, evidence, target.authoritativePaths, target.pathCaseSensitivity);
   const artifactsOrExactPaths = target.authoritativePaths.length > 0 ? pathsMatch : artifactsMatch;
   if (profile === "source-diff-review" || profile === "implementation-request" || profile === "continue-work-handoff") {
     return target.repository !== null && target.revision !== null && artifactsOrExactPaths;
@@ -790,25 +786,7 @@ export function scoreDeveloperWorkflowEvidence(input: ScoringProviderInput): Pre
     ...gateEvidenceIds,
     ...criteria.flatMap((criterion) => criterion.evidenceIds),
   ].slice(0, SCORING_V2_LIMITS.maxProvenance));
-  const sourceSnapshotHash = hashScoringSpec({
-    phase: "prepared",
-    validatedReduction: true,
-    featureSnapshotHash,
-    sources: parsed.sources.map((source) => ({ id: source.id, hash: source.hash })),
-    evidence: parsed.evidence.map((span) => ({
-      id: span.id,
-      artifactId: span.artifactId,
-      range: span.range,
-      hash: span.hash,
-    })),
-    representation,
-    validation,
-    warnings: [...parsed.warnings].sort((left, right) => {
-      const leftValue = canonicalJson(left);
-      const rightValue = canonicalJson(right);
-      return leftValue < rightValue ? -1 : leftValue > rightValue ? 1 : 0;
-    }),
-  });
+  const sourceSnapshotHash = parsed.envelopeHash;
   const rubric = profileRubricDescriptor(profile);
   return {
     status: "scored",
@@ -817,6 +795,8 @@ export function scoreDeveloperWorkflowEvidence(input: ScoringProviderInput): Pre
     report: scoreEvidenceSufficiencyV2({
       phase: "prepared",
       validatedReduction: true,
+      integrity: "validated",
+      envelopeHash: parsed.envelopeHash,
       profile,
       profileSelection,
       target: parsed.snapshot.target,

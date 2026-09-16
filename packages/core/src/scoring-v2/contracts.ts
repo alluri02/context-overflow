@@ -201,6 +201,7 @@ export const ScoringTargetDescriptorSchema = z.strictObject({
   repository: DescriptionSchema.nullable(),
   revision: DescriptionSchema.nullable(),
   runId: DescriptionSchema.nullable(),
+  pathCaseSensitivity: z.enum(["sensitive", "insensitive"]).default("sensitive"),
   artifactIds: z.array(IdentifierSchema).max(SCORING_V2_LIMITS.maxSources),
   authoritativePaths: z.array(DescriptionSchema).max(SCORING_V2_LIMITS.maxSources * 2),
 });
@@ -377,6 +378,21 @@ export const PreparedScoringEnvelopeSchema = PreparedScoringEnvelopeBodySchema.e
     context.addIssue({ code: "custom", path: ["evidence"], message: "Evidence IDs must be unique; duplicate occurrences cannot increase coverage." });
   }
   const suppliedEvidence = new Set(evidenceIds);
+  const sourceIdSet = new Set(sourceIds);
+  const trustIds = input.snapshot.security.sourceTrust.map((entry) => entry.artifactId);
+  if (new Set(trustIds).size !== trustIds.length
+    || trustIds.length !== sourceIds.length
+    || sourceIds.some((id) => !trustIds.includes(id))) {
+    context.addIssue({ code: "custom", path: ["snapshot", "security", "sourceTrust"], message: "Every supplied source requires exactly one trust classification." });
+  }
+  input.snapshot.security.findings.forEach((finding, index) => {
+    if (finding.artifactId !== null && !sourceIdSet.has(finding.artifactId)) {
+      context.addIssue({ code: "custom", path: ["snapshot", "security", "findings", index, "artifactId"], message: "Security findings may identify only supplied sources." });
+    }
+  });
+  if (input.snapshot.target.artifactIds.some((id) => !sourceIdSet.has(id))) {
+    context.addIssue({ code: "custom", path: ["snapshot", "target", "artifactIds"], message: "Target artifact identities may identify only supplied sources." });
+  }
   const retrievable = new Set(input.representation.retrievableEvidenceIds);
   if (new Set(input.representation.visibleEvidenceIds).size !== input.representation.visibleEvidenceIds.length
     || retrievable.size !== input.representation.retrievableEvidenceIds.length) {
@@ -769,6 +785,8 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   schemaVersion: z.literal(SCORING_V2_SCHEMA_VERSION),
   phase: ScoringPhaseSchema,
   validatedReduction: z.literal(true),
+  authority: z.literal("derived-non-authoritative-without-sealed-envelope"),
+  envelopeHash: HashSchema,
   profile: ScoringProfileSchema,
   profileSelection: ProfileSelectionV2Schema,
   profileVersion: DescriptionSchema,
@@ -840,6 +858,9 @@ export const SufficiencyV2ReportSchema = z.strictObject({
     || report.featureSnapshot.lineage.lineageId !== report.lineage.lineageId
     || report.featureSnapshot.integrity === "unvalidated") {
     context.addIssue({ code: "custom", path: ["featureSnapshot"], message: "Report fields must match a complete validated trusted feature snapshot." });
+  }
+  if (report.lineage.sourceSnapshotHash !== report.envelopeHash) {
+    context.addIssue({ code: "custom", path: ["lineage", "sourceSnapshotHash"], message: "Report lineage must identify the sealed prepared envelope." });
   }
   const provenanceIdsForValidation = new Set(report.provenance.map((entry) => entry.evidenceId));
   const expectedCurrentValidation = report.validation.status === "passed"

@@ -44,6 +44,8 @@ export const SCORING_SPEC_HASH = hashScoringSpec(SCORING_SPEC_DEFINITION);
 export const SufficiencyV2InputSchema = z.strictObject({
   phase: ScoringPhaseSchema,
   validatedReduction: z.literal(true),
+  integrity: z.literal("validated"),
+  envelopeHash: HashSchema,
   profile: ScoringProfileSchema,
   profileSelection: ProfileSelectionV2Schema,
   target: ScoringTargetSchema,
@@ -179,6 +181,8 @@ export function scoreEvidenceSufficiencyV2(input: SufficiencyV2Input): Sufficien
     schemaVersion: SCORING_V2_SCHEMA_VERSION,
     phase: parsed.phase,
     validatedReduction: true,
+    authority: "derived-non-authoritative-without-sealed-envelope",
+    envelopeHash: parsed.envelopeHash,
     profile: parsed.profile,
     profileSelection: parsed.profileSelection,
     profileVersion: PROFILE_SPEC_VERSION,

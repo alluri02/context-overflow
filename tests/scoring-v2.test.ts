@@ -20,7 +20,6 @@ import {
   hashText,
   profileRubricDescriptor,
   scoreDeveloperWorkflowEvidence as scoreEvidenceProvider,
-  scoreEvidenceSufficiencyV2,
   semanticAssessmentCacheKey,
   selectScoringProfileV2,
   selectScoringProfileV2Detailed,
@@ -40,12 +39,20 @@ import type {
   FrozenSemanticAssessmentCache,
   FrozenSemanticAssessmentRequest,
   ScoringProfile,
-  SufficiencyV2Input,
   TrustedFeatureSnapshot,
   TrustedFeatureSnapshotInput,
 } from "@context-overflow/core";
+import { scoreEvidenceSufficiencyV2 } from "../packages/core/dist/scoring-v2/score.js";
+import type { SufficiencyV2Input } from "../packages/core/dist/scoring-v2/score.js";
 
 const CRITERIA = ["I", "D", "P", "R", "C", "E", "V", "N", "T", "H"] as const;
+
+test("v2 public API exposes only sealed-envelope scoring", async () => {
+  const core = await import("@context-overflow/core");
+  assert.equal("scoreEvidenceSufficiencyV2" in core, false);
+  assert.equal(typeof core.scoreDeveloperWorkflowEvidence, "function");
+  assert.equal(typeof core.createPreparedScoringEnvelope, "function");
+});
 
 function assessments(
   profileName: ScoringProfile,
@@ -83,6 +90,7 @@ function input(
     repository: "alluri02/context-overflow",
     revision: "abcdef1234567890",
     runId: "run-1",
+    pathCaseSensitivity: "sensitive" as const,
     artifactIds: [],
     authoritativePaths: [],
   };
@@ -90,6 +98,7 @@ function input(
   const target = { ...targetDescriptor, targetHash: hashScoringSpec(targetDescriptor) };
   const validationEvidenceId = "evidence:validation:0:1:command";
   const currentValidation = overrides.currentValidation === true;
+  const envelopeHash = hashText("sealed-test-envelope");
   const featureSnapshot = createTrustedFeatureSnapshot({
     task: {
       request: "Synthetic task",
@@ -146,6 +155,8 @@ function input(
   return {
     phase: "prepared",
     validatedReduction: true,
+    integrity: "validated",
+    envelopeHash,
     profile,
     profileSelection: featureSnapshot.task.profileSelection,
     target: featureSnapshot.target,
@@ -170,7 +181,7 @@ function input(
     rubricHash: hashScoringSpec(rubric),
     lineage: {
       lineageId: hashText("lineage"),
-      sourceSnapshotHash: hashText("raw-snapshot"),
+      sourceSnapshotHash: envelopeHash,
     },
     criteria,
     hardGateSignals: {},
@@ -326,8 +337,34 @@ function scoreDeveloperWorkflowEvidence(
 ) {
   const { phase: _phase, ...body } = input;
   const payload = input.sources.map((source) => source.content).join("\n");
+  const snapshot = input.snapshot.security.sourceTrust.length === 0
+    ? createTrustedFeatureSnapshot({
+      task: input.snapshot.task,
+      target: {
+        subject: input.snapshot.target.subject,
+        repository: input.snapshot.target.repository,
+        revision: input.snapshot.target.revision,
+        runId: input.snapshot.target.runId,
+        pathCaseSensitivity: input.snapshot.target.pathCaseSensitivity,
+        artifactIds: input.snapshot.target.artifactIds,
+        authoritativePaths: input.snapshot.target.authoritativePaths,
+      },
+      validation: input.snapshot.validation,
+      security: {
+        ...input.snapshot.security,
+        sourceTrust: input.sources.map((source) => ({ artifactId: source.id, trust: "trusted-primary" as const })),
+      },
+      continuity: input.snapshot.continuity,
+      integrity: input.snapshot.integrity,
+      readiness: input.snapshot.readiness,
+      action: input.snapshot.action,
+      lineage: input.snapshot.lineage,
+      facts: input.snapshot.facts,
+    })
+    : input.snapshot;
   const result = scoreEvidenceProvider(createPreparedScoringEnvelope({
     ...body,
+    snapshot,
     representation: representation(payload, input.evidence, { warnings: input.warnings }),
   }));
   if (result.status !== "scored") throw new Error(`Expected a scored prepared package: ${result.reason}`);
@@ -537,6 +574,30 @@ test("v2 provider does not accept a same-basename source as exact target identit
   assert.ok((report.criteria.find((criterion) => criterion.criterion === "C")?.lowerPermille ?? 1000) < 1000);
 });
 
+test("v2 path identity is case-sensitive unless the upstream target explicitly says otherwise", () => {
+  const source = artifact("code", "src/Foo.ts", "failure names src/foo.ts", "source");
+  const path = evidence(source, "src/foo.ts", "path");
+  const score = (pathCaseSensitivity: "sensitive" | "insensitive") => scoreDeveloperWorkflowEvidence({
+    phase: "prepared",
+    snapshot: trustedSnapshot({
+      target: {
+        subject: "source failure",
+        repository: "alluri02/context-overflow",
+        revision: "abcdef1234567890",
+        runId: "run-1",
+        pathCaseSensitivity,
+        artifactIds: ["code"],
+        authoritativePaths: ["src/foo.ts"],
+      },
+    }),
+    sources: [source],
+    evidence: [path],
+    warnings: [],
+  });
+  assert.ok(score("sensitive").caps.some((cap) => cap.id === "missing-target-identity"));
+  assert.ok(!score("insensitive").caps.some((cap) => cap.id === "missing-target-identity"));
+});
+
 test("v2 provider does not let an unrelated exception resolve a causal chain", () => {
   const outer = artifact("outer", "outer.log", [
     "ERROR settling batch",
@@ -564,7 +625,7 @@ test("v2 provider does not let an unrelated exception resolve a causal chain", (
       repository: null,
       revision: "abcdef1234567890",
       runId: "run-1",
-      artifactIds: ["outer", "other"],
+      artifactIds: ["outer"],
       authoritativePaths: [],
     },
   });
@@ -924,6 +985,13 @@ test("v2 refuses to score without a validated reduced-package contract or an una
     snapshot: trustedSnapshot({
       integrity: "unvalidated",
       readiness: { status: "unvalidated", reasons: ["Reduction has not been validated."] },
+      security: {
+        scanCompleted: false,
+        sourceTrust: [{ artifactId: "raw", trust: "untrusted" }],
+        findings: [],
+        permissionAnalysis: false,
+        negativeTests: false,
+      },
     }),
     representation: preparedRepresentation,
     sources: [source],
@@ -949,6 +1017,13 @@ test("v2 refuses to score without a validated reduced-package contract or an una
     snapshot: trustedSnapshot({
       integrity: "failed",
       readiness: { status: "blocked", reasons: ["Integrity validation failed."] },
+      security: {
+        scanCompleted: false,
+        sourceTrust: [{ artifactId: "raw", trust: "untrusted" }],
+        findings: [],
+        permissionAnalysis: false,
+        negativeTests: false,
+      },
     }),
     representation: preparedRepresentation,
     sources: [source],
@@ -976,6 +1051,15 @@ test("v2 refuses to score without a validated reduced-package contract or an una
     intentStatus: "ambiguous",
     sources: ambiguousSources,
     profileSelection: ambiguousSelection,
+    target: {
+      subject: null,
+      repository: null,
+      revision: null,
+      runId: null,
+      pathCaseSensitivity: "sensitive",
+      artifactIds: ambiguousSources.map((source) => source.id),
+      authoritativePaths: [],
+    },
     integrity: "validated",
     readiness: { status: "ready" },
     requestedAction: "read",
@@ -1001,6 +1085,13 @@ test("v2 refuses to score without a validated reduced-package contract or an una
         runId: null,
         artifactIds: [],
         authoritativePaths: [],
+      },
+      security: {
+        scanCompleted: false,
+        sourceTrust: [{ artifactId: "raw", trust: "untrusted" }],
+        findings: [],
+        permissionAnalysis: false,
+        negativeTests: false,
       },
     }),
     representation: preparedRepresentation,
@@ -1057,6 +1148,33 @@ test("v2 normalized fact authority cannot self-attest provenance, validation, or
       finding: "Validation allegedly passed.",
     }],
   }), /require evidence IDs/);
+});
+
+test("v2 prepared envelope requires one trust classification for every source", () => {
+  const source = artifact("trusted", "trusted.log", "ERROR observed");
+  const signal = evidence(source, "ERROR observed", "error-message");
+  assert.throws(() => createPreparedScoringEnvelope({
+    snapshot: trustedSnapshot(),
+    representation: representation(source.content, [signal]),
+    sources: [source],
+    evidence: [signal],
+    warnings: [],
+  }), /exactly one trust classification/);
+  assert.throws(() => createPreparedScoringEnvelope({
+    snapshot: trustedSnapshot({
+      security: {
+        scanCompleted: true,
+        sourceTrust: [{ artifactId: "unknown-source", trust: "trusted-primary" }],
+        findings: [],
+        permissionAnalysis: false,
+        negativeTests: false,
+      },
+    }),
+    representation: representation(source.content, [signal]),
+    sources: [source],
+    evidence: [signal],
+    warnings: [],
+  }), /exactly one trust classification|supplied sources/);
 });
 
 test("v2 report schema rejects forged derived fields", () => {
@@ -1369,6 +1487,13 @@ test("v2 scores distinct validated reductions of the same input from each prepar
       artifactIds: ["diff"],
       authoritativePaths: [],
     },
+    security: {
+      scanCompleted: true,
+      sourceTrust: [{ artifactId: "diff", trust: "trusted-primary" }],
+      findings: [],
+      permissionAnalysis: true,
+      negativeTests: true,
+    },
     facts: [{
       id: "expected-observed",
       criterion: "D",
@@ -1436,6 +1561,13 @@ test("v2 relevance is not increased by token reduction without trusted reduction
       artifactIds: ["source"],
       authoritativePaths: [],
     },
+    security: {
+      scanCompleted: true,
+      sourceTrust: [{ artifactId: "source", trust: "trusted-primary" }],
+      findings: [],
+      permissionAnalysis: true,
+      negativeTests: true,
+    },
   });
   const unchanged = scoreEvidenceProvider(createPreparedScoringEnvelope({
     snapshot,
@@ -1473,6 +1605,7 @@ test("v2 can produce a strong actionable result only from fully trusted prepared
     repository: "alluri02/context-overflow",
     revision: "abcdef1234567890",
     runId: "run-1",
+    pathCaseSensitivity: "sensitive" as const,
     artifactIds: ["validated"],
     authoritativePaths: [],
   };
