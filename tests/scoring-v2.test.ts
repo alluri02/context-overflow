@@ -1549,6 +1549,95 @@ test("v2 scores distinct validated reductions of the same input from each prepar
     < (before.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille ?? 0));
 });
 
+test("v2 direct-content facts require visible cited evidence to increase sufficiency", () => {
+  const source = artifact(
+    "review-source",
+    "change.diff",
+    "before behavior\nafter behavior\nconst hiddenImplementation = true;\nsemantic closure confirmed",
+    "diff",
+  );
+  const diff = evidence(source, "before behavior\nafter behavior", "diff");
+  const hiddenCode = evidence(source, "const hiddenImplementation = true;", "code");
+  const visibleAttestation = evidence(source, "semantic closure confirmed", "identifier");
+  const snapshotWithFact = (evidenceId: string) => trustedSnapshot({
+    task: {
+      request: "Review the visible change",
+      intent: "review",
+      intentStatus: "explicit",
+      profileSelection: {
+        profile: "source-diff-review",
+        candidates: ["source-diff-review"],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
+      audience: "reviewer",
+      scope: "change.diff",
+      successCriteria: ["review the semantic closure"],
+    },
+    target: {
+      subject: "visible change",
+      repository: "alluri02/context-overflow",
+      revision: "abcdef1234567890",
+      runId: null,
+      artifactIds: [source.id],
+      authoritativePaths: [],
+    },
+    security: {
+      scanCompleted: true,
+      sourceTrust: [{ artifactId: source.id, trust: "trusted-primary" }],
+      findings: [],
+      permissionAnalysis: true,
+      negativeTests: true,
+    },
+    facts: [{
+      id: "direct-level-four",
+      criterion: "D",
+      level: 4,
+      state: "present",
+      authority: "pipeline-observed",
+      evidenceIds: [evidenceId],
+      finding: "The decisive implementation evidence is present.",
+    }],
+  });
+  const hiddenResult = scoreEvidenceProvider(createPreparedScoringEnvelope({
+    snapshot: snapshotWithFact(hiddenCode.id),
+    representation: representation(diff.content, [diff, hiddenCode], {
+      beforePayload: source.content,
+      visibleEvidenceIds: [diff.id],
+      retrievableEvidenceIds: [diff.id, hiddenCode.id],
+      transformations: [{ kind: "omit-code" }],
+      mappings: [{ kind: "retained" }, { kind: "omitted" }],
+    }),
+    sources: [source],
+    evidence: [diff, hiddenCode],
+    warnings: [],
+  }));
+  const visibleResult = scoreEvidenceProvider(createPreparedScoringEnvelope({
+    snapshot: snapshotWithFact(visibleAttestation.id),
+    representation: representation(`${diff.content}\n${visibleAttestation.content}`, [diff, visibleAttestation], {
+      beforePayload: source.content,
+      visibleEvidenceIds: [diff.id, visibleAttestation.id],
+      retrievableEvidenceIds: [diff.id, visibleAttestation.id],
+      transformations: [{ kind: "omit-code" }],
+      mappings: [{ kind: "retained" }, { kind: "omitted" }],
+    }),
+    sources: [source],
+    evidence: [diff, visibleAttestation],
+    warnings: [],
+  }));
+  assert.equal(hiddenResult.status, "scored");
+  assert.equal(visibleResult.status, "scored");
+  if (hiddenResult.status !== "scored" || visibleResult.status !== "scored") {
+    throw new Error("Expected scored prepared packages.");
+  }
+  const hiddenDirectness = hiddenResult.report.criteria.find((criterion) => criterion.criterion === "D");
+  const visibleDirectness = visibleResult.report.criteria.find((criterion) => criterion.criterion === "D");
+  assert.equal(hiddenDirectness?.lowerPermille, 750);
+  assert.equal(hiddenDirectness?.evidenceIds.includes(hiddenCode.id), false);
+  assert.equal(visibleDirectness?.lowerPermille, 1000);
+  assert.equal(visibleDirectness?.evidenceIds.includes(visibleAttestation.id), true);
+});
+
 test("v2 relevance is not increased by token reduction without trusted reduction-quality facts", () => {
   const source = artifact("source", "source.log", "ERROR failure\nnoise\nnoise");
   const signal = evidence(source, "ERROR failure", "error-message");

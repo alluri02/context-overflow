@@ -434,8 +434,21 @@ interface DerivedSignals {
   readonly currentValidation: boolean;
 }
 
-function factState(snapshot: TrustedFeatureSnapshot, criterion: CriterionId, level: number): TrustedFeatureFact | undefined {
-  return snapshot.facts.find((fact) => fact.criterion === criterion && fact.level === level);
+const VISIBLE_CONTENT_CRITERIA: ReadonlySet<CriterionId> = new Set(["D", "R", "C", "E", "N"]);
+
+function factState(
+  snapshot: TrustedFeatureSnapshot,
+  criterion: CriterionId,
+  level: number,
+  visibleEvidenceIds: ReadonlySet<string>,
+): TrustedFeatureFact | undefined {
+  const fact = snapshot.facts.find((candidate) => candidate.criterion === criterion && candidate.level === level);
+  if (fact?.state === "present"
+    && VISIBLE_CONTENT_CRITERIA.has(criterion)
+    && !fact.evidenceIds.every((id) => visibleEvidenceIds.has(id))) {
+    return undefined;
+  }
+  return fact;
 }
 
 function asState(value: boolean | null): LevelState {
@@ -450,6 +463,7 @@ function deriveSignals(
   warnings: readonly ContextWarning[],
   representation: PreparedReductionEvidence,
 ): DerivedSignals {
+  const visibleEvidenceIds = new Set(representation.visibleEvidenceIds);
   const categories = new Set(evidence.map((span) => span.category));
   const warningCodes = new Set(warnings.map((warning) => warning.code));
   const commands = relatedCommand(evidence, profile);
@@ -526,7 +540,8 @@ function deriveSignals(
     ],
   };
   const statesFor = (criterion: CriterionId): readonly LevelState[] =>
-    baseLevels[criterion].map((value, index) => factState(snapshot, criterion, index + 1)?.state ?? asState(value));
+    baseLevels[criterion].map((value, index) =>
+      factState(snapshot, criterion, index + 1, visibleEvidenceIds)?.state ?? asState(value));
   const levels: Record<CriterionId, readonly LevelState[]> = {
     I: statesFor("I"),
     D: statesFor("D"),
@@ -552,6 +567,7 @@ function deriveSignals(
     H: [],
   };
   for (const fact of snapshot.facts) {
+    if (factState(snapshot, fact.criterion, fact.level, visibleEvidenceIds) === undefined) continue;
     evidenceByCriterion[fact.criterion] = [...new Set([
       ...evidenceByCriterion[fact.criterion],
       ...fact.evidenceIds,
@@ -665,11 +681,16 @@ function rubricFor(profile: ScoringProfile, criterion: CriterionId): CriterionRu
   });
 }
 
-function assessmentsFor(profile: ScoringProfile, signals: DerivedSignals, snapshot: TrustedFeatureSnapshot): CriterionAssessment[] {
+function assessmentsFor(
+  profile: ScoringProfile,
+  signals: DerivedSignals,
+  snapshot: TrustedFeatureSnapshot,
+  visibleEvidenceIds: ReadonlySet<string>,
+): CriterionAssessment[] {
   return CriterionIdSchema.options.map((criterion) => {
     const rubric = rubricFor(profile, criterion);
     const observations: ChecklistObservation[] = rubric.items.map((item, index) => {
-      const fact = factState(snapshot, criterion, index + 1);
+      const fact = factState(snapshot, criterion, index + 1, visibleEvidenceIds);
       const state = item.applicability === "not-applicable" ? "not-applicable" : signals.levels[criterion][index] ?? "unknown";
       return {
         itemId: item.id,
@@ -780,7 +801,7 @@ export function scoreDeveloperWorkflowEvidence(input: ScoringProviderInput): Pre
     parsed.warnings,
     parsed.representation,
   );
-  const criteria = assessmentsFor(profile, signals, parsed.snapshot);
+  const criteria = assessmentsFor(profile, signals, parsed.snapshot, visible);
   const gateEvidenceIds = Object.values(signals.hardGates.evidenceIds).flatMap((ids) => ids ?? []);
   const citedEvidenceIds = new Set([
     ...gateEvidenceIds,
