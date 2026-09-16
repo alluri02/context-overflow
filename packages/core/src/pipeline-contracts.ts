@@ -16,6 +16,7 @@ import { EvidenceIdSchema, SourceReferenceSchema } from "./contracts.js";
 import {
   OriginalAnalysisProjectionSchema,
   OriginalObservationIdSchema,
+  AuthorizedSourceComparisonSchema,
 } from "./pipeline-analysis-contracts.js";
 
 const NonnegativeIntegerSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -80,6 +81,7 @@ export const OriginalAnalysisSchema = z.strictObject({
   citations: z.array(SourceReferenceSchema).max(256),
   failures: z.array(FailureBindingSchema).max(256),
   observationIds: z.array(OriginalObservationIdSchema).max(512),
+  authorizedSourceComparisons: z.array(AuthorizedSourceComparisonSchema).max(32).optional(),
   projection: OriginalAnalysisProjectionSchema.optional(),
 }).superRefine((analysis, context) => {
   const sourceIds = analysis.sources.map(({ sourceId }) => sourceId);
@@ -93,6 +95,21 @@ export const OriginalAnalysisSchema = z.strictObject({
   const observationIds = analysis.observationIds;
   if (new Set(observationIds).size !== observationIds.length) {
     context.addIssue({ code: "custom", path: ["observationIds"], message: "Observation IDs must be unique." });
+  }
+  for (const comparison of analysis.authorizedSourceComparisons ?? []) {
+    const captured = analysis.sources.find(({ sourceId }) => sourceId === comparison.captured.sourceId);
+    if (captured === undefined || captured.hash !== comparison.captured.hash) {
+      context.addIssue({
+        code: "custom",
+        path: ["authorizedSourceComparisons"],
+        message: `Captured comparison source ${comparison.captured.sourceId} is not bound to the original analysis.`,
+      });
+    }
+  }
+  const comparisonKeys = (analysis.authorizedSourceComparisons ?? [])
+    .map(({ captured, current }) => `${captured.sourceId}|${current.sourceId}`);
+  if (new Set(comparisonKeys).size !== comparisonKeys.length) {
+    context.addIssue({ code: "custom", path: ["authorizedSourceComparisons"], message: "Source comparison bindings must be unique." });
   }
 });
 export type OriginalAnalysis = z.infer<typeof OriginalAnalysisSchema>;

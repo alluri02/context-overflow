@@ -13,6 +13,8 @@ import {
   type OriginalAnalysis,
   type PipelineClassificationEnvelope,
   type SufficiencyReport,
+  AuthorizedSourceComparisonSchema,
+  type AuthorizedSourceComparison,
 } from "@context-overflow/core";
 import { extractEvidence } from "./index.js";
 import { assessCompleteness } from "./completeness.js";
@@ -26,6 +28,7 @@ export interface OriginalAnalysisInput {
   readonly classification: PipelineClassificationEnvelope;
   readonly exactSourceBlocks?: readonly string[];
   readonly sufficiency?: SufficiencyReport;
+  readonly authorizedSourceComparisons?: readonly AuthorizedSourceComparison[];
 }
 
 function countUnit(source: string): "failures" | "test-files" | "unknown" {
@@ -37,6 +40,8 @@ function countUnit(source: string): "failures" | "test-files" | "unknown" {
 export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAnalysis {
   const intake = IntakeOutputSchema.parse(input.intake);
   const classification = PipelineClassificationEnvelopeSchema.parse(input.classification);
+  const comparisons = (input.authorizedSourceComparisons ?? []).map((comparison) =>
+    AuthorizedSourceComparisonSchema.parse(comparison));
   const ledger = extractEvidence(intake);
   const sourceById = new Map(intake.sources.map(({ artifact }) => [artifact.id, artifact]));
   const expectedTaskHash = intake.request === null ? null : hashText(intake.request);
@@ -102,16 +107,7 @@ export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAn
     };
   });
   const failures = diagnostics.flatMap(({ failures: sourceFailures }) => sourceFailures.map(({ failureId, sourceId }) => ({ failureId, sourceId })));
-  const citations = [
-    ...ledger.evidence.map((span) => ({ artifactId: span.artifactId, range: span.range })),
-    ...intake.sources.map(({ artifact }) => ({
-      artifactId: artifact.id,
-      range: {
-        utf16: { start: 0, end: artifact.content.length },
-        utf8: { start: 0, end: Buffer.byteLength(artifact.content, "utf8") },
-      },
-    })),
-  ];
+  const citations = ledger.evidence.map((span) => ({ artifactId: span.artifactId, range: span.range }));
   const scopes = intake.sources.map(({ artifact }) => ({
     sourceId: artifact.id,
     sourceHash: artifact.hash,
@@ -171,6 +167,7 @@ export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAn
       ...ledger.evidence.map((span) => span.id),
       ...failures.map(({ failureId }) => failureId),
     ],
+    ...(comparisons.length === 0 ? {} : { authorizedSourceComparisons: comparisons }),
     projection,
   });
 }

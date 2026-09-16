@@ -8,6 +8,66 @@ import { MissingFactsReportSchema } from "./missing-facts.js";
 import { RepetitionCandidatesSchema } from "./repetition-candidates.js";
 import { DescriptionSchema, HashSchema, IdentifierSchema, SourceRangeSchema } from "./source.js";
 
+export const SourceSnapshotIdentitySchema = z.strictObject({
+  sourceId: IdentifierSchema,
+  hash: HashSchema,
+});
+export type SourceSnapshotIdentity = z.infer<typeof SourceSnapshotIdentitySchema>;
+
+const SourceComparisonFactsSchema = z.strictObject({
+  revision: DescriptionSchema.nullable(),
+  environment: z.record(z.string(), DescriptionSchema).nullable(),
+});
+
+export const AuthorizedSourceComparisonSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("equal"),
+    captured: SourceSnapshotIdentitySchema,
+    current: SourceSnapshotIdentitySchema,
+    capturedFacts: SourceComparisonFactsSchema,
+    currentFacts: SourceComparisonFactsSchema,
+  }),
+  z.strictObject({
+    status: z.literal("mismatch"),
+    captured: SourceSnapshotIdentitySchema,
+    current: SourceSnapshotIdentitySchema,
+    capturedFacts: SourceComparisonFactsSchema,
+    currentFacts: SourceComparisonFactsSchema,
+  }),
+  z.strictObject({
+    status: z.literal("not-compared"),
+    captured: SourceSnapshotIdentitySchema,
+    current: SourceSnapshotIdentitySchema,
+    capturedFacts: SourceComparisonFactsSchema,
+    currentFacts: SourceComparisonFactsSchema,
+    reason: DescriptionSchema,
+  }),
+  z.strictObject({
+    status: z.literal("unavailable"),
+    captured: SourceSnapshotIdentitySchema,
+    current: SourceSnapshotIdentitySchema,
+    capturedFacts: SourceComparisonFactsSchema,
+    currentFacts: SourceComparisonFactsSchema,
+    reason: DescriptionSchema,
+  }),
+  z.strictObject({
+    status: z.literal("malformed"),
+    captured: SourceSnapshotIdentitySchema,
+    current: SourceSnapshotIdentitySchema,
+    capturedFacts: SourceComparisonFactsSchema,
+    currentFacts: SourceComparisonFactsSchema,
+    reason: DescriptionSchema,
+  }),
+]).superRefine((comparison, context) => {
+  if (comparison.status === "equal" && comparison.captured.hash !== comparison.current.hash) {
+    context.addIssue({ code: "custom", path: ["current", "hash"], message: "Equal source comparisons must carry matching hashes." });
+  }
+  if (comparison.status === "mismatch" && comparison.captured.hash === comparison.current.hash) {
+    context.addIssue({ code: "custom", path: ["current", "hash"], message: "Mismatch source comparisons must carry different hashes." });
+  }
+});
+export type AuthorizedSourceComparison = z.infer<typeof AuthorizedSourceComparisonSchema>;
+
 const CountSchema = z.strictObject({
   known: z.boolean(),
   value: z.number().int().nonnegative().nullable(),

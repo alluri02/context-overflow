@@ -12,3 +12,5 @@ export { optimizeNoise, prepareNoise } from "./optimize.js";
 export type { NoiseInput, OptimizationWorker } from "./optimize.js";
 export { evaluateGap, optimizeGap } from "./gap.js";
 export type { GapInput, GapResult } from "./gap.js";
+export { evaluateConflict, optimizeConflict } from "./conflict.js";
+export type { ConflictInput, ConflictResult } from "./conflict.js";
