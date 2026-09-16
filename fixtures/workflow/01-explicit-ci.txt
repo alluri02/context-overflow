@@ -1,0 +1,45 @@
+Fix the failing GitHub Actions check.
+
+GitHub Actions failed during pull request validation.
+Runner version: 2.330.0
+Job: test-node-24
+Step: Run npm test
+Run npm test
+TAP version 13
+ok 1 - parses configuration
+ok 2 - validates source identity
+ok 3 - retains evidence
+ok 4 - creates receipt
+ok 5 - verifies hashes
+ok 6 - handles Unicode
+ok 7 - handles CRLF
+ok 8 - bounds output
+ok 9 - preserves mappings
+ok 10 - restores omissions
+ok 11 - checks freshness
+ok 12 - records approval
+ok 13 - revokes stale review
+ok 14 - rejects bad input
+ok 15 - scores evidence
+ok 16 - derives signals
+ok 17 - selects action
+ok 18 - renders canvas
+ok 19 - updates evidence
+ok 20 - retries send
+ok 21 - completes turn
+ok 22 - closes review
+ok 23 - packages runtime
+ok 24 - resolves extension
+ok 25 - loads manifest
+ok 26 - opens local store
+ok 27 - writes journal
+ok 28 - reads journal
+ok 29 - checks epoch
+ok 30 - validates binding
+ok 31 - folds repetition
+ok 32 - keeps failure
+not ok 33 - returns prepared prompt
+Expected: approved prompt
+Received: empty prompt
+at buildPrompt (apps/plugin/src/paste-workflow.ts:410:12)
+Process completed with exit code 1.

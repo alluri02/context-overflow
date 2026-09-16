@@ -1,0 +1,46 @@
+Please investigate this.
+
+GitHub Actions failed in workflow run 804.
+Runner version: 2.330.0
+Run ID 804 failed with exit code 1.
+Job: windows-node-24
+Step: npm test
+Checking out repository
+Installing dependencies
+Run npm test
+TAP version 13
+ok 1 - source parser
+ok 2 - source hashes
+ok 3 - source ranges
+ok 4 - evidence IDs
+ok 5 - intake schema
+ok 6 - reducer schema
+ok 7 - receipt schema
+ok 8 - gate schema
+ok 9 - signal schema
+ok 10 - state schema
+ok 11 - protocol schema
+ok 12 - plugin manifest
+ok 13 - runtime locator
+ok 14 - extension startup
+ok 15 - canvas startup
+ok 16 - state endpoint
+ok 17 - evidence endpoint
+ok 18 - continue endpoint
+ok 19 - cancellation
+ok 20 - retry
+ok 21 - completion
+ok 22 - bounded output
+ok 23 - local storage
+ok 24 - review journal
+ok 25 - exact binding
+ok 26 - stale rejection
+ok 27 - source retrieval
+ok 28 - omission retrieval
+ok 29 - prepared payload
+ok 30 - case verification
+not ok 31 - plugin bundle
+Error: expected extension-runtime.mjs to exist
+at verifyBundle (scripts/bundle.mjs:101:9)
+Uploading artifacts
+Process completed with exit code 1.

@@ -12,6 +12,7 @@ import type { PageRequest, ReviewBinding, ReviewRetrievalTarget, TextRequest, Us
 import { safeDisplay } from "./display.js";
 import { assertCurrent, loadReview } from "./workflow.js";
 import type { ValidatedReview } from "./workflow.js";
+import { classifyWorkflow } from "@context-overflow/classifiers";
 
 export interface SourceSummary {
   id: string;
@@ -30,6 +31,7 @@ export type CompletenessReceipt = Pick<CompletenessReport, "method" | "status"> 
   sources: Array<Pick<CompletenessReport["sources"][number], "sourceId" | "sourceHash" | "status" | "expectedFailureCount" | "capturedFailureCount" | "missingBlocks">>;
 };
 export type RepetitionReceipt = { method: "cq04-repetition-v1"; groupCount: number; foldableCount: number; nonFoldableCount: number };
+export type WorkflowReceipt = Pick<ReturnType<typeof classifyWorkflow>, "label" | "confidence" | "ambiguous" | "reason">;
 
 export interface ReceiptSummary {
   kind: "local-context-receipt";
@@ -47,6 +49,7 @@ export interface ReceiptSummary {
   counts: { sources: number; evidence: number; visibleEvidence: number; storedEvidence: number; transformations: number; warnings: number; mappings: number; retrieval: number; restorations: number };
   warningCounts: Partial<Record<ContextWarning["code"], number>>;
   signals: DeveloperSignalMatrix;
+  workflow: WorkflowReceipt;
   diagnostics: DiagnosticReceipt;
   completeness: CompletenessReceipt;
   repetition: RepetitionReceipt;
@@ -73,6 +76,10 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
       omissionCounts.set(mapping.source.artifactId, (omissionCounts.get(mapping.source.artifactId) ?? 0) + 1);
     }
   }
+  const workflow = classifyWorkflow({
+    request: root.intake.request,
+    sources: root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content, hash: artifact.hash })),
+  });
   const gate = evaluateEvidenceGate({
     integrity: review.preparation.integrity, readiness: document.context.readiness,
     sourceTypes: root.intake.sources.map(({ artifact }) => artifact.type),
@@ -80,6 +87,7 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
     evidence: document.context.evidenceManifest,
     estimatedContextTokens: document.tokenChange.after.count, intent: root.intake.intent.intent,
     intentStatus: root.intake.intent.status,
+    workflow,
   });
   const diagnosticFacts = parseDiagnosticFacts(extractEvidence(root.intake));
   const diagnostics: DiagnosticReceipt = {
@@ -103,7 +111,7 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
     kind: "local-context-receipt", schemaVersion: 1, binding: review.binding,
     status: review.state.status, decision: review.state.decision,
     packageId: document.context.id,
-    summary: "Local, validated context for inspection. All source bytes remain retrievable. Approval is separate from readiness and from explicit agent handoff.",
+    summary: "Validated context; source bytes retrievable.",
     readiness: document.context.readiness, tokenChange: document.tokenChange, gate,
     original: {
       utf8Bytes: root.intake.sources.reduce((sum, source) => sum + source.artifact.byteLength, 0),
@@ -119,6 +127,12 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
         ? (root.restorations ?? []).length : 0,
     },
     warningCounts,
+    workflow: {
+      label: workflow.label,
+      confidence: workflow.confidence,
+      ambiguous: workflow.ambiguous,
+      reason: workflow.reason,
+    },
     signals: deriveDeveloperSignals({
       sufficiency: gate.sufficiency, evidence: document.context.evidenceManifest,
       warnings: document.context.warnings, transformations: document.context.transformations,

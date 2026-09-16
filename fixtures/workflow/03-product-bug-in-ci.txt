@@ -1,0 +1,43 @@
+Fix the customer-facing duplicate charge bug.
+
+GitHub Actions failed: production integration test reports duplicate charge.
+Customer report: checkout charged the card twice.
+Expected behavior: one charge is created.
+Actual behavior: two charges are created.
+Steps to reproduce:
+Open the checkout page.
+Add one item to the cart.
+Enter a valid shipping address.
+Select standard shipping.
+Enter a test payment card.
+Click Place order once.
+Wait for the confirmation page.
+Observe two payment records.
+Request ID: req-1001
+Order ID: order-2002
+Payment attempt: payment-3003
+API response status: 200
+Webhook delivery: succeeded
+Browser: Edge 140
+Environment: production mirror
+User session: synthetic-customer
+Cart item count: 1
+Checkout submission count: 1
+Payment create calls: 2
+Database payment rows: 2
+Order rows: 1
+Confirmation emails: 1
+Inventory decrements: 1
+Tax calculations: 1
+Shipping calculations: 1
+Fraud checks: 1
+Idempotency key: checkout-order-2002
+First payment accepted.
+Second payment accepted.
+No retry was shown in the browser.
+No second click was recorded.
+The CI test reproduces the same product behavior.
+The defect is visible to customers.
+The expected result remains one payment.
+The actual result remains two payments.
+Integration test failed after detecting duplicate charge.

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EvidenceIdSchema } from "./contracts.js";
 import type { EvidenceSpan, Intent, Readiness } from "./contracts.js";
+import type { BinaryWorkflowClassification } from "./workflow-contracts.js";
 import { DescriptionSchema } from "./source.js";
 
 export const SUFFICIENCY_LIMITS = Object.freeze({
@@ -86,6 +87,7 @@ export interface SufficiencySource {
 
 export interface SufficiencyInput {
   readonly intent: Intent | null;
+  readonly workflow?: BinaryWorkflowClassification;
   /**
    * How the intent was arrived at. Only an inferred intent may be escalated; an intent
    * the developer stated explicitly is always honoured.

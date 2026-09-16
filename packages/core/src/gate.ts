@@ -106,6 +106,7 @@ export function gateFor(sufficiency: SufficiencyReport, input: {
   readonly evidence: readonly unknown[];
   readonly estimatedContextTokens: number;
   readonly intent: Intent | null;
+  readonly workflow?: SufficiencyInput["workflow"];
   readonly requestedAction?: RequestedAction;
   readonly override?: GateOverride;
 }): EvidenceGate {

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "explicit-ci",
+      "file": "01-explicit-ci.txt",
+      "expected": { "label": "ci_failure", "decisionType": "explicit-rule", "ambiguous": false }
+    },
+    {
+      "id": "ci-provenance",
+      "file": "02-ci-provenance.txt",
+      "expected": { "label": "ci_failure", "decisionType": "score", "ambiguous": false }
+    },
+    {
+      "id": "product-bug-in-ci",
+      "file": "03-product-bug-in-ci.txt",
+      "expected": { "label": "bug_fix", "decisionType": "explicit-rule", "ambiguous": false }
+    },
+    {
+      "id": "local-test-failure",
+      "file": "04-local-test-failure.txt",
+      "expected": { "label": "bug_fix", "decisionType": "score", "ambiguous": false }
+    },
+    {
+      "id": "inconclusive",
+      "file": "05-inconclusive.txt",
+      "expected": { "label": "bug_fix", "decisionType": "fallback", "ambiguous": true }
+    }
+  ]
+}
