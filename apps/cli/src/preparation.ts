@@ -69,7 +69,7 @@ export async function prepare(args: string[]): Promise<void> {
     result.document.tokenChange,
     result.document.context.transformations,
     null,
-    { scopeKind: "scope" in result.root ? result.root.scope.kind : "whole-intake", mandatoryEvidencePreserved: true },
+    { scopeKind: (result.root.schemaVersion === 3 || result.root.schemaVersion === 4) && result.root.scope !== undefined ? result.root.scope.kind : "whole-intake", mandatoryEvidencePreserved: true },
   );
   const modelFit = deriveModelFitFacts(result.root.intake.request ?? "");
   const signals = deriveDeveloperSignals({

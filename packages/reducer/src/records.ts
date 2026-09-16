@@ -12,7 +12,7 @@ import {
   sourceLines,
   utf8EstimateTokenizer,
 } from "@context-overflow/core";
-import type { IntakeOutput, PreparationRoot, ReductionOptions, Tokenizer } from "@context-overflow/core";
+import type { IntakeOutput, PreparationRoot, ReductionOptions, Tokenizer, WorkflowClassification } from "@context-overflow/core";
 import { classifyArtifact, classifyIntent } from "@context-overflow/classifiers";
 import { IntegrityError, PreparationLimitError } from "./errors.js";
 
@@ -56,12 +56,27 @@ export function checkRoot(root: PreparationRoot, tokenizer: Tokenizer): void {
   if (!isDeepStrictEqual(root.intake.intent, expectedIntent)) {
     throw new IntegrityError("invalid-root", "Task intent must match the independent request or recorded explicit override, never artifact instructions.");
   }
-  if (root.schemaVersion === 3) {
+  if (root.schemaVersion === 4) {
+    const taskHash = root.intake.request === null ? null : hashText(root.intake.request);
+    if (root.classification.taskHash !== taskHash
+      || (root.task.presence === "present") !== (taskHash !== null)) {
+      throw new IntegrityError("invalid-root", "Pipeline classification is not bound to the exact original intake task.");
+    }
+    const sources = root.intake.sources.map(({ artifact }) => ({ sourceId: artifact.id, hash: artifact.hash }));
+    if (!isDeepStrictEqual(root.classification.sourceBindings, sources)) {
+      throw new IntegrityError("invalid-root", "Pipeline classification is not bound to the exact original source snapshot.");
+    }
+    if (root.classification.status === "classified"
+      && (root.evidenceContract === null || root.evidenceContract.workflow !== root.classification.workflow)) {
+      throw new IntegrityError("invalid-root", "Pipeline evidence contract does not match its classification.");
+    }
+  }
+  if (root.schemaVersion === 3 || (root.schemaVersion === 4 && root.scope !== undefined)) {
     const indexes = new Map(root.intake.sources.map(({ artifact }) => [artifact.id, createSourceIndex(artifact.content)]));
     let previousArtifactId = "";
     let previousEnd = 0;
     let hasSelectedRange = false;
-    for (const scopedRange of root.scope.ranges) {
+    for (const scopedRange of root.scope?.ranges ?? []) {
       const index = indexes.get(scopedRange.artifactId);
       if (index === undefined) {
         throw new IntegrityError("invalid-root", "A scoped range names a source outside the original intake.");
@@ -90,11 +105,14 @@ export function checkRoot(root: PreparationRoot, tokenizer: Tokenizer): void {
       throw new IntegrityError("invalid-root", "Scoped preparation requires at least one selected range.");
     }
   }
-  if (root.schemaVersion === 2 || (root.schemaVersion === 3 && root.restorations !== undefined)) {
+  if (root.schemaVersion === 2 || (root.schemaVersion === 3 && root.restorations !== undefined)
+    || (root.schemaVersion === 4 && root.restorations !== undefined)) {
     const { restorations, ...fields } = root;
     const parent = root.schemaVersion === 2
       ? caseHandleFor({ ...fields, schemaVersion: 1 } as PreparationRoot)
-      : caseHandleFor({ ...fields, schemaVersion: 3 } as PreparationRoot);
+      : root.schemaVersion === 4
+        ? caseHandleFor({ ...fields, schemaVersion: 4 } as PreparationRoot)
+        : caseHandleFor({ ...fields, schemaVersion: 3 } as PreparationRoot);
     let current = parent;
     // Incremental prefix hashing verifies the entire history chain without
     // serializing the full original intake once per restored block.
@@ -155,6 +173,35 @@ export function createPreparationRoot(
   tokenizer: Tokenizer = utf8EstimateTokenizer,
 ): PreparationRoot {
   const root = PreparationRootSchema.parse({ schemaVersion: 1, method: "reversible-v1", intake, options, tokenizer: tokenizer.descriptor });
+  checkRoot(root, tokenizer);
+  encodeRecord(root, PREPARATION_LIMITS.maxRootBytes);
+  return root;
+}
+
+export function createPipelinePreparationRoot(
+  intake: IntakeOutput,
+  classification: WorkflowClassification,
+  options: ReductionOptions = DEFAULT_REDUCTION_OPTIONS,
+  tokenizer: Tokenizer = utf8EstimateTokenizer,
+): Extract<PreparationRoot, { schemaVersion: 4 }> {
+  const task = intake.request === null
+    ? { presence: "absent" as const, hash: null }
+    : { presence: "present" as const, hash: hashText(intake.request) };
+  const root = PreparationRootSchema.parse({
+    schemaVersion: 4,
+    method: "reversible-pipeline-v1",
+    intake,
+    options,
+    tokenizer: tokenizer.descriptor,
+    policy: {
+      classifierVersion: "workflow-rules-v1",
+      analysisVersion: "analysis-v1",
+      reductionPolicy: { id: "reversible", version: "v1" },
+    },
+    task,
+    classification,
+    evidenceContract: classification.status === "classified" ? classification.evidenceContract : null,
+  }) as Extract<PreparationRoot, { schemaVersion: 4 }>;
   checkRoot(root, tokenizer);
   encodeRecord(root, PREPARATION_LIMITS.maxRootBytes);
   return root;

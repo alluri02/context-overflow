@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { classifyArtifact } from "@context-overflow/classifiers";
-import { DeveloperSignalSchema, RetrievalHandleSchema, countTokens, sliceSource, utf8EstimateTokenizer } from "@context-overflow/core";
+import { DeveloperSignalSchema, HashSchema, RetrievalHandleSchema, countTokens, sliceSource, utf8EstimateTokenizer } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
 import { prepareContext } from "@context-overflow/reducer";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
@@ -56,7 +56,7 @@ const SummarySchema = z.strictObject({
   tokenMethod: z.enum(["exact", "estimate"]),
 });
 
-const StateSchema = z.strictObject({
+const LegacyAutomaticPasteStateSchema = z.strictObject({
   schemaVersion: z.literal(1),
   stage: z.enum(["awaiting-decision", "active", "completed", "cancelled"]),
   anchor: RetrievalHandleSchema,
@@ -67,6 +67,32 @@ const StateSchema = z.strictObject({
   summary: SummarySchema,
   decisionAt: z.iso.datetime().nullable(),
 });
+
+export const PipelineAutomaticPasteStateSchema = z.strictObject({
+  schemaVersion: z.literal(2),
+  stage: z.enum(["awaiting-decision", "active", "completed", "cancelled"]),
+  anchor: RetrievalHandleSchema,
+  binding: ReviewBindingSchema,
+  request: z.string().min(1).max(16 * 1024),
+  sourceCount: z.number().int().positive().max(32),
+  lineCount: z.number().int().positive(),
+  summary: SummarySchema,
+  decisionAt: z.iso.datetime().nullable(),
+  pipeline: z.strictObject({
+    assessmentDigest: HashSchema,
+    assessmentVersion: z.literal(1),
+    projectionDigest: HashSchema,
+    projectionVersion: z.literal(1),
+    projectionKind: z.enum(["automatic-conversation", "configured-handoff", "manual"]),
+    taskHash: HashSchema.nullable(),
+    classification: z.enum(["unit-test-failure", "ci-failure", "runtime-failure"]).nullable(),
+    policyVersion: z.string().min(1).max(128),
+    reviewGeneration: z.uuid(),
+    reviewRevision: z.number().int().positive(),
+  }).nullable(),
+});
+
+const StateSchema = z.union([LegacyAutomaticPasteStateSchema, PipelineAutomaticPasteStateSchema]);
 
 export type AutomaticPasteSummary = z.infer<typeof SummarySchema>;
 export type AutomaticPasteState = z.infer<typeof StateSchema>;

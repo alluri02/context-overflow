@@ -1,5 +1,5 @@
 export {
-  REVIEW_LIMITS, ReviewError, ReviewBindingSchema, DecisionSchema, PageRequestSchema, TextRequestSchema,
+  REVIEW_LIMITS, ReviewError, ReviewBindingSchema, PipelineReviewBindingSchema, PipelineReviewStateSchema, ReviewStateSchema, DecisionSchema, PageRequestSchema, TextRequestSchema,
   ReviewSectionSchema, ReviewRetrievalTargetSchema, AddedEvidenceSchema,
 } from "./contracts.js";
 export type {
@@ -21,6 +21,10 @@ export type {
   CancellationToken, WorkflowClassifierPort, OptimizerPort, ProtectorPort, VerifierPort, LegacyScorePort,
 } from "./pipeline-ports.js";
 export type { ContextPipelineAssessment } from "./context-pipeline.js";
+export {
+  PIPELINE_ASSESSMENT_MAX_BYTES, sealPipelineAssessment, putPipelineAssessment, getPipelineAssessment,
+  publishPipelineReviewReference,
+} from "./pipeline-assessment.js";
 export type { AssessmentBody, PipelineAssessment } from "./pipeline-assessment.js";
 export type { ProtectStageResult } from "./stages/protect.js";
 export type { VerifyStageResult } from "./stages/verify.js";

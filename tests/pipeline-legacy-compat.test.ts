@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPipelinePreparationRoot, createPreparationRoot, caseHandleFor } from "@context-overflow/reducer";
+import { PreparationRootSchema } from "@context-overflow/core";
+import { PipelineReviewBindingSchema, ReviewBindingSchema, ReviewStateSchema } from "@context-overflow/review";
+import { intakeOf } from "./evidence-helpers.ts";
+
+function classification(intake: ReturnType<typeof intakeOf>, workflow: "unit-test-failure" | "ci-failure") {
+  const sources = intake.sources.map(({ artifact }) => ({ sourceId: artifact.id, hash: artifact.hash }));
+  const evidenceContract = {
+    schemaVersion: 1 as const,
+    workflow,
+    requirements: [{
+      requirementId: "failure",
+      applicability: "always" as const,
+      failureScope: "workflow" as const,
+      sourceScope: "any-source" as const,
+      description: "The captured failure",
+    }],
+  };
+  return {
+    schemaVersion: 1 as const,
+    classifierVersion: "workflow-rules-v1" as const,
+    status: "classified" as const,
+    workflow,
+    task: { presence: "absent" as const, hash: null },
+    taskHash: null,
+    sourceBindings: sources,
+    candidates: [workflow],
+    reasonCodes: ["fixture"],
+    citations: [{ kind: "task" as const, sourceId: null, range: null, reasonCode: "fixture" }],
+    evidenceContract,
+  };
+}
+
+test("legacy root dispatch remains v1 while explicit v4 policy changes identity", () => {
+  const intake = intakeOf([{ id: "log", content: "FAIL one\n" }], "diagnose");
+  const legacy = createPreparationRoot(intake);
+  const v4a = createPipelinePreparationRoot(intake, classification(intake, "unit-test-failure"));
+  const v4b = createPipelinePreparationRoot(intake, classification(intake, "ci-failure"));
+  assert.equal(legacy.schemaVersion, 1);
+  assert.equal(PreparationRootSchema.parse(legacy).schemaVersion, 1);
+  assert.equal(v4a.schemaVersion, 4);
+  assert.notEqual(caseHandleFor(v4a), caseHandleFor(v4b));
+  assert.equal(v4a.policy.reductionPolicy.version, "v1");
+});
+
+test("legacy review envelopes remain readable and v2 pipeline metadata is explicit", () => {
+  const handle = "blob:sha256:" + "1".repeat(64);
+  const subject = {
+    packageDigest: "sha256:" + "2".repeat(64),
+    payloadDigest: "sha256:" + "3".repeat(64),
+    anchorPreparation: { revision: 1, digest: "sha256:" + "4".repeat(64) },
+    casePreparation: { revision: 1, digest: "sha256:" + "5".repeat(64) },
+  };
+  const legacy = {
+    anchorCaseHandle: handle, caseHandle: handle,
+    generation: "00000000-0000-4000-8000-000000000001", revision: 1, ...subject,
+  };
+  assert.equal(ReviewBindingSchema.parse(legacy).revision, 1);
+  const pipeline = PipelineReviewBindingSchema.parse({
+    schemaVersion: 2, ...legacy,
+    pipeline: {
+      assessment: { handle, digest: "sha256:" + "6".repeat(64), schemaVersion: 1 },
+      projection: { digest: "sha256:" + "7".repeat(64), schemaVersion: 1, kind: "manual" },
+      task: null, sources: [], classification: { workflow: null, classifierVersion: "workflow-rules-v1" },
+      policy: { classifierVersion: "workflow-rules-v1", analysisVersion: "analysis-v1", reductionPolicyVersion: "v1" },
+    },
+  });
+  assert.equal(pipeline.schemaVersion, 2);
+  assert.equal(ReviewStateSchema.safeParse({
+    schemaVersion: 1, anchorCaseHandle: handle, caseHandle: handle, revision: 1,
+    generation: legacy.generation, status: "pending", reason: "opened", subject, decision: null,
+  }).success, true);
+});

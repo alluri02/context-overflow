@@ -232,7 +232,7 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             prepared.document.tokenChange,
             prepared.document.context.transformations,
             null,
-            { scopeKind: "scope" in prepared.root ? prepared.root.scope.kind : "whole-intake", mandatoryEvidencePreserved: true },
+            { scopeKind: (prepared.root.schemaVersion === 3 || prepared.root.schemaVersion === 4) && prepared.root.scope !== undefined ? prepared.root.scope.kind : "whole-intake", mandatoryEvidencePreserved: true },
           ),
           modelFit: deriveModelFitFacts(prepared.root.intake.request ?? ""),
         };

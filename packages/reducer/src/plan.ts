@@ -141,14 +141,15 @@ export function buildPlan(root: PreparationRoot, tokenizer: Tokenizer, retainAll
       lines.push(line);
     }
     const choices = root.schemaVersion === 2 || (root.schemaVersion === 3 && root.restorations !== undefined)
+      || (root.schemaVersion === 4 && root.restorations !== undefined)
       ? (root.restorations ?? []).filter((choice) => choice.source.artifactId === artifact.id) : [];
-    const selectedRanges = root.schemaVersion === 3
+    const selectedRanges = root.schemaVersion === 3 || (root.schemaVersion === 4 && root.scope !== undefined)
       ? [
-        ...root.scope.ranges.filter((range) => range.artifactId === artifact.id).map((range) => range.range),
+        ...(root.scope?.ranges ?? []).filter((range) => range.artifactId === artifact.id).map((range) => range.range),
         ...spans.map((span) => span.range),
       ]
       : [];
-    const originalOmissions = retainAll ? [] : root.schemaVersion === 3
+    const originalOmissions = retainAll ? [] : root.schemaVersion === 3 || root.schemaVersion === 4 && root.scope !== undefined
       ? chooseScopedOmissions(source, index, selectedRanges, tokenizer, originalTransformationOffset)
       : chooseOmissions(source, index, lines, spans, assessment.warnings, root.options, tokenizer, originalTransformationOffset);
     originalTransformationOffset += originalOmissions.length;
@@ -159,7 +160,8 @@ export function buildPlan(root: PreparationRoot, tokenizer: Tokenizer, retainAll
     }
     // Restoring can only grow visible source coverage. Re-planning masked repeat
     // runs could otherwise fold their previously visible boundary copies.
-    const omissions = root.schemaVersion === 1 || (root.schemaVersion === 3 && root.restorations === undefined) ? originalOmissions
+    const omissions = root.schemaVersion === 1 || (root.schemaVersion === 3 && root.restorations === undefined)
+      || (root.schemaVersion === 4 && root.restorations === undefined) ? originalOmissions
       : applyRetentions(source, index, originalOmissions, choices.map((choice) => choice.source.range), tokenizer, document.context.transformations.length);
     const sourceHeader = `\nSource ${artifact.id} (${artifact.type}); original utf8 bytes=${artifact.byteLength}; retrieve blob:${artifact.hash}\n`;
     const sourceFooter = `\nEnd source ${artifact.id}\n`;

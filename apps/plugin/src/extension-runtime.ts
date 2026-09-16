@@ -16,6 +16,7 @@ export {
 export {
   AUTOMATIC_PASTE_MIN_LINES,
   AUTOMATIC_PASTE_PROMPT_PREFIX,
+  PipelineAutomaticPasteStateSchema,
   AutomaticPasteWorkflow,
   createAutomaticPasteWorkflow,
   isAutomaticPaste,

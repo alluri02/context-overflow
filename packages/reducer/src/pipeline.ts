@@ -2,12 +2,12 @@ import {
   DEFAULT_REDUCTION_OPTIONS, EvidenceIdSchema, PREPARATION_LIMITS, PreparationRootSchema,
   RetrievalHandleSchema, hashBytes, utf8EstimateTokenizer,
 } from "@context-overflow/core";
-import type { IntakeOutput, PreparationRoot, PreparedContext, ReductionOptions, Tokenizer } from "@context-overflow/core";
+import type { IntakeOutput, PreparationRoot, PreparedContext, ReductionOptions, Tokenizer, WorkflowClassification } from "@context-overflow/core";
 import type { ContentStore } from "@context-overflow/retrieval";
 import { IntegrityError } from "./errors.js";
 import { buildPlan, planReduction } from "./plan.js";
 import type { ReductionPlan } from "./plan.js";
-import { caseHandleFor, checkRoot, decodeRecord, encodeRecord } from "./records.js";
+import { caseHandleFor, checkRoot, createPipelinePreparationRoot, decodeRecord, encodeRecord } from "./records.js";
 import { readVerifiedBlob, validateAgainstRoot } from "./validate.js";
 
 export interface ValidatedPreparation {
@@ -16,6 +16,10 @@ export interface ValidatedPreparation {
   root: PreparationRoot;
   document: PreparedContext;
 }
+
+export type PreparationMigrationResult =
+  | { status: "migrated"; previousCaseHandle: string; preparation: ValidatedPreparation; oldReviewInvalidated: true }
+  | { status: "migration-required"; reason: "historical-policy-unavailable" | "unsupported-root-version" };
 
 export async function loadPreparedContext(
   store: ContentStore,
@@ -50,6 +54,39 @@ export async function prepareContext(
 ): Promise<ValidatedPreparation> {
   const plan = planReduction(intake, options, tokenizer);
   return persistPlan(plan, store, tokenizer);
+}
+
+/** Explicit v4 coordinator seam; legacy prepareContext remains v1 by default. */
+export async function preparePipelineContext(
+  intake: IntakeOutput,
+  classification: WorkflowClassification,
+  store: ContentStore,
+  options: ReductionOptions = DEFAULT_REDUCTION_OPTIONS,
+  tokenizer: Tokenizer = utf8EstimateTokenizer,
+): Promise<ValidatedPreparation> {
+  const plan = buildPlan(createPipelinePreparationRoot(intake, classification, options, tokenizer), tokenizer);
+  return persistPlan(plan, store, tokenizer);
+}
+
+export async function migrateToPipelinePreparation(
+  store: ContentStore,
+  expectedCaseHandle: string,
+  classification: WorkflowClassification,
+  options?: ReductionOptions,
+  tokenizer: Tokenizer = utf8EstimateTokenizer,
+): Promise<PreparationMigrationResult> {
+  const current = await loadPreparedContext(store, expectedCaseHandle, tokenizer);
+  if (current.root.schemaVersion === 4) {
+    return { status: "migration-required", reason: "historical-policy-unavailable" };
+  }
+  const preparation = await preparePipelineContext(
+    current.root.intake,
+    classification,
+    store,
+    options ?? current.root.options,
+    tokenizer,
+  );
+  return { status: "migrated", previousCaseHandle: expectedCaseHandle, preparation, oldReviewInvalidated: true };
 }
 
 export async function prepareScopedContext(
@@ -90,7 +127,7 @@ export async function restoreOmission(
   if (omission?.kind !== "omitted") {
     throw new IntegrityError("unknown-retrieval", "Select an exact omission transformation from this case; a shared content handle is not an occurrence.");
   }
-  const previousRestorations = parent.root.schemaVersion === 2 || parent.root.schemaVersion === 3
+  const previousRestorations = parent.root.schemaVersion === 2 || parent.root.schemaVersion === 3 || parent.root.schemaVersion === 4
     ? (parent.root.restorations ?? []) : [];
   const restorations = [
     ...previousRestorations,
@@ -101,7 +138,7 @@ export async function restoreOmission(
       retrievalHandle: omission.retrievalHandle,
     },
   ];
-  const root = PreparationRootSchema.parse(parent.root.schemaVersion === 3 ? {
+  const root = PreparationRootSchema.parse(parent.root.schemaVersion === 3 || parent.root.schemaVersion === 4 ? {
     ...parent.root,
     restorations,
   } : {

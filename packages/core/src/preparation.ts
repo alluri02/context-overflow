@@ -8,6 +8,7 @@ import {
 import { EVIDENCE_LIMITS, ExtractionInputSchema } from "./evidence.js";
 import { HashSchema, IdentifierSchema, SourceRangeSchema, createSourceIndex, hashText } from "./source.js";
 import { TokenChangeSchema, TokenizerDescriptorSchema } from "./tokenizer.js";
+import { EvidenceContractSchema, TaskBindingSchema, WorkflowClassificationSchema } from "./workflow-contracts.js";
 
 export const PREPARATION_LIMITS = Object.freeze({
   maxLines: 262_144,
@@ -76,6 +77,35 @@ const ScopedPreparationRootSchema = z.strictObject({
   restorations: z.array(RestorationChoiceSchema).min(1).max(PREPARATION_LIMITS.maxRestorations).optional(),
 });
 
+export const PipelinePreparationPolicySchema = z.strictObject({
+  classifierVersion: z.literal("workflow-rules-v1"),
+  analysisVersion: z.literal("analysis-v1"),
+  reductionPolicy: z.strictObject({ id: z.literal("reversible"), version: z.literal("v1") }),
+});
+export type PipelinePreparationPolicy = z.infer<typeof PipelinePreparationPolicySchema>;
+
+const PipelinePreparationRootSchema = z.strictObject({
+  schemaVersion: z.literal(4),
+  method: z.literal("reversible-pipeline-v1"),
+  intake: ExtractionInputSchema,
+  options: ReductionOptionsSchema,
+  tokenizer: TokenizerDescriptorSchema,
+  policy: PipelinePreparationPolicySchema,
+  task: TaskBindingSchema,
+  classification: WorkflowClassificationSchema,
+  evidenceContract: EvidenceContractSchema.nullable(),
+  scope: ExplicitSourceScopeSchema.optional(),
+  restorations: z.array(RestorationChoiceSchema).min(1).max(PREPARATION_LIMITS.maxRestorations).optional(),
+}).superRefine((root, context) => {
+  if (root.classification.status === "classified"
+    && (root.evidenceContract === null || root.evidenceContract.workflow !== root.classification.workflow)) {
+    context.addIssue({ code: "custom", path: ["evidenceContract"], message: "A classified v4 root requires its matching evidence contract." });
+  }
+  if ((root.task.presence === "present") !== (root.classification.taskHash !== null)) {
+    context.addIssue({ code: "custom", path: ["classification", "taskHash"], message: "The v4 task binding must match the original intake task." });
+  }
+});
+
 // Do not add defaults to v1: stored root identities hash its exact serialization.
 export const PreparationRootSchema = z.discriminatedUnion("schemaVersion", [
   z.strictObject({ schemaVersion: z.literal(1), ...rootFields }),
@@ -85,6 +115,7 @@ export const PreparationRootSchema = z.discriminatedUnion("schemaVersion", [
     restorations: z.array(RestorationChoiceSchema).min(1).max(PREPARATION_LIMITS.maxRestorations),
   }),
   ScopedPreparationRootSchema,
+  PipelinePreparationRootSchema,
 ]).superRefine((root, context) => {
   if (root.schemaVersion !== 3) {
     return;

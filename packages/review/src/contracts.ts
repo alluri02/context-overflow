@@ -27,7 +27,7 @@ export const ReviewSubjectSchema = z.strictObject({
   casePreparation: PreparationVersionSchema,
 });
 
-export const ReviewBindingSchema = z.strictObject({
+const LegacyReviewBindingSchema = z.strictObject({
   anchorCaseHandle: RetrievalHandleSchema,
   caseHandle: RetrievalHandleSchema,
   generation: z.uuid(),
@@ -35,6 +35,26 @@ export const ReviewBindingSchema = z.strictObject({
   ...ReviewSubjectSchema.shape,
 });
 
+const PipelineIdentitySchema = z.strictObject({
+  assessment: z.strictObject({ handle: RetrievalHandleSchema, digest: HashSchema, schemaVersion: z.literal(1) }),
+  projection: z.strictObject({ digest: HashSchema, schemaVersion: z.literal(1), kind: z.enum(["automatic-conversation", "configured-handoff", "manual"]) }),
+  task: HashSchema.nullable(),
+  sources: z.array(z.strictObject({ sourceId: IdentifierSchema, hash: HashSchema })).max(32),
+  classification: z.strictObject({ workflow: z.enum(["unit-test-failure", "ci-failure", "runtime-failure"]).nullable(), classifierVersion: IdentifierSchema }),
+  policy: z.strictObject({ classifierVersion: IdentifierSchema, analysisVersion: IdentifierSchema, reductionPolicyVersion: IdentifierSchema }),
+});
+
+export const PipelineReviewBindingSchema = z.strictObject({
+  schemaVersion: z.literal(2),
+  anchorCaseHandle: RetrievalHandleSchema,
+  caseHandle: RetrievalHandleSchema,
+  generation: z.uuid(),
+  revision: RevisionSchema,
+  ...ReviewSubjectSchema.shape,
+  pipeline: PipelineIdentitySchema,
+});
+
+export const ReviewBindingSchema = z.union([LegacyReviewBindingSchema, PipelineReviewBindingSchema]);
 export type ReviewBinding = z.infer<typeof ReviewBindingSchema>;
 export type ReviewSubject = z.infer<typeof ReviewSubjectSchema>;
 
@@ -45,7 +65,7 @@ export const DecisionSchema = z.strictObject({
 });
 export type UserDecision = z.infer<typeof DecisionSchema>;
 
-export const ReviewStateSchema = z.strictObject({
+const LegacyReviewStateSchema = z.strictObject({
   schemaVersion: z.literal(1),
   anchorCaseHandle: RetrievalHandleSchema,
   caseHandle: RetrievalHandleSchema,
@@ -62,7 +82,32 @@ export const ReviewStateSchema = z.strictObject({
     context.addIssue({ code: "custom", message: "Inconsistent review status, subject or decision revision." });
   }
 });
+
+export const PipelineReviewStateSchema = z.strictObject({
+  schemaVersion: z.literal(2),
+  anchorCaseHandle: RetrievalHandleSchema,
+  caseHandle: RetrievalHandleSchema,
+  revision: RevisionSchema,
+  generation: z.uuid(),
+  status: z.enum(["pending", "approved", "rejected", "invalidated"]),
+  reason: z.enum(["opened", "restoring", "reprepared", "evidence-added", "approved", "rejected", "revoked", "validation-failed"]),
+  subject: ReviewSubjectSchema.nullable(),
+  decision: DecisionSchema.nullable(),
+  pipeline: PipelineIdentitySchema.nullable(),
+}).superRefine((state, context) => {
+  if ((state.status === "invalidated") !== (state.subject === null)
+    || (state.status === "approved") !== (state.decision !== null)
+    || (state.decision !== null && state.decision.reviewedRevision !== state.revision - 2)) {
+    context.addIssue({ code: "custom", message: "Inconsistent pipeline review status, subject or decision revision." });
+  }
+  if (state.status === "pending" && state.pipeline === null) {
+    context.addIssue({ code: "custom", path: ["pipeline"], message: "A v2 pending review requires pipeline metadata or explicit migration handling." });
+  }
+});
+
+export const ReviewStateSchema = z.union([LegacyReviewStateSchema, PipelineReviewStateSchema]);
 export type ReviewState = z.infer<typeof ReviewStateSchema>;
+export type PipelineIdentity = z.infer<typeof PipelineIdentitySchema>;
 
 export const AddedEvidenceSchema = z.strictObject({
   id: IdentifierSchema,
