@@ -19,6 +19,11 @@ test("automatic paste detection requires developer evidence plus forty lines or 
     level: "ERROR",
     message: "x".repeat(16 * 1024),
   })).join("\n");
+  const largeCompactExceptionLog = Array.from({ length: 3 }, (_, index) => JSON.stringify({
+    t: `2026-09-15T12:00:0${index}Z`,
+    l: "Error",
+    x: `System.TimeoutException: Synthetic failure ${"at Example.Run(); ".repeat(500)}`,
+  })).join("\n");
   const shortStructuredLog = JSON.stringify({ level: "ERROR", message: "Synthetic failure." });
   const prose = "An ordinary narrative sentence about a quiet afternoon. ".repeat(1_000);
 
@@ -27,6 +32,9 @@ test("automatic paste detection requires developer evidence plus forty lines or 
   assert.equal(largeStructuredLog.split("\n").length, 3);
   assert.ok(countTokens(largeStructuredLog, utf8EstimateTokenizer).count >= AUTOMATIC_PASTE_MIN_TOKENS);
   assert.equal(isAutomaticPaste(largeStructuredLog), true);
+  assert.equal(largeCompactExceptionLog.split("\n").length, 3);
+  assert.ok(countTokens(largeCompactExceptionLog, utf8EstimateTokenizer).count >= AUTOMATIC_PASTE_MIN_TOKENS);
+  assert.equal(isAutomaticPaste(largeCompactExceptionLog), true);
   assert.equal(isAutomaticPaste(shortStructuredLog), false);
   assert.ok(countTokens(prose, utf8EstimateTokenizer).count >= AUTOMATIC_PASTE_MIN_TOKENS);
   assert.equal(isAutomaticPaste(prose), false);

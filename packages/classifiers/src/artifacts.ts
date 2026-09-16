@@ -44,7 +44,7 @@ const rules: readonly Rule[] = [
   { type: "stack-trace", signal: "python-frame", pattern: /^[ \t]+File "[^"\n]+", line \d+(?:, in [^\n]+)?$/m },
   { type: "log", signal: "log-level", pattern: /^(?:\[(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\]|(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL):?)[ \t]+\S/m },
   { type: "log", signal: "timestamped-log", pattern: /^\[?\d{4}-\d{2}-\d{2}[T ][\d:.]+(?:Z|[+-]\d{2}:\d{2})?\]?[ \t]+(?:\[(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\]|(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\b)/m },
-  { type: "log", signal: "structured-log-level", pattern: /"(?:level|severity)"[ \t]*:[ \t]*"(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)"/i },
+  { type: "log", signal: "structured-log-level", pattern: /"(?:level|severity|@?l)"[ \t]*:[ \t]*"(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)"/i },
   { type: "source", signal: "javascript-declaration", pattern: /^(?:export[ \t]+(?:default[ \t]+)?)?(?:(?:async[ \t]+)?function[ \t]+[A-Za-z_$][\w$]*[ \t]*\(|(?:const|let|var)[ \t]+[A-Za-z_$][\w$]*[ \t]*(?::[^=\n]+=|=))/m },
   { type: "source", signal: "type-declaration", pattern: /^(?:export[ \t]+)?(?:interface|type|class|enum)[ \t]+[A-Za-z_$][\w$]*[ \t<={]/m },
   { type: "source", signal: "python-definition", pattern: /^(?:async[ \t]+)?def[ \t]+[A-Za-z_]\w*\(/m },

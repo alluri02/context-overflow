@@ -126,7 +126,8 @@ Starting another preview is an explicit new review.
 ### Automatic app paste workflow
 
 When an enabled extension sees recognized test output, build output, stack
-traces, logs, source, diffs, or issue evidence that is at least 40 lines or
+traces, plain or structured logs (including compact `l`/`@l` level fields),
+source, diffs, or issue evidence that is at least 40 lines or
 roughly 1,000 estimated tokens (ceil of UTF-8 bytes divided by four), it prepares
 the paste as a session-local source without requiring `CONTEXT_OVERFLOW_CONFIG`.
 Ordinary long prose continues normally. If Copilot converted the paste into an
