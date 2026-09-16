@@ -71,7 +71,9 @@ export function findMapping(mappings: readonly SourceMapping[], position: number
 }
 
 export function buildPlan(root: PreparationRoot, tokenizer: Tokenizer, retainAll = false): ReductionPlan {
-  const ledger = extractEvidence(root.intake);
+  const ledger = extractEvidence(root.intake, {
+    preserveOutcomeDeclarations: root.schemaVersion === 4,
+  });
   const assessment = assessReadiness(ledger);
   const caseHandle = caseHandleFor(root);
   const document: PreparedContext = {

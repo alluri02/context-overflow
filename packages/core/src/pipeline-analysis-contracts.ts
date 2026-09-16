@@ -175,6 +175,24 @@ export const OriginalSourceMatchesSchema = z.strictObject({
 });
 export type OriginalSourceMatches = z.infer<typeof OriginalSourceMatchesSchema>;
 
+export const ContradictionDeclarationSchema = z.strictObject({
+  declarationId: IdentifierSchema,
+  sourceId: IdentifierSchema,
+  kind: z.enum(["overall-result", "exit-status"]),
+  value: DescriptionSchema,
+  outcome: z.enum(["success", "failure"]),
+  citation: SourceReferenceSchema,
+  runId: IdentifierSchema.nullable(),
+  scopeCitations: z.array(SourceReferenceSchema).max(8),
+});
+export type ContradictionDeclaration = z.infer<typeof ContradictionDeclarationSchema>;
+
+export const OriginalContradictionsSchema = z.strictObject({
+  method: z.literal("original-contradictions-v1"),
+  declarations: z.array(ContradictionDeclarationSchema).max(256),
+});
+export type OriginalContradictions = z.infer<typeof OriginalContradictionsSchema>;
+
 export const OriginalScopeInputSchema = z.strictObject({
   sourceId: IdentifierSchema,
   sourceHash: HashSchema,
@@ -194,6 +212,10 @@ export const OriginalAnalysisProjectionSchema = z.strictObject({
   diagnostics: OriginalDiagnosticsSchema,
   completeness: OriginalCompletenessSchema,
   sourceMatches: OriginalSourceMatchesSchema,
+  contradictions: OriginalContradictionsSchema.default({
+    method: "original-contradictions-v1",
+    declarations: [],
+  }),
   repetition: RepetitionCandidatesSchema,
   scopes: z.array(OriginalScopeInputSchema).max(32),
   missingFacts: OriginalMissingFactsSchema,

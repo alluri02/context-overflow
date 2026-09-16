@@ -31,6 +31,13 @@ export interface ConflictResult {
   readonly conflictFindings: readonly Finding[];
 }
 
+export interface DeterministicConflictResult {
+  readonly noise: NoiseResult;
+  readonly conflictEvaluations: readonly [CqEvaluation];
+  readonly conflictFindings: readonly Finding[];
+  readonly declarations: ReadonlyArray<NonNullable<OriginalAnalysis["projection"]>["contradictions"]["declarations"][number]>;
+}
+
 function citationsFor(analysis: OriginalAnalysis, sourceId: string) {
   return analysis.citations
     .filter((citation) => citation.artifactId === sourceId)
@@ -121,4 +128,78 @@ export function evaluateConflict(input: ConflictInput): ConflictResult {
   return result;
 }
 
+export function evaluateDeterministicConflict(input: ConflictInput): DeterministicConflictResult {
+  NoiseResultSchema.parse(input.noise);
+  const analysis = OriginalAnalysisSchema.parse(input.originalAnalysis);
+  const declarations = analysis.projection?.contradictions.declarations ?? [];
+  const bySource = new Map<string, typeof declarations>();
+  for (const declaration of declarations) {
+    const current = bySource.get(declaration.sourceId) ?? [];
+    current.push(declaration);
+    bySource.set(declaration.sourceId, current);
+  }
+  const confirmed = [...bySource.values()].flatMap((sourceDeclarations) => {
+    const pairs: [typeof declarations[number], typeof declarations[number]][] = [];
+    for (let left = 0; left < sourceDeclarations.length; left += 1) {
+      for (let right = left + 1; right < sourceDeclarations.length; right += 1) {
+        const first = sourceDeclarations[left]!;
+        const second = sourceDeclarations[right]!;
+        if (first.outcome !== second.outcome
+          && first.runId !== null
+          && first.runId === second.runId) {
+          pairs.push([first, second]);
+        }
+      }
+    }
+    return pairs;
+  });
+  const unknown = [...bySource.values()].some((sourceDeclarations) => {
+    const outcomes = new Set(sourceDeclarations.map(({ outcome }) => outcome));
+    return outcomes.size > 1 && !confirmed.some(([first]) => first.sourceId === sourceDeclarations[0]?.sourceId);
+  });
+  const citations = confirmed.flatMap(([first, second]) => [
+    first.citation, second.citation, ...first.scopeCitations, ...second.scopeCitations,
+  ]);
+  const finding = confirmed.length === 0 ? undefined : FindingSchema.parse({
+    findingId: `legacy-conflict-${confirmed[0]![0].sourceId}-${confirmed[0]![0].citation.range.utf16.start}`,
+    detectorId: "legacy-conflict",
+    category: "conflict",
+    authority: "deterministic",
+    requirementId: null,
+    factKind: "contradictory-declarations",
+    failure: null,
+    citations: [...new Map(citations.map((citation) => [
+      `${citation.artifactId}:${citation.range.utf16.start}:${citation.range.utf16.end}`,
+      citation,
+    ])).values()],
+    evidenceCoverage: "present",
+    suggestedNextEvidence: ["Provide the command or run boundary that explains the incompatible outcome declarations; no outcome is selected automatically."],
+  });
+  const outcome = finding !== undefined ? "detected" : unknown ? "insufficient-evidence" : "not-detected";
+  const reasonCodes = finding !== undefined
+    ? ["same-run-contradiction"]
+    : unknown ? ["contradictory-declarations-scope-unknown"] : ["no-same-run-contradiction"];
+  const result = {
+    noise: input.noise,
+    declarations,
+    conflictEvaluations: [CqEvaluationSchema.parse({
+      detectorId: "legacy-conflict",
+      detectorVersion: "legacy-conflict-v1",
+      category: "conflict",
+      outcome,
+      reasonCodes,
+      findingIds: finding === undefined ? [] : [finding.findingId],
+      observedFactReferences: (finding === undefined ? declarations : confirmed.flatMap(([first, second]) => [first, second]))
+        .map(({ declarationId }) => declarationId),
+      appliedTransformationIds: [],
+    })],
+    conflictFindings: finding === undefined ? [] : [finding],
+  } satisfies DeterministicConflictResult;
+  if (result.noise !== input.noise || result.noise.reducedTextHash !== input.noise.reducedTextHash) {
+    throw new Error("Deterministic Conflict stage mutated the Noise result.");
+  }
+  return result;
+}
+
+export const optimizeDeterministicConflict = evaluateDeterministicConflict;
 export const optimizeConflict = evaluateConflict;

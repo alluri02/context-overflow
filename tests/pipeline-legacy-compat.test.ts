@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPipelinePreparationRoot, createPreparationRoot, caseHandleFor } from "@context-overflow/reducer";
 import { PreparationRootSchema } from "@context-overflow/core";
+import { extractEvidence } from "@context-overflow/evidence";
 import { PipelineReviewBindingSchema, ReviewBindingSchema, ReviewStateSchema } from "@context-overflow/review";
 import { intakeOf } from "./evidence-helpers.ts";
 
@@ -47,6 +48,23 @@ test("legacy root dispatch remains v1 while explicit v4 policy changes identity"
   assert.equal(v4a.policy.reductionPolicy.version, "v1");
   assert.equal(v4a.policy.classifierVersion, "workflow-rules-v1");
   assert.equal(v4Binary.policy.classifierVersion, "binary-workflow-rules-v1");
+});
+
+test("outcome declaration preservation is opt-in for legacy extraction and enabled for v4", () => {
+  const content = [
+    "worker progress 1",
+    "run_id=worker-17",
+    "overall result: passed",
+    "worker progress 2",
+    "overall result: failed",
+  ].join("\n");
+  const intake = intakeOf([{ id: "log", content }], "diagnose");
+  const legacyEvidence = extractEvidence(intake);
+  const pipelineEvidence = extractEvidence(intake, { preserveOutcomeDeclarations: true });
+  assert.equal(legacyEvidence.evidence.some(({ content: value }) => value.includes("overall result: passed")), false);
+  assert.equal(pipelineEvidence.evidence.some(({ content: value }) => value.includes("overall result: passed")), true);
+  const legacyAgain = extractEvidence(intake);
+  assert.deepEqual(legacyAgain, legacyEvidence);
 });
 
 test("legacy review envelopes remain readable and v2 pipeline metadata is explicit", () => {

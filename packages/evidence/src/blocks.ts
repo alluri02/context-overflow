@@ -18,7 +18,7 @@ interface Hunk {
   newSeen: number;
 }
 
-export function extractSource(collector: Collector): void {
+export function extractSource(collector: Collector, preserveOutcomeDeclarations = false): void {
   const { content } = collector.index;
   const candidates = collector.source.classification.candidates;
   for (const category of ["code", "diff"] as const) {
@@ -110,7 +110,7 @@ export function extractSource(collector: Collector): void {
       collector.add(line.start, line.end, "stack-frame", 0.95,
         "traceback-header: Preserve the trace header as frame context.");
     }
-    const signals = extractLine(collector, line);
+    const signals = extractLine(collector, line, preserveOutcomeDeclarations);
     if (pythonContext && !signals.pythonFrame && /^[ \t]+\S/.test(line.text) && body.length > 0) {
       collector.add(line.start, line.end, "code", 0.85,
         "python-frame-context: Preserve the source line immediately following a Python frame.");

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
   BinaryWorkflowClassificationSchema,
   IntakeOutputSchema,
+  OriginalAnalysisSchema,
   createArtifact,
   countTokens,
   createPipelineClassificationEnvelope,
@@ -136,6 +137,21 @@ test("one analysis object can be shared by later adapters without classifier or 
   const analysis = analyzeOriginalSources({
     intake: intake([source("log", "output.log", "FAIL one\n")]),
     classification: envelope(intake([source("log", "output.log", "FAIL one\n")])),
+  });
+
+  test("older original-analysis projections default deterministic contradiction data", () => {
+    const analysis = analyzeOriginalSources({
+      intake: intake([source("log", "output.log", "run_id=one\noverall result: passed\n")]),
+      classification: envelope(intake([source("log", "output.log", "run_id=one\noverall result: passed\n")])),
+    });
+    assert.ok(analysis.projection);
+    const legacyProjection = { ...analysis, projection: { ...analysis.projection } };
+    delete (legacyProjection.projection as { contradictions?: unknown }).contradictions;
+    const parsed = OriginalAnalysisSchema.parse(legacyProjection);
+    assert.deepEqual(parsed.projection?.contradictions, {
+      method: "original-contradictions-v1",
+      declarations: [],
+    });
   });
   const seen: unknown[] = [];
   const noise = (value: typeof analysis) => { seen.push(value); return value; };

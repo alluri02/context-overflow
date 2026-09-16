@@ -13,6 +13,7 @@ import {
   type OriginalAnalysis,
   type PipelineClassificationEnvelope,
   type SufficiencyReport,
+  type ContradictionDeclaration,
   AuthorizedSourceComparisonSchema,
   type AuthorizedSourceComparison,
 } from "@context-overflow/core";
@@ -20,6 +21,7 @@ import { extractEvidence } from "./index.js";
 import { assessCompleteness } from "./completeness.js";
 import { parseDiagnosticFacts } from "./diagnostics.js";
 import { withExactContentMatches } from "@context-overflow/core";
+import { sourceLines } from "@context-overflow/core";
 
 export type PipelineAnalysis = OriginalAnalysis;
 
@@ -37,12 +39,46 @@ function countUnit(source: string): "failures" | "test-files" | "unknown" {
   return "unknown";
 }
 
+function parseContradictionDeclarations(artifact: IntakeOutput["sources"][number]["artifact"]): ContradictionDeclaration[] {
+  const index = createSourceIndex(artifact.content);
+  const declarations: ContradictionDeclaration[] = [];
+  let runId: string | null = null;
+  let scopeCitation: { artifactId: string; range: ReturnType<typeof index.rangeFor> } | undefined;
+  for (const line of sourceLines(artifact.content)) {
+    const run = /\b(?:run[_ -]?id|run)\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._:-]*)|\bCI\s+run\s+([A-Za-z0-9][A-Za-z0-9._:-]*)/i.exec(line.text);
+    const capturedRunId = run?.[1] ?? run?.[2];
+    if (capturedRunId !== undefined) {
+      runId = capturedRunId;
+      scopeCitation = { artifactId: artifact.id, range: index.rangeFor(line.start, line.next) };
+    }
+    const overall = /^[ \t]*(?:(?:INFO|\[INFO\])[: \t]+)?overall result:[ \t]*(passed|failed|success|failure)[ \t]*$/i.exec(line.text);
+    const exit = /^[ \t]*(?:(?:INFO|\[INFO\])[: \t]+)?exit (?:code|status):[ \t]*(-?\d{1,10})[ \t]*$/i.exec(line.text);
+    const kind = overall !== null ? "overall-result" : exit !== null ? "exit-status" : undefined;
+    const captured = overall?.[1] ?? exit?.[1];
+    if (kind === undefined || captured === undefined) continue;
+    const outcome = overall !== null
+      ? /^(?:passed|success)$/i.test(captured) ? "success" : "failure"
+      : Number(captured) === 0 ? "success" : "failure";
+    declarations.push({
+      declarationId: `declaration-${artifact.id}-${line.start}-${kind}`,
+      sourceId: artifact.id,
+      kind,
+      value: overall !== null ? captured.toLowerCase() : String(Number(captured)),
+      outcome,
+      citation: { artifactId: artifact.id, range: index.rangeFor(line.start, line.next) },
+      runId,
+      scopeCitations: scopeCitation === undefined ? [] : [scopeCitation],
+    });
+  }
+  return declarations;
+}
+
 export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAnalysis {
   const intake = IntakeOutputSchema.parse(input.intake);
   const classification = PipelineClassificationEnvelopeSchema.parse(input.classification);
   const comparisons = (input.authorizedSourceComparisons ?? []).map((comparison) =>
     AuthorizedSourceComparisonSchema.parse(comparison));
-  const ledger = extractEvidence(intake);
+  const ledger = extractEvidence(intake, { preserveOutcomeDeclarations: true });
   const sourceById = new Map(intake.sources.map(({ artifact }) => [artifact.id, artifact]));
   const expectedTaskHash = intake.request === null ? null : hashText(intake.request);
   const expectedBindings = intake.sources.map(({ artifact }) => ({ id: artifact.id, hash: artifact.hash }));
@@ -106,6 +142,7 @@ export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAn
       exitCode: facts.metadata.exitCode,
     };
   });
+  const contradictions = intake.sources.flatMap(({ artifact }) => parseContradictionDeclarations(artifact));
   const failures = diagnostics.flatMap(({ failures: sourceFailures }) => sourceFailures.map(({ failureId, sourceId }) => ({ failureId, sourceId })));
   const citations = ledger.evidence.map((span) => ({ artifactId: span.artifactId, range: span.range }));
   const scopes = intake.sources.map(({ artifact }) => ({
@@ -144,6 +181,10 @@ export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAn
       unavailable: false as const,
       unavailableReason: null,
     },
+    contradictions: {
+      method: "original-contradictions-v1" as const,
+      declarations: contradictions,
+    },
     repetition: deriveRepetitionCandidates(
       intake.sources.map(({ artifact }) => ({ id: artifact.id, content: artifact.content })),
       ledger.evidence,
@@ -166,6 +207,7 @@ export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAn
     observationIds: [
       ...ledger.evidence.map((span) => span.id),
       ...failures.map(({ failureId }) => failureId),
+      ...contradictions.map(({ declarationId }) => declarationId),
     ],
     ...(comparisons.length === 0 ? {} : { authorizedSourceComparisons: comparisons }),
     projection,

@@ -143,7 +143,7 @@ export interface LineSignals {
   pythonFrame: boolean;
 }
 
-export function extractLine(collector: Collector, line: Line): LineSignals {
+export function extractLine(collector: Collector, line: Line, preserveOutcomeDeclarations = false): LineSignals {
   const offset = structuralStart(line.text);
   const body = line.text.slice(offset);
   const base = line.start + offset;
@@ -151,6 +151,12 @@ export function extractLine(collector: Collector, line: Line): LineSignals {
   // identify evidence; captures and emitted ranges still use the original text.
   const diagnostic = body.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
   let exceptionMessage = false;
+  if (preserveOutcomeDeclarations
+    && (/^[ \t]*(?:(?:INFO|\[INFO\])[: \t]+)?(?:overall result:[ \t]*(?:passed|failed|success|failure)|exit (?:code|status):[ \t]*-?\d{1,10})[ \t]*$/i.test(line.text)
+      || /^\s*(?:run[_ -]?id\s*[:=]\s*[A-Za-z0-9][A-Za-z0-9._:-]*|CI\s+run\s+[A-Za-z0-9][A-Za-z0-9._:-]*)\s*$/i.test(line.text))) {
+    collector.add(line.start, line.end, "identifier", 0.98,
+      "outcome-declaration: Preserve the complete explicit outcome declaration before reversible Noise reduction.");
+  }
   let levelError = /(?:^|[\s[(+\-])(?:error|fatal)(?=$|[\s:\]])|(?:^|[\s:])error(?:\[[A-Z]\d+\]|[ \t]+[A-Z]+\d+):|^(?:panic:|thread '[^'\r\n]+' panicked at|assertion failed:|Program received signal SIG[A-Z]+,|Assertion `[^`\r\n]+' failed\.)|^E[ \t]{2,}\S/i.test(diagnostic);
   // Consume whole word tokens before testing suffixes, rather than retrying a greedy
   // "*Error" pattern at every character of a long, almost-matching identifier.

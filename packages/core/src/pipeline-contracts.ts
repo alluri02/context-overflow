@@ -96,6 +96,10 @@ export const OriginalAnalysisSchema = z.strictObject({
   if (new Set(observationIds).size !== observationIds.length) {
     context.addIssue({ code: "custom", path: ["observationIds"], message: "Observation IDs must be unique." });
   }
+  const declarationIds = analysis.projection?.contradictions.declarations.map(({ declarationId }) => declarationId) ?? [];
+  if (new Set(declarationIds).size !== declarationIds.length) {
+    context.addIssue({ code: "custom", path: ["projection", "contradictions"], message: "Contradiction declaration IDs must be unique." });
+  }
   for (const comparison of analysis.authorizedSourceComparisons ?? []) {
     const captured = analysis.sources.find(({ sourceId }) => sourceId === comparison.captured.sourceId);
     if (captured === undefined || captured.hash !== comparison.captured.hash) {
