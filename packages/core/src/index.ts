@@ -15,3 +15,4 @@ export * from "./repetition-candidates.js";
 export * from "./model-fit.js";
 export * from "./gate.js";
 export * from "./transport.js";
+export * from "./workflow-contracts.js";

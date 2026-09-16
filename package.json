@@ -35,7 +35,8 @@
     "cli": "node apps/cli/bin/context-overflow.js",
     "demo": "node apps/cli/bin/context-overflow.js demo",
     "demo:video": "node scripts/demo-video.mjs",
-    "eval": "node apps/cli/bin/context-overflow.js eval"
+    "eval": "node apps/cli/bin/context-overflow.js eval",
+    "goldens:workflow": "node scripts/workflow-goldens.mjs"
   },
   "devDependencies": {
     "@types/node": "24.13.3",

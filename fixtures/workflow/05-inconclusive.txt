@@ -1,0 +1,43 @@
+Please help.
+
+ERROR synthetic operation stopped.
+detail 01: no additional metadata available
+detail 02: no additional metadata available
+detail 03: no additional metadata available
+detail 04: no additional metadata available
+detail 05: no additional metadata available
+detail 06: no additional metadata available
+detail 07: no additional metadata available
+detail 08: no additional metadata available
+detail 09: no additional metadata available
+detail 10: no additional metadata available
+detail 11: no additional metadata available
+detail 12: no additional metadata available
+detail 13: no additional metadata available
+detail 14: no additional metadata available
+detail 15: no additional metadata available
+detail 16: no additional metadata available
+detail 17: no additional metadata available
+detail 18: no additional metadata available
+detail 19: no additional metadata available
+detail 20: no additional metadata available
+detail 21: no additional metadata available
+detail 22: no additional metadata available
+detail 23: no additional metadata available
+detail 24: no additional metadata available
+detail 25: no additional metadata available
+detail 26: no additional metadata available
+detail 27: no additional metadata available
+detail 28: no additional metadata available
+detail 29: no additional metadata available
+detail 30: no additional metadata available
+detail 31: no additional metadata available
+detail 32: no additional metadata available
+detail 33: no additional metadata available
+detail 34: no additional metadata available
+detail 35: no additional metadata available
+detail 36: no additional metadata available
+detail 37: no additional metadata available
+detail 38: no additional metadata available
+detail 39: no additional metadata available
+detail 40: no additional metadata available

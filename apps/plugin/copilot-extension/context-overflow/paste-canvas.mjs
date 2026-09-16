@@ -144,6 +144,9 @@ textarea {
       <span id="verdict" class="badge">Loading</span>
     </div>
     <p id="statement"></p>
+    <h2>Workflow classification</h2>
+    <div><span id="workflow-label" class="badge">Loading</span></div>
+    <p id="workflow-reason" class="muted"></p>
     <h2>Estimated context</h2>
     <div class="token-flow">
       <span id="original" class="token-number">--</span>
@@ -199,6 +202,12 @@ function render(state) {
   byId("verdict").textContent = summary ? summary.verdict + " · " + summary.decision : state.stage;
   byId("verdict").className = "badge " + (summary?.verdict || "");
   byId("statement").textContent = summary?.statement || "No active automatic paste review.";
+  const workflow = summary?.workflow;
+  byId("workflow-label").textContent = workflow
+    ? workflow.label + " · " + Math.round(workflow.confidence * 100) + "%" + (workflow.ambiguous ? " · ambiguous" : "")
+    : "Unavailable";
+  byId("workflow-label").className = "badge " + (workflow?.ambiguous ? "partial" : workflow?.label || "");
+  byId("workflow-reason").textContent = workflow?.reason || "";
   byId("original").textContent = summary ? format(summary.originalTokens) : "--";
   byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";
   byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";

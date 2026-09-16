@@ -1,0 +1,45 @@
+Fix this failing test.
+
+TAP version 13
+ok 1 - loads catalog
+ok 2 - reads prices
+ok 3 - validates currency
+ok 4 - accepts quantity
+ok 5 - rejects negative quantity
+ok 6 - applies tax
+ok 7 - applies shipping
+ok 8 - rounds cents
+ok 9 - formats total
+ok 10 - handles empty cart
+ok 11 - handles one item
+ok 12 - handles two items
+ok 13 - handles discounts
+ok 14 - ignores expired coupon
+ok 15 - accepts active coupon
+ok 16 - caps discount
+ok 17 - retains subtotal
+ok 18 - returns breakdown
+ok 19 - serializes result
+ok 20 - parses result
+ok 21 - handles zero tax
+ok 22 - handles zero shipping
+ok 23 - handles decimal price
+ok 24 - handles integer price
+ok 25 - handles large quantity
+ok 26 - handles small quantity
+ok 27 - uses configured locale
+ok 28 - uses configured currency
+ok 29 - rejects missing price
+ok 30 - rejects missing quantity
+ok 31 - keeps source immutable
+ok 32 - does not mutate cart
+ok 33 - returns a number
+ok 34 - exposes diagnostics
+ok 35 - includes item names
+not ok 36 - adds prices
+Expected: 6
+Received: 5
+at total (src/total.ts:22:3)
+tests 36
+pass 35
+fail 1

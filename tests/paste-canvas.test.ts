@@ -20,6 +20,12 @@ interface CanvasState {
     suggestions: string[];
     tokenizer: string;
     tokenMethod: string;
+    workflow: {
+      label: "ci_failure" | "bug_fix";
+      confidence: number;
+      ambiguous: boolean;
+      reason: string;
+    };
   };
 }
 
@@ -54,6 +60,12 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
       suggestions: ["Add the exact RateTable.cs source captured by this run."],
       tokenizer: "utf8-bytes-div-4 v1",
       tokenMethod: "estimate",
+      workflow: {
+        label: "ci_failure",
+        confidence: 0.73,
+        ambiguous: false,
+        reason: "CI provider and failed-run evidence are decisive.",
+      },
     },
   };
   let state = base;
@@ -93,6 +105,9 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.match(pageText, /Go ahead with this evidence/);
   assert.match(pageText, /estimated tokens/);
   assert.match(pageText, /Selected context action/);
+  assert.match(pageText, /Workflow classification/);
+  assert.match(pageText, /id="workflow-label"/);
+  assert.match(pageText, /workflow-label.*\.textContent/s);
   assert.match(pageText, /Suggested reduced prompt/);
   assert.match(pageText, /id="suggested-prompt"[^>]*readonly/);
   assert.doesNotMatch(pageText, /signal-status/);
@@ -104,7 +119,9 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
     headers: { "x-context-overflow-token": token },
   });
   assert.equal(initial.status, 200);
-  assert.equal((await initial.json() as CanvasState).summary.savedPercent, 97);
+  const initialState = await initial.json() as CanvasState;
+  assert.equal(initialState.summary.savedPercent, 97);
+  assert.equal(initialState.summary.workflow.label, "ci_failure");
 
   const evidence = await fetch(`${location.origin}/api/evidence`, {
     method: "POST",

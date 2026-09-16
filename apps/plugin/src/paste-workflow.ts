@@ -54,6 +54,12 @@ const SummarySchema = z.strictObject({
   ]),
   tokenizer: z.string().min(1),
   tokenMethod: z.enum(["exact", "estimate"]),
+  workflow: z.strictObject({
+    label: z.enum(["ci_failure", "bug_fix"]),
+    confidence: z.number().min(0).max(1),
+    ambiguous: z.boolean(),
+    reason: z.string().min(1),
+  }).optional(),
 });
 
 const StateSchema = z.strictObject({
@@ -219,6 +225,7 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
     ],
     tokenizer: `${receipt.tokenChange.after.tokenizer.name} v${receipt.tokenChange.after.tokenizer.version}`,
     tokenMethod: receipt.tokenChange.after.tokenizer.method,
+    workflow: receipt.workflow,
   });
 }
 
@@ -297,8 +304,12 @@ export class AutomaticPasteWorkflow {
         && "stage" in stored && stored.stage === "awaiting-decision"
         && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
         && !("suggestedPrompt" in stored.summary);
+      const needsWorkflow = typeof stored === "object" && stored !== null
+        && "stage" in stored && stored.stage === "awaiting-decision"
+        && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
+        && !("workflow" in stored.summary);
       this.#state = StateSchema.parse(stored);
-      if (needsSuggestedPrompt) {
+      if (needsSuggestedPrompt || needsWorkflow) {
         const review = await loadReview(await this.#store(), this.#state.anchor, this.#state.binding);
         const receipt = createReceiptSummary(review);
         await this.#save(viewFor({
