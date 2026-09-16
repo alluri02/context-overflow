@@ -513,8 +513,9 @@ skill, and MCP runtime together.
 
 Close any existing GitHub Copilot app process, then restart the app. In a new
 project session, paste recognized developer evidence such as test output, build
-output, a stack trace, logs, source, a diff, or an issue report that is at least
-40 lines or roughly 1,000 estimated tokens (ceil of UTF-8 bytes divided by four).
+output, a stack trace, plain or structured logs (including compact `l`/`@l`
+level fields), source, a diff, or an issue report that is at least 40 lines or
+roughly 1,000 estimated tokens (ceil of UTF-8 bytes divided by four).
 The `onUserPromptSubmitted` hook intercepts it before model processing, even when
 the app converted the large paste into its session-owned
 `pasted-text-<uuid>.txt` attachment. It prepares a validated reduced case in the
@@ -526,6 +527,11 @@ The canvas shows:
 - evidence sufficiency, verdict, readiness, and missing evidence;
 - the original -> prepared estimated token count and reduction;
 - one question with **Update evidence** and **Go ahead with this evidence**.
+
+A zero reduction is valid for evidence-dense input. The reversible reducer only
+omits profitable repeated physical lines, explicit success lines, and
+boilerplate; it retains protected evidence byte-exact rather than summarizing a
+few oversized structured-log records.
 
 Go ahead records the user's decision and sends only the prepared payload back to
 the current app conversation. Partial or insufficient cases carry an explicit

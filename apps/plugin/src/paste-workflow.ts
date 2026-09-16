@@ -145,6 +145,9 @@ function reviewPrompt(summary: AutomaticPasteSummary, request: string): string {
     summary.statement,
     `Verdict: ${summary.verdict}; gate decision: ${summary.decision}; readiness: ${summary.readiness}.`,
     `Estimated context: ${summary.originalTokens} -> ${summary.preparedTokens} tokens; reduced by ${summary.savedTokens} (${summary.savedPercent}%).`,
+    ...(summary.savedTokens === 0
+      ? ["Reduction note: No safe whole-line omission was available; protected evidence was retained byte-exact."]
+      : []),
     `Estimator: ${summary.tokenizer}; method: ${summary.tokenMethod}. These are context estimates, not actual model usage.`,
     "Evidence gaps:",
     ...gaps,

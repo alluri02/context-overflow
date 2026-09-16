@@ -84,6 +84,8 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.match(pageText, /Update evidence/);
   assert.match(pageText, /Go ahead with this evidence/);
   assert.match(pageText, /estimated tokens/);
+  assert.match(pageText, /No safe whole-line reduction was available/);
+  assert.match(pageText, /Prepared context was sent/);
   assert.doesNotMatch(pageText, />Cancel</);
   assert.equal((await fetch(`${location.origin}/api/state`)).status, 403);
 

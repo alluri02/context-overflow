@@ -86,6 +86,8 @@ test("representative runner, compiler, trace, log, code and transcript signature
     ["System.InvalidOperationException: Synthetic failure\n   at Example.Run() in example.cs:line 7", "stack-trace"],
     ["[INFO] synthetic start\nWARN synthetic pause", "log"],
     ['{"timestamp":"2026-09-15T12:00:00Z","level":"ERROR","message":"Synthetic failure"}', "log"],
+    ['{"t":"2026-09-15T12:00:00Z","l":"Error","x":"System.TimeoutException: Synthetic failure"}', "log"],
+    ['{"@t":"2026-09-15T12:00:00Z","@l":"Error","@x":"System.TimeoutException: Synthetic failure"}', "log"],
     ["def synthetic(value):\n    return value", "source"],
     ["pub fn synthetic() {}", "source"],
     ["func synthetic() {}", "source"],

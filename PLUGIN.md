@@ -126,7 +126,8 @@ Starting another preview is an explicit new review.
 ### Automatic app paste workflow
 
 When an enabled extension sees recognized test output, build output, stack
-traces, logs, source, diffs, or issue evidence that is at least 40 lines or
+traces, plain or structured logs (including compact `l`/`@l` level fields),
+source, diffs, or issue evidence that is at least 40 lines or
 roughly 1,000 estimated tokens (ceil of UTF-8 bytes divided by four), it prepares
 the paste as a session-local source without requiring `CONTEXT_OVERFLOW_CONFIG`.
 Ordinary long prose continues normally. If Copilot converted the paste into an
@@ -135,6 +136,12 @@ attachment, the extension accepts only an ordinary UTF-8
 directory. Canvas ID `context-overflow-paste-review` opens automatically and
 displays the evidence score, readiness, missing classes, named-but-absent files,
 and the original-to-prepared token estimate.
+
+Reduction is deliberately conservative and may be zero. The current reversible
+policy omits only profitable repeated physical lines, explicit success lines,
+and boilerplate. A few large structured-log records can remain unchanged when
+their physical lines contain protected exception, path, identifier, and
+coordinate evidence; those bytes are retained exactly rather than summarized.
 
 The canvas asks one question with two choices:
 
