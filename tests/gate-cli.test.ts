@@ -95,12 +95,22 @@ test("v1 behavior freeze: gate CLI scores raw supplied sources before validation
     method: string;
     inputs: { integrity: string; readiness: string };
     sufficiency: { method: string; blockers: string[] };
+    sufficiencyV2: {
+      mode: string;
+      enforcementAuthority: string;
+      raw: { phase: string; effectiveVerdict: string };
+      prepared: null;
+    };
   };
   assert.equal(gate.method, "evidence-gate-v1");
   assert.equal(gate.inputs.integrity, "unvalidated");
   assert.equal(gate.inputs.readiness, "unvalidated");
   assert.equal(gate.sufficiency.method, "evidence-sufficiency-v1");
   assert.match(gate.sufficiency.blockers.join(" "), /integrity is not validated/);
+  assert.equal(gate.sufficiencyV2.mode, "shadow");
+  assert.equal(gate.sufficiencyV2.enforcementAuthority, "v1");
+  assert.equal(gate.sufficiencyV2.raw.phase, "raw");
+  assert.equal(gate.sufficiencyV2.prepared, null);
 });
 
 test("the gate command is documented in help", () => {

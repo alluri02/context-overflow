@@ -46,6 +46,9 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.match(result.modifiedPrompt, /Update evidence or Go ahead with this evidence/);
   assert.doesNotMatch(result.modifiedPrompt, /not ok 421/);
   assert.ok(result.summary.savedTokens > 0);
+  assert.match(result.modifiedPrompt, /Shadow v2: raw \d+% -> prepared \d+%/);
+  assert.ok(Number.isInteger(result.summary.v2RawPercent));
+  assert.ok(Number.isInteger(result.summary.v2PreparedPercent));
 
   const pendingGate = await workflow.writeGate();
   assert.equal(pendingGate?.decision, "deny");

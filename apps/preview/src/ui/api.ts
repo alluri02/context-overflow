@@ -3,6 +3,7 @@ import type {
   ReviewRetrievalTarget, TextPage, TextRequest,
 } from "@context-overflow/review";
 import { EvidenceGateSchema } from "@context-overflow/core/gate";
+import { SufficiencyV2PairSchema } from "@context-overflow/core/scoring-v2";
 import { SufficiencyDeltaSchema } from "@context-overflow/core/sufficiency";
 import type { SufficiencyDelta } from "@context-overflow/core/sufficiency";
 
@@ -153,6 +154,7 @@ function assertSummaryShape(value: unknown): asserts value is ReceiptSummary {
     || (["unvalidated", "needs-evidence", "blocked"].includes(String(value.readiness.status))
       && arrayOf(value.readiness.reasons, text) && value.readiness.reasons.length > 0));
   assert(EvidenceGateSchema.safeParse(value.gate).success);
+  assert(SufficiencyV2PairSchema.safeParse(value.sufficiencyV2).success);
   assert(tokenChange(value.tokenChange) && byteCounts(value.original) && byteCounts(value.prepared));
   assert(record(value.counts));
   const counts = value.counts;

@@ -119,6 +119,12 @@ function SufficiencyPanel({ summary, session }: { summary: ReceiptSummary; sessi
       <ul>{reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>
       <p>{summary.gate.uncertainty}</p>
       <Metadata value={summary.gate.inputs} label="Deterministic gate inputs" />
+      <p>
+        Shadow v2 (non-enforcing): raw {number(summary.sufficiencyV2.raw.composite.percent)}%
+        {" "}→ prepared {number(summary.sufficiencyV2.prepared?.composite.percent ?? summary.sufficiencyV2.raw.composite.percent)}%
+        {" "}({humanize(summary.sufficiencyV2.prepared?.effectiveVerdict ?? summary.sufficiencyV2.raw.effectiveVerdict)}).
+      </p>
+      <Metadata value={summary.sufficiencyV2} label="V2 score, provenance, and raw-to-prepared delta" />
     </details>
   </section>;
 }

@@ -56,6 +56,7 @@ export function replayPrompt(input: ReplayInput): string {
     "",
     `## Evidence sufficiency: ${input.sufficiency.percent}% (${input.sufficiency.verdict})`,
     input.sufficiency.statement,
+    `Shadow v2 prepared score: ${input.sufficiencyV2.prepared?.composite.percent ?? "unavailable"}% (${input.sufficiencyV2.prepared?.effectiveVerdict ?? "unavailable"}; v1 remains enforcement authority).`,
     "",
     ...input.sufficiency.requirements.map((requirement) =>
       `- ${requirement.status === "present" ? "[x]" : requirement.status === "partial" ? "[~]" : "[ ]"} ${requirement.label} (${requirement.weight} pts): ${requirement.finding}`),

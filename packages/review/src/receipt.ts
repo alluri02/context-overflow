@@ -1,7 +1,17 @@
-import { createSourceIndex, hashText, evaluateEvidenceGate, formatSufficiency } from "@context-overflow/core";
+import {
+  compareEvidenceSufficiencyV2,
+  createPipelineFeatureSnapshot,
+  createSourceIndex,
+  createSufficiencyV2Pair,
+  evaluateEvidenceGate,
+  formatSufficiency,
+  hashText,
+  scoreDeveloperWorkflowEvidence,
+} from "@context-overflow/core";
 import type {
   ArtifactType, ContextWarning, EvidenceCoverage, EvidencePriority, EvidenceSpan,
-  EvidenceGate, Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord,
+  EvidenceGate, Readiness, RestorationChoice, SourceMapping, SourceRange, SufficiencyV2Pair,
+  TokenChange, TransformationRecord,
 } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
 import type { ReviewStore } from "@context-overflow/retrieval";
@@ -33,6 +43,7 @@ export interface ReceiptSummary {
   summary: string;
   readiness: Readiness;
   gate: EvidenceGate;
+  sufficiencyV2: SufficiencyV2Pair;
   tokenChange: TokenChange;
   original: { utf8Bytes: number; utf16Units: number };
   prepared: { utf8Bytes: number; utf16Units: number };
@@ -61,12 +72,52 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
       omissionCounts.set(mapping.source.artifactId, (omissionCounts.get(mapping.source.artifactId) ?? 0) + 1);
     }
   }
+  const rawLedger = extractEvidence(root.intake);
+  const rawSnapshot = createPipelineFeatureSnapshot({
+    request: root.intake.request,
+    intent: root.intake.intent.intent,
+    intentStatus: root.intake.intent.status,
+    sources: root.intake.sources.map(({ artifact }) => artifact),
+    integrity: "unvalidated",
+    readiness: { status: "unvalidated", reasons: ["Raw intake is scored before preparation and integrity validation."] },
+    requestedAction: "read",
+  });
+  const rawV2 = scoreDeveloperWorkflowEvidence({
+    phase: "raw",
+    snapshot: rawSnapshot,
+    sources: root.intake.sources.map(({ artifact }) => artifact),
+    evidence: rawLedger.evidence,
+    warnings: [],
+  });
+  const preparedSnapshot = createPipelineFeatureSnapshot({
+    request: root.intake.request,
+    intent: root.intake.intent.intent,
+    intentStatus: root.intake.intent.status,
+    sources: root.intake.sources.map(({ artifact }) => artifact),
+    integrity: review.preparation.integrity,
+    readiness: document.context.readiness,
+    requestedAction: "read",
+    parentSnapshotHash: rawV2.lineage.sourceSnapshotHash,
+  });
+  const preparedV2 = scoreDeveloperWorkflowEvidence({
+    phase: "prepared",
+    snapshot: preparedSnapshot,
+    sources: root.intake.sources.map(({ artifact }) => artifact),
+    evidence: document.context.evidenceManifest,
+    warnings: document.context.warnings,
+  });
+  const sufficiencyV2 = createSufficiencyV2Pair(
+    rawV2,
+    preparedV2,
+    compareEvidenceSufficiencyV2(rawV2, preparedV2),
+  );
   return {
     kind: "local-context-receipt", schemaVersion: 1, binding: review.binding,
     status: review.state.status, decision: review.state.decision,
     packageId: document.context.id,
     summary: "Local, validated context for inspection. All source bytes remain retrievable. Approval is separate from readiness and from explicit agent handoff.",
     readiness: document.context.readiness, tokenChange: document.tokenChange,
+    sufficiencyV2,
     gate: evaluateEvidenceGate({
       integrity: review.preparation.integrity, readiness: document.context.readiness,
       sourceTypes: root.intake.sources.map(({ artifact }) => artifact.type),
@@ -248,6 +299,7 @@ export function formatReceipt(summary: ReceiptSummary): string {
     "",
     sufficiency.statement,
     ...formatSufficiency(sufficiency).split("\n").slice(1),
+    `Shadow v2: raw ${summary.sufficiencyV2.raw.composite.percent}% -> prepared ${summary.sufficiencyV2.prepared?.composite.percent ?? "unavailable"} (${summary.sufficiencyV2.prepared?.effectiveVerdict ?? "unavailable"}); v1 remains enforcement authority.`,
     `Gate: ${summary.gate.decision}. ${summary.gate.reasons.join(" ")}`,
     "",
     `Review: ${summary.status}; readiness: ${summary.readiness.status}`,

@@ -41,6 +41,10 @@ test("all independently authored synthetic families pass exact gates with full f
     assert.equal(fixture.original.contextTokens.tokenizer.method, "estimate");
     assert.equal(fixture.original.contextTokens.count, Math.ceil(fixture.original.utf8Bytes / 4));
     assert.equal(fixture.prepared.contextTokens.count, Math.ceil(fixture.prepared.utf8Bytes / 4));
+    assert.equal(fixture.sufficiencyV2.mode, "shadow");
+    assert.equal(fixture.sufficiencyV2.enforcementAuthority, "v1");
+    assert.equal(fixture.sufficiencyV2.raw.phase, "raw");
+    assert.equal(fixture.sufficiencyV2.prepared?.phase, "prepared");
   }
   const guards = report.fixtures.filter((fixture) => fixture.family === "guard");
   assert.equal(guards.length, 4);

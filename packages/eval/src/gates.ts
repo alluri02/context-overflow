@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import {
-  countTokens, hashBytes, hashText, evaluateEvidenceGate, utf8EstimateTokenizer,
+  compareEvidenceSufficiencyV2, countTokens, createPipelineFeatureSnapshot, createSufficiencyV2Pair,
+  evaluateEvidenceGate, hashBytes, hashText, scoreDeveloperWorkflowEvidence, utf8EstimateTokenizer,
 } from "@context-overflow/core";
+import type { ScoringProfile } from "@context-overflow/core";
 import type { Readiness } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
 import { IntegrityError, loadPreparedContext, planReduction, prepareContext, retrieveContent } from "@context-overflow/reducer";
@@ -21,6 +23,15 @@ export interface PreparedFixture {
   readonly originalText: string;
   readonly preparedText: string;
   readonly report: FixtureReport;
+}
+
+function scoringProfileFor(fixture: SyntheticFixture): ScoringProfile {
+  if (fixture.id === "unit-mismatch" || fixture.id === "integration-refused") return "test-failure";
+  if (fixture.id === "runtime-uninitialized") return "runtime-exception";
+  if (fixture.id === "build-module") return "build-ci-failure";
+  if (fixture.id === "service-config") return "operational-incident";
+  if (fixture.id === "issue-code-return") return "implementation-request";
+  return "runtime-exception";
 }
 
 export async function prepareFixture(fixture: SyntheticFixture, store: ContentStore): Promise<PreparedFixture> {
@@ -164,14 +175,65 @@ export async function prepareFixture(fixture: SyntheticFixture, store: ContentSt
     estimatedContextTokens: after.count, intent: intake.intent.intent,
     intentStatus: intake.intent.status,
   });
+  const fixtureHash = hashText(JSON.stringify(fixture));
+  const scoringTarget = {
+    subject: fixture.id,
+    repository: "synthetic-evaluation",
+    revision: fixtureHash,
+    runId: FIXTURE_VERSION,
+    artifactIds: intake.sources.map(({ artifact }) => artifact.id),
+    authoritativePaths: [],
+  };
+  const rawSnapshot = createPipelineFeatureSnapshot({
+    request: intake.request,
+    intent: intake.intent.intent,
+    intentStatus: intake.intent.status,
+    explicitProfile: scoringProfileFor(fixture),
+    sources: intake.sources.map(({ artifact }) => artifact),
+    integrity: "unvalidated",
+    readiness: { status: "unvalidated", reasons: ["Raw synthetic fixture is scored before preparation validation."] },
+    requestedAction: "read",
+    target: scoringTarget,
+  });
+  const rawV2 = scoreDeveloperWorkflowEvidence({
+    phase: "raw",
+    snapshot: rawSnapshot,
+    sources: intake.sources.map(({ artifact }) => artifact),
+    evidence: plan.document.context.evidenceManifest,
+    warnings: plan.document.context.warnings,
+  });
+  const preparedSnapshot = createPipelineFeatureSnapshot({
+    request: intake.request,
+    intent: intake.intent.intent,
+    intentStatus: intake.intent.status,
+    explicitProfile: scoringProfileFor(fixture),
+    sources: intake.sources.map(({ artifact }) => artifact),
+    integrity: integrity === "validated" ? "validated" : "failed",
+    readiness,
+    requestedAction: "read",
+    target: scoringTarget,
+    parentSnapshotHash: rawV2.lineage.sourceSnapshotHash,
+  });
+  const preparedV2 = scoreDeveloperWorkflowEvidence({
+    phase: "prepared",
+    snapshot: preparedSnapshot,
+    sources: intake.sources.map(({ artifact }) => artifact),
+    evidence: document.context.evidenceManifest,
+    warnings: document.context.warnings,
+  });
+  const sufficiencyV2 = createSufficiencyV2Pair(
+    rawV2,
+    preparedV2,
+    compareEvidenceSufficiencyV2(rawV2, preparedV2),
+  );
   const report = FixtureReportSchema.parse({
     id: fixture.id, version: FIXTURE_VERSION, family: fixture.family, dataKind: "independently-authored-synthetic",
-    fixtureHash: hashText(JSON.stringify(fixture)), oracleHash: hashText(JSON.stringify(oracle)), questionHash: hashText(request),
+    fixtureHash, oracleHash: hashText(JSON.stringify(oracle)), questionHash: hashText(request),
     sources: intake.sources.map(({ artifact }) => ({ id: artifact.id, hash: artifact.hash, utf8Bytes: artifact.byteLength })),
     caseHandle,
     original: { handle: await store.putBlob(Buffer.from(originalText)), hash: hashText(originalText), utf8Bytes: Buffer.byteLength(originalText), contextTokens: before },
     prepared: { handle: await store.putBlob(Buffer.from(preparedText)), hash: hashText(preparedText), utf8Bytes: Buffer.byteLength(preparedText), contextTokens: after },
-    tokenChange: document.tokenChange, readiness, evidenceGate, gate,
+    tokenChange: document.tokenChange, readiness, evidenceGate, sufficiencyV2, gate,
     liveEligible: gate.status === "passed" && readiness.status === "ready" && integrity === "validated",
   });
   return { fixture, preparation, originalText, preparedText, report };

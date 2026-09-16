@@ -55,6 +55,36 @@ export const SourceStatusSchema = z.strictObject({
   storeSelection: z.literal("fixed-by-local-config"),
 });
 
+const V2ScoreProjectionSchema = z.strictObject({
+  phase: z.enum(["raw", "prepared"]),
+  profile: z.enum([
+    "test-failure", "runtime-exception", "build-ci-failure", "operational-incident",
+    "source-diff-review", "implementation-request", "explanation", "continue-work-handoff",
+  ]),
+  profileHash: HashSchema,
+  rubricHash: HashSchema,
+  scoringSpecHash: HashSchema,
+  composite: z.strictObject({
+    lowerPermille: z.number().int().min(0).max(1000),
+    upperPermille: z.number().int().min(0).max(1000),
+    percent: z.number().int().min(0).max(100),
+    assessedWeightBps: z.number().int().min(0).max(10_000),
+  }),
+  effectivePercent: z.number().int().min(0).max(100).nullable(),
+  effectiveVerdict: z.enum(["insufficient", "triage-only", "conditional", "actionable", "strong", "blocked", "quarantined"]),
+});
+
+const V2ReceiptProjectionSchema = z.strictObject({
+  mode: z.literal("shadow"),
+  enforcementAuthority: z.literal("v1"),
+  raw: V2ScoreProjectionSchema,
+  prepared: V2ScoreProjectionSchema.nullable(),
+  delta: z.strictObject({
+    percentDelta: z.number().int().min(-100).max(100),
+    assessedWeightDeltaBps: z.number().int().min(-10_000).max(10_000),
+  }).nullable(),
+});
+
 export const ReceiptSchema = z.strictObject({
   kind: z.literal("context-overflow-receipt"),
   binding: ReviewBindingSchema,
@@ -62,6 +92,7 @@ export const ReceiptSchema = z.strictObject({
   decision: DecisionSchema.nullable(),
   readiness: z.enum(["unvalidated", "ready", "needs-evidence", "blocked"]),
   gate: EvidenceGateSchema,
+  sufficiencyV2: V2ReceiptProjectionSchema,
   tokenChange: TokenChangeSchema,
   original: z.strictObject({ utf8Bytes: Count, utf16Units: Count }),
   prepared: z.strictObject({
@@ -81,9 +112,30 @@ export const ReceiptSchema = z.strictObject({
 });
 
 export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptSchema> {
+  const projectScore = (report: ReceiptSummary["sufficiencyV2"]["raw"]) => ({
+    phase: report.phase,
+    profile: report.profile,
+    profileHash: report.profileHash,
+    rubricHash: report.rubricHash,
+    scoringSpecHash: report.scoringSpecHash,
+    composite: report.composite,
+    effectivePercent: report.effectivePercent,
+    effectiveVerdict: report.effectiveVerdict,
+  });
+  const sufficiencyV2 = {
+    mode: receipt.sufficiencyV2.mode,
+    enforcementAuthority: receipt.sufficiencyV2.enforcementAuthority,
+    raw: projectScore(receipt.sufficiencyV2.raw),
+    prepared: receipt.sufficiencyV2.prepared === null ? null : projectScore(receipt.sufficiencyV2.prepared),
+    delta: receipt.sufficiencyV2.delta === null ? null : {
+      percentDelta: receipt.sufficiencyV2.delta.percentDelta,
+      assessedWeightDeltaBps: receipt.sufficiencyV2.delta.assessedWeightDeltaBps,
+    },
+  };
   return ReceiptSchema.parse({
     kind: "context-overflow-receipt", binding: receipt.binding, status: receipt.status, decision: receipt.decision,
-    readiness: receipt.readiness.status, gate: receipt.gate, tokenChange: receipt.tokenChange,
+    readiness: receipt.readiness.status, gate: receipt.gate, sufficiencyV2,
+    tokenChange: receipt.tokenChange,
     original: receipt.original, prepared: receipt.prepared, counts: receipt.counts, warningCounts: receipt.warningCounts,
     sources: receipt.sources.map(({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount }) =>
       ({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount })),
