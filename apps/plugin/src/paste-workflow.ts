@@ -2,12 +2,25 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { classifyArtifact } from "@context-overflow/classifiers";
-import { DeveloperSignalSchema, HashSchema, RetrievalHandleSchema, countTokens, sliceSource, utf8EstimateTokenizer } from "@context-overflow/core";
+import {
+  DeveloperSignalSchema,
+  HashSchema,
+  INTAKE_LIMITS,
+  IntakeOutputSchema,
+  IdentifierSchema,
+  RetrievalHandleSchema,
+  TextSchema,
+  countTokens,
+  sliceSource,
+  sourceLines,
+  utf8EstimateTokenizer,
+} from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
 import { prepareContext } from "@context-overflow/reducer";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import {
+  AddedEvidenceSchema,
   ReviewBindingSchema,
   addEvidenceReview,
   createReceiptSummary,
@@ -16,6 +29,8 @@ import {
 } from "@context-overflow/review";
 import type { DeveloperSignal } from "@context-overflow/core";
 import type { ReceiptSummary } from "@context-overflow/review";
+import type { AddedEvidence } from "@context-overflow/review";
+import type { CopilotPastedTextSource, ExpandedCopilotPastedTextPrompt } from "./paste-attachment.js";
 import type { WriteGateEnforcement } from "./write-gate.js";
 
 export const AUTOMATIC_PASTE_MIN_LINES = 40;
@@ -32,6 +47,7 @@ const AUTOMATIC_ARTIFACT_TYPES: ReadonlySet<string> = new Set([
   "diff",
   "issue",
 ]);
+const EVIDENCE_LINE_PREFIX = /^(?:error|fatal|warn(?:ing)?|info|debug|trace|fail(?:ed|ure)?|exception|traceback|expected|actual|assert(?:ion)?)(?:\b|:)/i;
 
 const SummarySchema = z.strictObject({
   lineCount: z.number().int().positive(),
@@ -103,6 +119,14 @@ const StateSchema = z.union([LegacyAutomaticPasteStateSchema, PipelineAutomaticP
 
 export type AutomaticPasteSummary = z.infer<typeof SummarySchema>;
 export type AutomaticPasteState = z.infer<typeof StateSchema>;
+
+export type AutomaticPasteCapture = Pick<ExpandedCopilotPastedTextPrompt, "request" | "sources">;
+
+function isAutomaticPasteCapture(
+  capture: AutomaticPasteCapture | readonly CopilotPastedTextSource[],
+): capture is AutomaticPasteCapture {
+  return !Array.isArray(capture);
+}
 
 export type AutomaticPastePromptResult =
   | { kind: "pass" }
@@ -193,21 +217,31 @@ export function isAutomaticPaste(prompt: string): boolean {
 }
 
 function splitRequestAndContent(prompt: string): { request: string; content: string } {
-  const lines = prompt.split(/\r\n|\n|\r/);
-  const first = lines.findIndex((line) => line.trim().length > 0);
+  const lines = [...sourceLines(prompt)];
+  const first = lines.findIndex((line) => line.text.trim().length > 0);
   if (first === -1) {
     return { request: DEFAULT_REQUEST, content: prompt };
   }
-  const blank = lines.findIndex((line, index) => index > first && line.trim().length === 0);
-  const candidateEnd = blank > first && blank - first <= 4 ? blank : first + 1;
-  const candidate = lines.slice(first, candidateEnd).join(" ").trim();
+  const firstLine = lines[first];
+  if (firstLine === undefined) {
+    return { request: DEFAULT_REQUEST, content: prompt };
+  }
+  const blank = lines.findIndex((line, index) => index > first && line.text.trim().length === 0);
+  const blankLine = blank === first + 1 ? lines[blank] : undefined;
+  const candidateEndOffset = blankLine?.start ?? lines[first + 1]?.start ?? firstLine.end;
+  const candidate = prompt.slice(firstLine.start, candidateEndOffset).trim();
   const looksLikeRequest = candidate.length <= 1_000
     && (/[?]$/.test(candidate)
       || /\b(?:analy[sz]e|debug|diagnose|explain|find|fix|help|implement|investigate|review|summarize|what|why|how)\b/i.test(candidate));
-  if (!looksLikeRequest) {
+  const candidateHasEvidence = classifyArtifact(candidate).candidates
+    .some((entry) => AUTOMATIC_ARTIFACT_TYPES.has(entry.type))
+    || EVIDENCE_LINE_PREFIX.test(candidate)
+    || /^fix\s*:/i.test(candidate);
+  if (!looksLikeRequest || candidateHasEvidence) {
     return { request: DEFAULT_REQUEST, content: prompt };
   }
-  const content = lines.slice(blank > first ? blank + 1 : first + 1).join("\n");
+  const contentStart = blankLine?.next ?? firstLine.next;
+  const content = prompt.slice(contentStart);
   return content.trim().length > 0
     ? { request: candidate, content }
     : { request: DEFAULT_REQUEST, content: prompt };
@@ -294,6 +328,64 @@ function viewFor(state: AutomaticPasteState): AutomaticPasteState {
   return StateSchema.parse(state);
 }
 
+function capturedEvidence(source: CopilotPastedTextSource): AddedEvidence {
+  return AddedEvidenceSchema.parse({
+    id: IdentifierSchema.parse(source.id),
+    name: TextSchema.parse(source.name),
+    content: TextSchema.parse(source.content),
+  });
+}
+
+function anonymousEvidence(id: string, content: string): AddedEvidence {
+  return AddedEvidenceSchema.parse({ id, name: "pasted-text", content });
+}
+
+function sourceCapture(
+  prompt: string,
+  capture: AutomaticPasteCapture | readonly CopilotPastedTextSource[] | undefined,
+): { request: string; sources: AddedEvidence[] } {
+  const supplied = capture === undefined
+    ? []
+    : isAutomaticPasteCapture(capture) ? capture.sources.map(capturedEvidence) : capture.map(capturedEvidence);
+  if (supplied.length > 0) {
+    const request = capture !== undefined && isAutomaticPasteCapture(capture)
+      ? capture.request === null ? DEFAULT_REQUEST : capture.request
+      : splitRequestAndContent(prompt).request;
+    return { request, sources: supplied };
+  }
+  const split = splitRequestAndContent(prompt);
+  return { request: split.request, sources: [anonymousEvidence("chat-paste-1", split.content)] };
+}
+
+async function ingestCaptured(request: string, sources: readonly AddedEvidence[]) {
+  if (sources.length > INTAKE_LIMITS.maxSources) {
+    throw new Error("The captured source count exceeds the automatic paste limit.");
+  }
+  const intake = await ingest({
+    sources: sources.map(({ id, content }) => ({ kind: "text" as const, id, content })),
+    request,
+  });
+  return IntakeOutputSchema.parse({
+    ...intake,
+    sources: intake.sources.map((source, index) => {
+      const captured = sources[index];
+      if (captured === undefined) throw new Error("Captured source order changed during intake.");
+      return {
+        ...source,
+        artifact: {
+          ...source.artifact,
+          name: captured.name,
+          metadata: {
+            ...source.artifact.metadata,
+            origin: "authorized-attachment",
+            fileName: captured.name,
+          },
+        },
+      };
+    }),
+  });
+}
+
 export class AutomaticPasteWorkflow {
   readonly #root: string;
   readonly #storePath: string;
@@ -368,7 +460,10 @@ export class AutomaticPasteWorkflow {
     return this.#storeInstance;
   }
 
-  async handlePrompt(prompt: string): Promise<AutomaticPastePromptResult> {
+  async handlePrompt(
+    prompt: string,
+    capture?: AutomaticPasteCapture | readonly CopilotPastedTextSource[],
+  ): Promise<AutomaticPastePromptResult> {
     return this.#exclusive(async () => {
       const started = performance.now();
       const stages: Record<string, number> = {};
@@ -388,23 +483,35 @@ export class AutomaticPasteWorkflow {
       const awaitingState = this.#state?.stage === "awaiting-decision" ? this.#state : null;
       if (awaitingState !== null) {
         if (isAutomaticPaste(prompt)) {
-          const review = await mark("add-evidence", async () => addEvidenceReview(
-            await this.#store(),
-            awaitingState.anchor,
-            awaitingState.binding,
-            {
-              id: `chat-paste-${awaitingState.sourceCount + 1}`,
-              name: `Chat paste ${awaitingState.sourceCount + 1}`,
-              content: prompt,
-            },
-          ));
+          const captured = capture === undefined
+            ? [anonymousEvidence(`chat-paste-${awaitingState.sourceCount + 1}`, prompt)]
+            : sourceCapture(prompt, capture).sources;
+          const review = await mark("add-evidence", async () => {
+            const store = await this.#store();
+            let current = await addEvidenceReview(
+              store,
+              awaitingState.anchor,
+              awaitingState.binding,
+              captured[0] as AddedEvidence,
+            );
+            for (const evidence of captured.slice(1)) {
+              current = await addEvidenceReview(store, awaitingState.anchor, current.binding, evidence);
+            }
+            return current;
+          });
           const receipt = createReceiptSummary(review);
+          const addedLines = captured.reduce((total, evidence) => total + countLines(evidence.content), 0);
           const state = viewFor({
             ...awaitingState,
             binding: receipt.binding,
-            sourceCount: awaitingState.sourceCount + 1,
-            lineCount: awaitingState.lineCount + countLines(prompt),
-            summary: summaryFor(receipt, review.preparation, awaitingState.lineCount + countLines(prompt), awaitingState.sourceCount + 1),
+            sourceCount: awaitingState.sourceCount + captured.length,
+            lineCount: awaitingState.lineCount + addedLines,
+            summary: summaryFor(
+              receipt,
+              review.preparation,
+              awaitingState.lineCount + addedLines,
+              awaitingState.sourceCount + captured.length,
+            ),
             decisionAt: null,
           });
           await mark("save-state", () => this.#save(state));
@@ -428,23 +535,21 @@ export class AutomaticPasteWorkflow {
       if (!isAutomaticPaste(prompt)) {
         return { kind: "pass" };
       }
-      const { request, content } = splitRequestAndContent(prompt);
+      const captured = sourceCapture(prompt, capture);
+      const request = captured.request;
       const store = await mark("open-store", () => this.#store(true));
-      const intake = await mark("ingest", () => ingest({
-        sources: [{ kind: "text", id: "chat-paste-1", content }],
-        request,
-      }));
+      const intake = await mark("ingest", () => ingestCaptured(request, captured.sources));
       const prepared = await mark("prepare-context", () => prepareContext(intake, store));
       const review = await mark("start-review", () => startReview(store, prepared.caseHandle));
       const receipt = createReceiptSummary(review);
-      const summary = summaryFor(receipt, review.preparation, countLines(prompt), 1);
+      const summary = summaryFor(receipt, review.preparation, countLines(prompt), captured.sources.length);
       const state = viewFor({
         schemaVersion: 1,
         stage: "awaiting-decision",
         anchor: receipt.binding.anchorCaseHandle,
         binding: receipt.binding,
         request,
-        sourceCount: 1,
+        sourceCount: captured.sources.length,
         lineCount: countLines(prompt),
         summary,
         decisionAt: null,
@@ -469,7 +574,7 @@ export class AutomaticPasteWorkflow {
     });
   }
 
-  async addEvidence(content: string): Promise<AutomaticPasteState> {
+  async addEvidence(content: string, filename = "pasted-text", sourceId?: string): Promise<AutomaticPasteState> {
     return this.#exclusive(async () => {
       await this.#load();
       if (this.#state?.stage !== "awaiting-decision") {
@@ -480,7 +585,7 @@ export class AutomaticPasteWorkflow {
         await this.#store(),
         this.#state.anchor,
         this.#state.binding,
-        { id: `chat-paste-${nextSource}`, name: `Chat paste ${nextSource}`, content },
+        { id: sourceId ?? `chat-paste-${nextSource}`, name: filename, content },
       );
       const receipt = createReceiptSummary(review);
       const lineCount = this.#state.lineCount + countLines(content);

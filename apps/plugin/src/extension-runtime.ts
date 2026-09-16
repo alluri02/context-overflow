@@ -28,12 +28,14 @@ export type {
   WriteGateStatus,
 } from "./write-gate.js";
 export type {
+  AutomaticPasteCapture,
   AutomaticPastePromptResult,
   AutomaticPasteState,
   AutomaticPasteSummary,
 } from "./paste-workflow.js";
 export type {
   CopilotPastedTextOptions,
+  CopilotPastedTextSource,
   ExpandedCopilotPastedTextPrompt,
 } from "./paste-attachment.js";
 

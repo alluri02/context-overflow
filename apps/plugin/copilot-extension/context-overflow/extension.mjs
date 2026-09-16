@@ -187,7 +187,10 @@ void joinSession({
                 const expanded = extensionRuntime.hasCopilotPastedTextReference(input.prompt)
                     ? await extensionRuntime.expandCopilotPastedTextPrompt(input.prompt, session.sessionId)
                     : null;
-                const result = await (await automaticWorkflow()).handlePrompt(expanded?.prompt ?? input.prompt);
+                const result = await (await automaticWorkflow()).handlePrompt(
+                    expanded?.prompt ?? input.prompt,
+                    expanded ?? undefined,
+                );
                 if (result.kind === "pass") return;
                 automaticGateActive = true;
                 openAutomaticReview();
