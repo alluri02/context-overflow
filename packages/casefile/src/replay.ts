@@ -50,13 +50,16 @@ function summarizeListed(listed: ReplayInput["evidence"]): string[] {
 // The portable artifact: what any agent, any model, can run later without the original files.
 export function replayPrompt(input: ReplayInput): string {
   const { quoted, listed } = decisive(input.evidence);
+  const preparedV2 = input.sufficiencyV2.prepared;
   const lines: string[] = [
     `# Context Overflow case file ${input.binding.caseHandle}`,
     `Produced by ${input.producer.name} ${input.producer.version} using ${input.method}.`,
     "",
     `## Evidence sufficiency: ${input.sufficiency.percent}% (${input.sufficiency.verdict})`,
     input.sufficiency.statement,
-    `Shadow v2 prepared score: ${input.sufficiencyV2.prepared?.composite.percent ?? "unavailable"}% (${input.sufficiencyV2.prepared?.effectiveVerdict ?? "unavailable"}; v1 remains enforcement authority).`,
+    preparedV2 === null
+      ? "Shadow v2 prepared score: unavailable; v1 remains enforcement authority."
+      : `Shadow v2 prepared score: ${preparedV2.composite.percent}% (${preparedV2.effectiveVerdict}; v1 remains enforcement authority).`,
     "",
     ...input.sufficiency.requirements.map((requirement) =>
       `- ${requirement.status === "present" ? "[x]" : requirement.status === "partial" ? "[~]" : "[ ]"} ${requirement.label} (${requirement.weight} pts): ${requirement.finding}`),

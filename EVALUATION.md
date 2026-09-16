@@ -268,3 +268,37 @@ The machine report is `PairedEvaluationReportSchema`, kind
 `EvaluationResultSchema` remains compatible; the new report can represent
 per-attempt failures, skipped/unscored results and null metrics that its older
 completed-run envelope could not honestly express.
+
+## Sufficiency v2 shadow calibration
+
+Each fixture report now dual-writes the unchanged v1 evidence gate and a v2
+raw/prepared/delta record. V1 remains the enforcement authority. Generate a
+bounded comparison from an evaluation report with:
+
+```powershell
+npm run scoring:v2:shadow -- .\path\to\evaluation.json
+```
+
+Calibration records are JSON Lines validated by
+`calibration/scoring-v2-corpus.schema.json`. The example corpus is intentionally
+illustrative, not training evidence. Available offline tools are:
+
+```powershell
+npm run scoring:v2:agreement -- .\corpus.jsonl
+npm run scoring:v2:fit -- .\corpus.jsonl test-failure
+npm run scoring:v2:sensitivity -- .\corpus.jsonl test-failure 100
+```
+
+The agreement report includes exact agreement, rating marginals, quadratic
+weighted kappa, and ordinal Krippendorff alpha. Fitting uses nonnegative weights
+that continue to sum to 10,000 basis points, prior shrinkage, repository-held-out
+outer folds, and forward-time development splits. Reported evaluation metrics
+include ordinal MAE, adjacent accuracy, macro-F1, balanced accuracy, weighted
+kappa, rank correlation, false-action rate, abstention, and gate precision and
+recall. Sensitivity perturbs weights and reports verdict stability. The design
+also calls for cluster bootstrap and perturbation of knots, gates, caps,
+missingness, and profile selection as a labeled corpus grows.
+
+The score is not probabilistic, so Brier score and expected calibration error
+are deliberately excluded. See `calibration/RATER-GUIDE.md`,
+`docs/SCORING-V2-RESEARCH.md`, and `SCORING-V2-SPEC.md`.

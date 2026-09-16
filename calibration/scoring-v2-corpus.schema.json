@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/alluri02/context-overflow/calibration/scoring-v2-corpus.schema.json",
+  "title": "Developer Workflow Evidence Sufficiency v2 calibration record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recordId",
+    "repository",
+    "observedAt",
+    "profile",
+    "phase",
+    "criteria",
+    "ratings",
+    "adjudicatedLabel",
+    "shouldBlock",
+    "hardGate",
+    "capPercent"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "recordId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "repository": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "observedAt": { "type": "string", "format": "date-time" },
+    "profile": {
+      "enum": [
+        "test-failure",
+        "runtime-exception",
+        "build-ci-failure",
+        "operational-incident",
+        "source-diff-review",
+        "implementation-request",
+        "explanation",
+        "continue-work-handoff"
+      ]
+    },
+    "phase": { "enum": ["raw", "prepared"] },
+    "criteria": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["I", "D", "P", "R", "C", "E", "V", "N", "T", "H"],
+      "properties": {
+        "I": { "$ref": "#/$defs/permille" },
+        "D": { "$ref": "#/$defs/permille" },
+        "P": { "$ref": "#/$defs/permille" },
+        "R": { "$ref": "#/$defs/permille" },
+        "C": { "$ref": "#/$defs/permille" },
+        "E": { "$ref": "#/$defs/permille" },
+        "V": { "$ref": "#/$defs/permille" },
+        "N": { "$ref": "#/$defs/permille" },
+        "T": { "$ref": "#/$defs/permille" },
+        "H": { "$ref": "#/$defs/permille" }
+      }
+    },
+    "ratings": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["raterId", "label"],
+        "properties": {
+          "raterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "label": { "$ref": "#/$defs/label" }
+        }
+      }
+    },
+    "adjudicatedLabel": {
+      "anyOf": [
+        { "$ref": "#/$defs/label" },
+        { "type": "null" }
+      ]
+    },
+    "shouldBlock": { "type": "boolean" },
+    "hardGate": { "enum": ["none", "block", "quarantine"] },
+    "capPercent": {
+      "anyOf": [
+        { "type": "integer", "minimum": 0, "maximum": 100 },
+        { "type": "null" }
+      ]
+    }
+  },
+  "$defs": {
+    "permille": {
+      "type": "integer",
+      "enum": [0, 250, 500, 750, 1000]
+    },
+    "label": {
+      "enum": ["insufficient", "triage-only", "conditional", "actionable", "strong"]
+    }
+  }
+}

@@ -32,7 +32,11 @@
     "cli": "node apps/cli/bin/context-overflow.js",
     "demo": "node apps/cli/bin/context-overflow.js demo",
     "demo:video": "node scripts/demo-video.mjs",
-    "eval": "node apps/cli/bin/context-overflow.js eval"
+    "eval": "node apps/cli/bin/context-overflow.js eval",
+    "scoring:v2:agreement": "node scripts/scoring-v2-agreement.mjs",
+    "scoring:v2:fit": "node scripts/scoring-v2-fit.mjs",
+    "scoring:v2:sensitivity": "node scripts/scoring-v2-sensitivity.mjs",
+    "scoring:v2:shadow": "node scripts/scoring-v2-shadow-report.mjs"
   },
   "devDependencies": {
     "@types/node": "24.13.3",

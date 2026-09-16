@@ -12,3 +12,25 @@ export { DEMO_SCENARIO, SCENARIO_VERSION, demoScenario } from "./scenario.js";
 export type { DemoScenario, RecordedAnswer, ScenarioArtifact } from "./scenario.js";
 export { PreparedCaseFindingSchema, comparePreparedCase, formatFinding } from "./finding.js";
 export type { PreparedCaseFinding } from "./finding.js";
+export {
+  CalibrationRecordSchema,
+  OrdinalLabelSchema,
+  calibrationMetrics,
+  clusterBootstrap,
+  extendedSensitivityAnalysis,
+  fitConstrainedWeights,
+  krippendorffAlphaOrdinal,
+  labelForPercent,
+  nestedRepositoryTimeSplits,
+  predictPercent,
+  priorWeights,
+  sensitivityAnalysis,
+  weightedKappa,
+} from "./calibration.js";
+export type {
+  CalibrationMetrics,
+  CalibrationRecord,
+  CalibrationSplit,
+  CriterionWeights,
+  OrdinalLabel,
+} from "./calibration.js";
