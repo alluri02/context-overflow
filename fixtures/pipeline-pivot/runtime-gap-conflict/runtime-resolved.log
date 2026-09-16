@@ -1,0 +1,26 @@
+worker progress 1: payment queue heartbeat
+worker progress 2: payment queue heartbeat
+worker progress 3: payment queue heartbeat
+worker progress 4: payment queue heartbeat
+worker progress 5: payment queue heartbeat
+worker progress 6: payment queue heartbeat
+worker progress 7: payment queue heartbeat
+worker progress 8: payment queue heartbeat
+worker progress 9: payment queue heartbeat
+worker progress 10: payment queue heartbeat
+worker progress 11: payment queue heartbeat
+worker progress 12: payment queue heartbeat
+worker progress 13: payment queue heartbeat
+worker progress 14: payment queue heartbeat
+worker progress 15: payment queue heartbeat
+worker progress 16: payment queue heartbeat
+worker progress 17: payment queue heartbeat
+worker progress 18: payment queue heartbeat
+worker progress 19: payment queue heartbeat
+worker progress 20: payment queue heartbeat
+run_id=worker-17
+TypeError: payment worker failed
+    at processPayment (worker.ts:18:9)
+Caused by: PaymentProviderError: card authorization declined
+    at authorizeCard (worker-inner.txt:4:7)
+overall result: failed

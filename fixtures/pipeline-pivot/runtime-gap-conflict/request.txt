@@ -1,0 +1,1 @@
+Explain this payment worker runtime failure. The outcome declarations are for the same captured run; do not choose one silently or infer the missing cause.

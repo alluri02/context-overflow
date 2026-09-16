@@ -1,0 +1,420 @@
+{
+  "format": "context-pipeline-pivot-fixtures-v1",
+  "capturedFrom": {
+    "revision": "451398d",
+    "branch": "feat/copilot-context-quality-review",
+    "productionAlgorithmsUsedForExpectations": false
+  },
+  "scenarios": [
+    {
+      "id": "unit-test-noise",
+      "task": {
+        "path": "unit-test-noise/request.txt",
+        "text": "Fix the failing total unit tests using the supplied implementation and test file. Keep the public function signature unchanged.\r\n"
+      },
+      "sources": [
+        {
+          "id": "unit-request",
+          "displayName": "request.txt",
+          "path": "unit-test-noise/request.txt",
+          "role": "task",
+          "sha256": "sha256:8625f75f0f9d4cffbf7c670e0da9453ee2c2f71922192015b83b3dffab4b1ee8",
+          "byteLength": 129
+        },
+        {
+          "id": "unit-tap",
+          "displayName": "test-output.tap",
+          "path": "unit-test-noise/test-output.tap",
+          "role": "test-output",
+          "sha256": "sha256:1d0d9f5d84bf09cacf59d90d0644db32efad0c96307734ee2dea1d353a170618",
+          "byteLength": 4202
+        },
+        {
+          "id": "unit-implementation",
+          "displayName": "total.ts",
+          "path": "unit-test-noise/total.ts",
+          "role": "implementation-source",
+          "sha256": "sha256:a96a736f031063647f49b535a2673f5b60174e2c06b9b52386c9f6f2107f7c1d",
+          "byteLength": 111
+        },
+        {
+          "id": "unit-test",
+          "displayName": "total.test.ts",
+          "path": "unit-test-noise/total.test.ts",
+          "role": "test-source",
+          "sha256": "sha256:5546b1f8b0a8c7da8c6a4744b64c142bb56d853f63d1e41f3d612fb6854680e6",
+          "byteLength": 151
+        }
+      ],
+      "expected": {
+        "workflow": "unit-test-failure",
+        "checkpoint": "noise-only-completed",
+        "cq": {
+          "CQ-01": "not-detected",
+          "CQ-02": "detected",
+          "CQ-03": "not-detected",
+          "CQ-04": "detected",
+          "CQ-05": "not-applicable",
+          "CQ-06": "not-detected",
+          "CQ-07": "not-evaluated",
+          "legacy-deterministic-conflict": "not-detected"
+        },
+        "failedTests": {
+          "unit": "tests",
+          "count": 2,
+          "names": [
+            "total adds positive prices",
+            "total handles a single price"
+          ]
+        },
+        "assertions": [
+          {
+            "test": "total adds positive prices",
+            "expected": "6",
+            "received": "5",
+            "locator": {
+              "sourceId": "unit-tap",
+              "line": 126
+            }
+          },
+          {
+            "test": "total handles a single price",
+            "expected": "4",
+            "received": "3",
+            "locator": {
+              "sourceId": "unit-tap",
+              "line": 132
+            }
+          }
+        ],
+        "suppliedCommand": "node --test total.test.ts",
+        "requiredFiles": [
+          "total.ts",
+          "total.test.ts"
+        ],
+        "protectedExcerpts": [
+          {
+            "sourceId": "unit-tap",
+            "lineStart": 121,
+            "lineEnd": 136,
+            "reason": "both distinct failures and assertion details"
+          },
+          {
+            "sourceId": "unit-implementation",
+            "lineStart": 1,
+            "lineEnd": 3,
+            "reason": "implicated source"
+          },
+          {
+            "sourceId": "unit-test",
+            "lineStart": 1,
+            "lineEnd": 6,
+            "reason": "supplied test source"
+          }
+        ],
+        "omittedRegions": [
+          {
+            "sourceId": "unit-tap",
+            "lineStart": 1,
+            "lineEnd": 120,
+            "retrievable": true,
+            "restoresExactly": true,
+            "reason": "successful records"
+          }
+        ],
+        "gapObservations": [],
+        "conflictObservations": [],
+        "canonicalReduction": {
+          "outcome": "reduced",
+          "minimumEstimatedReduction": 0.4,
+          "legacyScoreIdentity": true
+        },
+        "displayProjection": {
+          "mustBeSmallerThanUnreduced": true,
+          "samePreparationBinding": true
+        },
+        "transport": {
+          "initial": "awaiting-decision",
+          "afterUpdate": "noise-only-completed",
+          "authorizedFreshness": "not-used"
+        }
+      }
+    },
+    {
+      "id": "ci-noise-gap",
+      "task": {
+        "path": "ci-noise-gap/request.txt",
+        "text": "Diagnose the failed CI build step. Use the supplied run output and do not rerun the job or fetch repository files automatically.\r\n"
+      },
+      "sources": [
+        {
+          "id": "ci-request",
+          "displayName": "request.txt",
+          "path": "ci-noise-gap/request.txt",
+          "role": "task",
+          "sha256": "sha256:eb4c923a244eb41808764e704b53a2626462b1ab6a5a4e141ee04920428476e3",
+          "byteLength": 130
+        },
+        {
+          "id": "ci-log",
+          "displayName": "ci.log",
+          "path": "ci-noise-gap/ci.log",
+          "role": "captured-ci-log",
+          "sha256": "sha256:bc601c85e85cbc91e93dbc74409980b0fd566f0c354650ad0a86bbaf73725671",
+          "byteLength": 8124
+        },
+        {
+          "id": "ci-complete-log",
+          "displayName": "complete-ci.log",
+          "path": "ci-noise-gap/complete-ci.log",
+          "role": "follow-up-capture",
+          "sha256": "sha256:6a9fe7cf55210369e0542c2d5c54b15d1c68c5f9a7e07df1b1685d3f1a37f950",
+          "byteLength": 252
+        },
+        {
+          "id": "ci-app",
+          "displayName": "app.ts",
+          "path": "ci-noise-gap/app.ts",
+          "role": "follow-up-source-file",
+          "sha256": "sha256:28dbb6908b8b9e31590842d08bda1016e11a951067aa354c1c2369f9d1d3f255",
+          "byteLength": 51
+        }
+      ],
+      "expected": {
+        "workflow": "ci-failure",
+        "checkpoint": "initial-gap-then-follow-up",
+        "cq": {
+          "CQ-01": "not-detected",
+          "CQ-02": "detected",
+          "CQ-03": "detected",
+          "CQ-04": "detected",
+          "CQ-05": "not-applicable",
+          "CQ-06": "detected",
+          "CQ-07": "not-evaluated",
+          "legacy-deterministic-conflict": "not-detected"
+        },
+        "ciContext": {
+          "run": "804",
+          "job": "build",
+          "step": "compile",
+          "command": "npm run build",
+          "exitCode": 1
+        },
+        "protectedExcerpts": [
+          {
+            "sourceId": "ci-log",
+            "lineStart": 1,
+            "lineEnd": 2,
+            "reason": "run/job/step and failing command"
+          },
+          {
+            "sourceId": "ci-log",
+            "lineStart": 163,
+            "lineEnd": 165,
+            "reason": "diagnostic, truncation marker, nonzero exit"
+          }
+        ],
+        "omittedRegions": [
+          {
+            "sourceId": "ci-log",
+            "lineStart": 3,
+            "lineEnd": 162,
+            "retrievable": true,
+            "restoresExactly": true,
+            "reason": "ordinary progress and success records"
+          }
+        ],
+        "gapObservations": [
+          {
+            "id": "ci-capture-truncated",
+            "detector": "CQ-03",
+            "sourceId": "ci-log",
+            "line": 164,
+            "kind": "incomplete-capture"
+          },
+          {
+            "id": "ci-app-missing-initially",
+            "detector": "CQ-06",
+            "sourceId": "ci-log",
+            "line": 163,
+            "missingDisplayName": "app.ts",
+            "association": "compiler-diagnostic"
+          }
+        ],
+        "followUp": {
+          "fileSuppliedClears": [
+            "ci-app-missing-initially"
+          ],
+          "captureRepairRemains": [
+            "ci-capture-truncated"
+          ],
+          "completeDiagnosticSource": "ci-complete-log",
+          "association": "same run/job/step",
+          "fabricatedConflict": false
+        },
+        "canonicalReduction": {
+          "outcome": "reduced",
+          "progressRecordsAtLeast": 150
+        },
+        "displayProjection": {
+          "preservesTruncation": true,
+          "preservesExitCode": true
+        },
+        "transport": {
+          "initial": "awaiting-decision",
+          "afterFollowUp": "new-preparation-or-explicit-update",
+          "authorizedFreshness": "not-used"
+        }
+      }
+    },
+    {
+      "id": "runtime-gap-conflict",
+      "task": {
+        "path": "runtime-gap-conflict/request.txt",
+        "text": "Explain this payment worker runtime failure. The outcome declarations are for the same captured run; do not choose one silently or infer the missing cause.\r\n"
+      },
+      "sources": [
+        {
+          "id": "runtime-request",
+          "displayName": "request.txt",
+          "path": "runtime-gap-conflict/request.txt",
+          "role": "task",
+          "sha256": "sha256:0bd61e832b877e71924aa572f3e9de5537d3be19ee48d3dd65575e01af0a13ae",
+          "byteLength": 157
+        },
+        {
+          "id": "runtime-log",
+          "displayName": "runtime.log",
+          "path": "runtime-gap-conflict/runtime.log",
+          "role": "captured-runtime-log",
+          "sha256": "sha256:dc9734d4e546f526c6e203e3c14797e677b89692a87421815efa56e6b5d61d81",
+          "byteLength": 3265
+        },
+        {
+          "id": "runtime-resolved",
+          "displayName": "runtime-resolved.log",
+          "path": "runtime-gap-conflict/runtime-resolved.log",
+          "role": "resolved-control",
+          "sha256": "sha256:ff1a3ff93a2604e938d182a365affa592a4eb272c202b382b8ab5357481f3d55",
+          "byteLength": 1088
+        },
+        {
+          "id": "runtime-inner",
+          "displayName": "worker-inner.txt",
+          "path": "runtime-gap-conflict/worker-inner.txt",
+          "role": "follow-up-cause-source",
+          "sha256": "sha256:51732706732a56c9eb438265e25896b041ac06339328a7a29cce1e4fc0f0f2ea",
+          "byteLength": 93
+        },
+        {
+          "id": "runtime-worker",
+          "displayName": "worker.ts",
+          "path": "runtime-gap-conflict/worker.ts",
+          "role": "implementation-source",
+          "sha256": "sha256:e8004d374e3ec32e2c6df8fa259beac74f93886f869a1d6e729ec6d101236a03",
+          "byteLength": 95
+        }
+      ],
+      "expected": {
+        "workflow": "runtime-failure",
+        "checkpoint": "gap-conflict-completed",
+        "cq": {
+          "CQ-01": "not-detected",
+          "CQ-02": "detected",
+          "CQ-03": "detected",
+          "CQ-04": "detected",
+          "CQ-05": "not-applicable",
+          "CQ-06": "detected",
+          "CQ-07": "not-evaluated",
+          "legacy-deterministic-conflict": "detected"
+        },
+        "runtimeContext": {
+          "runId": "worker-17",
+          "exception": "TypeError",
+          "frame": "worker.ts:18:9",
+          "progressLinesAtLeast": 40
+        },
+        "protectedExcerpts": [
+          {
+            "sourceId": "runtime-log",
+            "lineStart": 71,
+            "lineEnd": 74,
+            "reason": "run, exception, frame, omitted cause"
+          },
+          {
+            "sourceId": "runtime-log",
+            "lineStart": 75,
+            "lineEnd": 76,
+            "reason": "both same-run outcome declarations"
+          }
+        ],
+        "omittedRegions": [
+          {
+            "sourceId": "runtime-log",
+            "lineStart": 1,
+            "lineEnd": 70,
+            "retrievable": true,
+            "restoresExactly": true,
+            "reason": "ordinary worker progress"
+          }
+        ],
+        "gapObservations": [
+          {
+            "id": "runtime-inner-cause-omitted",
+            "detector": "CQ-06",
+            "sourceId": "runtime-log",
+            "line": 74,
+            "missingDisplayName": "worker-inner.txt",
+            "association": "same run stack trace"
+          }
+        ],
+        "conflictObservations": [
+          {
+            "id": "runtime-outcome-conflict",
+            "detector": "legacy-deterministic-conflict",
+            "sourceId": "runtime-log",
+            "lineStart": 75,
+            "lineEnd": 76,
+            "runId": "worker-17",
+            "declarations": [
+              "overall result: passed",
+              "overall result: failed"
+            ],
+            "winner": null
+          }
+        ],
+        "controls": {
+          "resolvedLog": {
+            "sourceId": "runtime-resolved",
+            "expectedConflict": false,
+            "expectedMissingCause": false
+          },
+          "differentRuns": {
+            "sameOutcomeScopeRequired": true,
+            "crossRunConflict": "unknown-not-confirmed"
+          },
+          "configuredFreshness": {
+            "sourceId": "runtime-log",
+            "capturedHash": "authorized-capture-only",
+            "currentComparison": "optional",
+            "mismatchOutcome": "conflict",
+            "unavailableOutcome": "not-evaluated"
+          }
+        },
+        "canonicalReduction": {
+          "outcome": "reduced-or-unchanged",
+          "reducedTextDigestStableAcrossGapConflict": true
+        },
+        "displayProjection": {
+          "preservesBothDeclarations": true,
+          "doesNotInventCause": true
+        },
+        "transport": {
+          "initial": "awaiting-decision",
+          "goAhead": "sends-current-warning-bearing-projection-once",
+          "authorizedFreshness": "optional-configured-only"
+        }
+      }
+    }
+  ]
+}
