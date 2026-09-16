@@ -78,6 +78,15 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
     intent: root.intake.intent.intent,
     intentStatus: root.intake.intent.status,
     sources: root.intake.sources.map(({ artifact }) => artifact),
+    target: {
+      subject: null,
+      repository: null,
+      revision: null,
+      runId: null,
+      pathCaseSensitivity: "sensitive",
+      artifactIds: root.intake.sources.map(({ artifact }) => artifact.id),
+      authoritativePaths: [],
+    },
     profileSelection: selectScoringProfileV2Detailed({
       explicitProfile: null,
       intent: root.intake.intent.intent,

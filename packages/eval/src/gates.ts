@@ -181,6 +181,7 @@ export async function prepareFixture(fixture: SyntheticFixture, store: ContentSt
     repository: "synthetic-evaluation",
     revision: fixtureHash,
     runId: FIXTURE_VERSION,
+    pathCaseSensitivity: "sensitive" as const,
     artifactIds: intake.sources.map(({ artifact }) => artifact.id),
     authoritativePaths: [],
   };

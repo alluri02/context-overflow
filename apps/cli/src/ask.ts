@@ -109,6 +109,15 @@ export async function askCommand(args: string[]): Promise<void> {
     intent: intake.intent.intent,
     intentStatus: intake.intent.status,
     sources: intake.sources.map(({ artifact }) => artifact),
+    target: {
+      subject: null,
+      repository: null,
+      revision: null,
+      runId: null,
+      pathCaseSensitivity: "sensitive",
+      artifactIds: intake.sources.map(({ artifact }) => artifact.id),
+      authoritativePaths: [],
+    },
     profileSelection: selectScoringProfileV2Detailed({
       explicitProfile: null,
       intent: intake.intent.intent,

@@ -95,6 +95,7 @@ test("v1 behavior freeze: ask gates on validated prepared evidence", async (cont
     };
     sufficiencyV2: {
       status: string;
+      reason?: string;
       report?: { phase: string; composite: { percent: number } };
     };
   };
@@ -102,9 +103,8 @@ test("v1 behavior freeze: ask gates on validated prepared evidence", async (cont
   assert.equal(payload.gate.inputs.integrity, "validated");
   assert.equal(payload.gate.inputs.readiness, "needs-evidence");
   assert.equal(payload.gate.sufficiency.method, "evidence-sufficiency-v1");
-  assert.equal(payload.sufficiencyV2.status, "scored");
-  assert.equal(payload.sufficiencyV2.report?.phase, "prepared");
-  assert.ok(Number.isInteger(payload.sufficiencyV2.report?.composite.percent));
+  assert.equal(payload.sufficiencyV2.status, "unavailable");
+  assert.equal(payload.sufficiencyV2.reason, "target-identity-required");
 });
 
 test("ask reads a pasted log from stdin, which is how it is actually used", async (context) => {

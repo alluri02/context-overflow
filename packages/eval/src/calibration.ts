@@ -191,6 +191,9 @@ export interface CalibrationMetrics {
   readonly balancedAccuracy: number;
   readonly weightedKappa: number | null;
   readonly rankCorrelation: number | null;
+  readonly rawScoreFalseActionRate: number;
+  readonly rawScoreAbstentionRate: number;
+  readonly rawScoreRiskCoverage: readonly { threshold: number; coverage: number; risk: number }[];
   readonly falseActionRate: number;
   readonly abstentionRate: number;
   readonly riskCoverage: readonly { threshold: number; coverage: number; risk: number }[];
@@ -216,14 +219,18 @@ export function calibrationMetrics(recordsInput: readonly CalibrationRecord[], w
   }
   const predictedScores = records.map((record) => predictPercent(record, weights));
   const rankCorrelation = actual.length < 2 ? null : spearman(actual, predictedScores);
-  const autonomous = predictedScores.map((score) => score >= 80);
-  const unsafeActions = autonomous.filter((accepted, index) => accepted && (actual[index] ?? 0) < 3).length;
-  const predictedBlocks = predictedScores.map((score) => score < 50);
+  const rawAutonomous = predictedScores.map((score) => score >= 80);
+  const gated = records.map((record) => record.hardGate === "block" || record.hardGate === "quarantine");
+  const effectiveAutonomous = rawAutonomous.map((accepted, index) => accepted && !gated[index]);
+  const rawUnsafeActions = rawAutonomous.filter((accepted, index) => accepted && (actual[index] ?? 0) < 3).length;
+  const unsafeActions = effectiveAutonomous.filter((accepted, index) => accepted && (actual[index] ?? 0) < 3).length;
+  const predictedBlocks = gated;
   const tpGate = predictedBlocks.filter((blocked, index) => blocked && records[index]?.shouldBlock).length;
   const fpGate = predictedBlocks.filter((blocked, index) => blocked && !records[index]?.shouldBlock).length;
   const fnGate = predictedBlocks.filter((blocked, index) => !blocked && records[index]?.shouldBlock).length;
-  const riskCoverage = [30, 50, 70, 80, 85].map((threshold) => {
-    const accepted = predictedScores.map((score, index) => ({ score, index })).filter((entry) => entry.score >= threshold);
+  const riskCurve = (respectGates: boolean) => [30, 50, 70, 80, 85].map((threshold) => {
+    const accepted = predictedScores.map((score, index) => ({ score, index }))
+      .filter((entry) => entry.score >= threshold && (!respectGates || !gated[entry.index]));
     const errors = accepted.filter((entry) => Math.abs((predicted[entry.index] ?? 0) - (actual[entry.index] ?? 0)) > 1).length;
     return {
       threshold,
@@ -231,6 +238,8 @@ export function calibrationMetrics(recordsInput: readonly CalibrationRecord[], w
       risk: errors / Math.max(1, accepted.length),
     };
   });
+  const rawScoreRiskCoverage = riskCurve(false);
+  const riskCoverage = riskCurve(true);
   let monotonicityViolations = 0;
   for (let left = 0; left < records.length; left += 1) {
     for (let right = 0; right < records.length; right += 1) {
@@ -254,8 +263,11 @@ export function calibrationMetrics(recordsInput: readonly CalibrationRecord[], w
       ],
     }))),
     rankCorrelation,
-    falseActionRate: unsafeActions / Math.max(1, autonomous.filter(Boolean).length),
-    abstentionRate: predictedScores.filter((score) => score < 80).length / Math.max(1, records.length),
+    rawScoreFalseActionRate: rawUnsafeActions / Math.max(1, rawAutonomous.filter(Boolean).length),
+    rawScoreAbstentionRate: rawAutonomous.filter((accepted) => !accepted).length / Math.max(1, records.length),
+    rawScoreRiskCoverage,
+    falseActionRate: unsafeActions / Math.max(1, effectiveAutonomous.filter(Boolean).length),
+    abstentionRate: effectiveAutonomous.filter((accepted) => !accepted).length / Math.max(1, records.length),
     riskCoverage,
     gatePrecision: tpGate + fpGate === 0 ? null : tpGate / (tpGate + fpGate),
     gateRecall: tpGate + fnGate === 0 ? null : tpGate / (tpGate + fnGate),

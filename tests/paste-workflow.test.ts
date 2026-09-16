@@ -46,7 +46,9 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.match(result.modifiedPrompt, /Update evidence or Go ahead with this evidence/);
   assert.doesNotMatch(result.modifiedPrompt, /not ok 421/);
   assert.ok(result.summary.savedTokens > 0);
-  assert.equal(result.summary.scoringV2?.status, "scored");
+  assert.equal(result.summary.scoringV2?.status, "unavailable");
+  if (result.summary.scoringV2?.status !== "unavailable") throw new Error("Expected unavailable v2 score.");
+  assert.equal(result.summary.scoringV2.reason, "target-identity-required");
 
   const pendingGate = await workflow.writeGate();
   assert.equal(pendingGate?.decision, "deny");

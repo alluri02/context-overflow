@@ -83,3 +83,17 @@ test("sensitivity analysis perturbs weights without changing their total", () =>
   assert.equal(bootstrap.iterations, 20);
   assert.ok(bootstrap.ordinalMae.lower <= bootstrap.ordinalMae.upper);
 });
+
+test("calibration action and risk metrics respect block and quarantine gates", () => {
+  const highBlocked = CalibrationRecordSchema.parse({
+    ...record("blocked-high", "repo-blocked", "2026-04-01T00:00:00.000Z", 1000, "strong", true),
+    hardGate: "block",
+  });
+  const metrics = calibrationMetrics([highBlocked], priorWeights("test-failure"));
+  assert.equal(metrics.rawScoreAbstentionRate, 0);
+  assert.equal(metrics.abstentionRate, 1);
+  assert.equal(metrics.rawScoreRiskCoverage.find((entry) => entry.threshold === 80)?.coverage, 1);
+  assert.equal(metrics.riskCoverage.find((entry) => entry.threshold === 80)?.coverage, 0);
+  assert.equal(metrics.gatePrecision, 1);
+  assert.equal(metrics.gateRecall, 1);
+});
