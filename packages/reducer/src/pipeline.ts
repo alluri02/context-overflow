@@ -53,7 +53,7 @@ export async function prepareContext(
   tokenizer: Tokenizer = utf8EstimateTokenizer,
 ): Promise<ValidatedPreparation> {
   const plan = planReduction(intake, options, tokenizer);
-  return persistPlan(plan, store, tokenizer);
+  return persistReductionPlan(plan, store, tokenizer);
 }
 
 /** Explicit v4 coordinator seam; legacy prepareContext remains v1 by default. */
@@ -65,7 +65,7 @@ export async function preparePipelineContext(
   tokenizer: Tokenizer = utf8EstimateTokenizer,
 ): Promise<ValidatedPreparation> {
   const plan = buildPlan(createPipelinePreparationRoot(intake, classification, options, tokenizer), tokenizer);
-  return persistPlan(plan, store, tokenizer);
+  return persistReductionPlan(plan, store, tokenizer);
 }
 
 export async function migrateToPipelinePreparation(
@@ -95,10 +95,14 @@ export async function prepareScopedContext(
   tokenizer: Tokenizer = utf8EstimateTokenizer,
 ): Promise<ValidatedPreparation> {
   checkRoot(root, tokenizer);
-  return persistPlan(buildPlan(root, tokenizer), store, tokenizer);
+  return persistReductionPlan(buildPlan(root, tokenizer), store, tokenizer);
 }
 
-async function persistPlan(plan: ReductionPlan, store: ContentStore, tokenizer: Tokenizer): Promise<ValidatedPreparation> {
+export async function persistReductionPlan(
+  plan: ReductionPlan,
+  store: ContentStore,
+  tokenizer: Tokenizer = utf8EstimateTokenizer,
+): Promise<ValidatedPreparation> {
   const rootBytes = encodeRecord(plan.root, PREPARATION_LIMITS.maxRootBytes);
   const handle = await store.putBlob(rootBytes);
   if (handle !== plan.document.caseHandle) {
@@ -150,7 +154,7 @@ export async function restoreOmission(
     restorations,
   });
   checkRoot(root, tokenizer);
-  return persistPlan(buildPlan(root, tokenizer), store, tokenizer);
+  return persistReductionPlan(buildPlan(root, tokenizer), store, tokenizer);
 }
 
 export async function reprepareContext(
@@ -159,7 +163,7 @@ export async function reprepareContext(
   tokenizer: Tokenizer = utf8EstimateTokenizer,
 ): Promise<ValidatedPreparation> {
   const { root } = await loadPreparedContext(store, expectedCaseHandle, tokenizer);
-  return persistPlan(buildPlan(root, tokenizer), store, tokenizer);
+  return persistReductionPlan(buildPlan(root, tokenizer), store, tokenizer);
 }
 
 export type RetrievalTarget = { handle: string } | { evidenceId: string };

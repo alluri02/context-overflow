@@ -1,9 +1,189 @@
-import type { OptimizationInput, OptimizationResult } from "@context-overflow/core";
+import {
+  CompressionMetadataSchema,
+  CqEvaluationSchema,
+  NoiseResultSchema,
+  hashText,
+  type CqEvaluation,
+  type NoiseResult,
+  type OptimizationInput,
+  type OptimizationResult,
+  type OriginalAnalysis,
+  type PreparedContext,
+  type Tokenizer,
+  utf8EstimateTokenizer,
+  SourceError,
+} from "@context-overflow/core";
+import type { ContentStore } from "@context-overflow/retrieval";
+import { buildPlan } from "./plan.js";
+import { persistReductionPlan } from "./pipeline.js";
+import { createPipelinePreparationRoot } from "./records.js";
 
 /**
- * F1 deliberately exposes only the worker seam. No production optimizer is
- * registered until the Noise/Gap/Conflict implementation packet lands.
+ * The full optimizer remains a future composition boundary. S3a exposes the
+ * canonical Noise operation independently so later stages can consume its
+ * exact preparation and ledger without re-running reduction.
  */
 export interface OptimizationWorker {
   optimize(input: OptimizationInput): Promise<OptimizationResult>;
 }
+
+export interface NoiseInput extends OptimizationInput {
+  readonly store: ContentStore;
+  readonly tokenizer?: Tokenizer;
+}
+
+type Transformation = PreparedContext["context"]["transformations"][number];
+
+function operationCategory(operation: Transformation["operation"]): "CQ-04" | "CQ-05" {
+  return operation === "scope-omission" ? "CQ-05" : "CQ-04";
+}
+
+function operationReason(operation: Transformation["operation"]): string {
+  switch (operation) {
+    case "collapse-repetition":
+      return "Exact consecutive repetitions were folded by the canonical CQ-04 repetition policy.";
+    case "fold-success":
+      return "Explicit successful output was folded by the canonical CQ-04 success policy.";
+    case "reduce-boilerplate":
+      return "Unprotected boilerplate was folded by the canonical CQ-04 boilerplate policy.";
+    case "scope-omission":
+      return "Bytes outside the explicit source scope were omitted by the canonical scope policy.";
+    case "restore":
+      return "Restoration records are not reductions and cannot be reported as applied Noise operations.";
+  }
+}
+
+function makeEvaluation(
+  detectorId: CqEvaluation["detectorId"],
+  category: CqEvaluation["category"],
+  outcome: CqEvaluation["outcome"],
+  reasonCodes: string[],
+  appliedTransformationIds: string[] = [],
+): CqEvaluation {
+  return CqEvaluationSchema.parse({
+    detectorId,
+    detectorVersion: "noise-v1",
+    category,
+    outcome,
+    reasonCodes,
+    findingIds: [],
+    observedFactReferences: [],
+    appliedTransformationIds,
+  });
+}
+
+function makeEvaluations(
+  transformations: readonly Transformation[],
+  analysis: OriginalAnalysis,
+): CqEvaluation[] {
+  const reductions = transformations.filter((record) => record.operation !== "restore");
+  const cq04 = reductions.filter((record) => operationCategory(record.operation) === "CQ-04");
+  const cq05 = reductions.filter((record) => operationCategory(record.operation) === "CQ-05");
+  const unsafeRepetitions = (analysis.projection?.repetition.candidates ?? [])
+    .filter((candidate) => !candidate.foldable);
+  return [
+    makeEvaluation("CQ-01", "noise", "not-evaluated", ["deferred-s3b"]),
+    makeEvaluation("CQ-02", "noise", "not-evaluated", ["deferred-s3c"]),
+    makeEvaluation(
+      "CQ-04",
+      "noise",
+      cq04.length > 0 ? "detected" : unsafeRepetitions.length > 0 ? "not-applicable" : "not-detected",
+      cq04.length > 0 ? ["applied"] : unsafeRepetitions.length > 0 ? ["unsafe-protected-evidence"] : ["no-applicable-operation"],
+      cq04.map((record) => record.id),
+    ),
+    makeEvaluation("CQ-05", "noise", cq05.length > 0 ? "detected" : "not-applicable", cq05.length > 0 ? ["applied"] : ["deferred-s3d"], cq05.map((record) => record.id)),
+    makeEvaluation("CQ-03", "gap", "not-evaluated", ["deferred-s4a"]),
+    makeEvaluation("CQ-06", "gap", "not-evaluated", ["deferred-s4a"]),
+    makeEvaluation("CQ-07", "conflict", "not-evaluated", ["deferred-s5a"]),
+    makeEvaluation("legacy-conflict", "conflict", "not-evaluated", ["deferred-s5b"]),
+  ];
+}
+
+function createCompressionMetadata(
+  input: NoiseInput,
+  originalText: string,
+  document: PreparedContext,
+  analysis: OriginalAnalysis,
+): import("@context-overflow/core").CompressionMetadata {
+  const tokenizer = input.tokenizer ?? utf8EstimateTokenizer;
+  const root = createPipelinePreparationRoot(input.intake, input.classification, undefined, tokenizer);
+  const transformations = document.context.transformations.filter((record) => record.operation !== "restore");
+  const mappings = new Map(document.mappings
+    .filter((mapping): mapping is Extract<typeof mapping, { kind: "omitted" }> => mapping.kind === "omitted")
+    .map((mapping) => [mapping.transformationId, mapping]));
+  const operations = transformations.map((record) => {
+    if (mappings.get(record.id) === undefined) {
+      throw new Error(`Canonical transformation ${record.id} has no omission mapping.`);
+    }
+    return {
+      transformationId: record.id,
+      operation: record.operation,
+      cq: operationCategory(record.operation),
+      reason: operationReason(record.operation),
+      originalRanges: record.affectedRanges,
+      retrievalHandles: [record.retrievalHandle],
+      retainedRepresentatives: record.operation === "collapse-repetition"
+        ? [record.affectedRanges[0]!]
+        : [],
+    };
+  });
+  const before = Buffer.byteLength(originalText, "utf8");
+  const after = Buffer.byteLength(document.context.preparedText, "utf8");
+  const outcome = after < before && document.tokenChange.delta < 0
+    ? "reduced"
+    : after > before || document.tokenChange.delta > 0
+      ? "expanded"
+      : "unchanged";
+  const unsafeRepetitions = (analysis.projection?.repetition.candidates ?? [])
+    .some((candidate) => !candidate.foldable);
+  const reasons = outcome === "expanded"
+    ? ["expanded", "unprofitable", ...(unsafeRepetitions ? ["unsafe"] : [])]
+    : operations.length === 0
+      ? ["no-change", "unprofitable", unsafeRepetitions ? "unsafe" : "inapplicable"]
+      : [];
+  return CompressionMetadataSchema.parse({
+    schemaVersion: 1,
+    policy: { id: "reversible", version: "v1" },
+    sources: root.intake.sources.map(({ artifact }) => ({ sourceId: artifact.id, hash: artifact.hash })),
+    task: root.task,
+    tokenizer: {
+      before: { ...document.tokenChange.before, tokenizer: root.tokenizer },
+      after: { ...document.tokenChange.after, tokenizer: root.tokenizer },
+    },
+    tokenChange: document.tokenChange,
+    bytes: { before, after },
+    operations,
+    protectedEvidenceIds: document.context.evidenceManifest.map(({ id }) => id),
+    outcome,
+    reasons,
+  });
+}
+
+export async function prepareNoise(input: NoiseInput): Promise<NoiseResult> {
+  const tokenizer = input.tokenizer ?? utf8EstimateTokenizer;
+  const root = createPipelinePreparationRoot(input.intake, input.classification, undefined, tokenizer);
+  const expectedSources = root.intake.sources.map(({ artifact }) => ({ sourceId: artifact.id, hash: artifact.hash }));
+  if (input.originalAnalysis.task.hash !== root.task.hash
+    || input.originalAnalysis.task.presence !== root.task.presence
+    || JSON.stringify(input.originalAnalysis.sources) !== JSON.stringify(expectedSources)) {
+    throw new SourceError("Original analysis is not bound to the exact intake supplied to Noise.");
+  }
+  const plan = buildPlan(root, tokenizer);
+  const preparation = await persistReductionPlan(plan, input.store, tokenizer);
+  return NoiseResultSchema.parse({
+    originalInputBinding: {
+      task: root.task,
+      sources: root.intake.sources.map(({ artifact }) => ({ sourceId: artifact.id, hash: artifact.hash })),
+    },
+    canonicalPreparationBinding: {
+      caseHandle: preparation.caseHandle,
+      preparedTextHash: hashText(preparation.document.context.preparedText),
+    },
+    preparedContext: preparation.document,
+    reducedTextHash: hashText(preparation.document.context.preparedText),
+    cqEvaluations: makeEvaluations(preparation.document.context.transformations, input.originalAnalysis),
+    compression: createCompressionMetadata(input, plan.originalText, preparation.document, input.originalAnalysis),
+  });
+}
+
+export const optimizeNoise = prepareNoise;

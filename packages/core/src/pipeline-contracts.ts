@@ -11,7 +11,7 @@ import {
   WorkflowSourceBindingSchema,
 } from "./workflow-contracts.js";
 import { DescriptionSchema, HashSchema, IdentifierSchema, TextSchema } from "./source.js";
-import { SourceReferenceSchema } from "./contracts.js";
+import { EvidenceIdSchema, SourceReferenceSchema } from "./contracts.js";
 import {
   OriginalAnalysisProjectionSchema,
   OriginalObservationIdSchema,
@@ -159,7 +159,7 @@ export const CompressionMetadataSchema = z.strictObject({
   tokenChange: TokenChangeSchema,
   bytes: z.strictObject({ before: NonnegativeIntegerSchema, after: NonnegativeIntegerSchema }),
   operations: z.array(CompressionOperationSchema).max(4096),
-  protectedEvidenceIds: z.array(IdentifierSchema).max(4096),
+  protectedEvidenceIds: z.array(EvidenceIdSchema).max(4096),
   outcome: z.enum(["reduced", "unchanged", "expanded"]),
   reasons: z.array(DescriptionSchema).max(32),
 }).superRefine((metadata, context) => {
