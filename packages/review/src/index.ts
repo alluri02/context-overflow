@@ -17,3 +17,10 @@ export { safeDisplay } from "./display.js";
 export type {
   SourceSummary, ReceiptSummary, DiagnosticReceipt, CompletenessReceipt, RepetitionReceipt, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage,
 } from "./receipt.js";
+export type {
+  CancellationToken, WorkflowClassifierPort, OptimizerPort, ProtectorPort, VerifierPort, LegacyScorePort,
+} from "./pipeline-ports.js";
+export type { ContextPipelineAssessment } from "./context-pipeline.js";
+export type { AssessmentBody, PipelineAssessment } from "./pipeline-assessment.js";
+export type { ProtectStageResult } from "./stages/protect.js";
+export type { VerifyStageResult } from "./stages/verify.js";

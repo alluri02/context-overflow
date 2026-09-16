@@ -9,6 +9,7 @@ export { parseDiagnosticFacts, DiagnosticFactsSchema, DiagnosticFailureSchema } 
 export type { DiagnosticFacts, DiagnosticFailure } from "./diagnostics.js";
 export { assessCompleteness, CompletenessReportSchema, CompletenessSourceSchema } from "./completeness.js";
 export type { CompletenessReport, CompletenessSource } from "./completeness.js";
+export type { PipelineAnalysis } from "./pipeline-analysis.js";
 
 const basePriority: Readonly<Record<EvidenceCategory, number>> = {
   "error-message": 95, "exception-type": 90, "stack-frame": 85, "failing-test": 95,
