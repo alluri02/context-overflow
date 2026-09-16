@@ -16,6 +16,10 @@
     "./sufficiency": {
       "types": "./dist/sufficiency.d.ts",
       "import": "./dist/sufficiency.js"
+    },
+    "./scoring-v2": {
+      "types": "./dist/scoring-v2/index.d.ts",
+      "import": "./dist/scoring-v2/index.js"
     }
   },
   "files": [

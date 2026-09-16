@@ -7,4 +7,5 @@ export * from "./evidence.js";
 export * from "./preparation.js";
 export * from "./sufficiency.js";
 export * from "./gate.js";
+export * from "./scoring-v2/index.js";
 export * from "./transport.js";
