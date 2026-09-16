@@ -26,7 +26,7 @@ export interface SourceSummary {
   omissionCount: number;
 }
 
-export type DiagnosticReceipt = Pick<DiagnosticFacts, "method" | "target" | "supported" | "complete" | "completenessReason" | "reportedFailureCount" | "parsedFailureCount" | "metadata">;
+export type DiagnosticReceipt = Pick<DiagnosticFacts, "method" | "target" | "supported" | "complete" | "reportedFailureCount" | "parsedFailureCount" | "metadata">;
 export type CompletenessReceipt = Pick<CompletenessReport, "method" | "status"> & {
   sources: Array<Pick<CompletenessReport["sources"][number], "sourceId" | "sourceHash" | "status" | "expectedFailureCount" | "capturedFailureCount" | "missingBlocks">>;
 };
@@ -92,7 +92,7 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
   const diagnosticFacts = parseDiagnosticFacts(extractEvidence(root.intake));
   const diagnostics: DiagnosticReceipt = {
     method: diagnosticFacts.method, target: diagnosticFacts.target, supported: diagnosticFacts.supported,
-    complete: diagnosticFacts.complete, completenessReason: diagnosticFacts.completenessReason,
+    complete: diagnosticFacts.complete,
     reportedFailureCount: diagnosticFacts.reportedFailureCount, parsedFailureCount: diagnosticFacts.parsedFailureCount,
     metadata: diagnosticFacts.metadata,
   };
