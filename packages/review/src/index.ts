@@ -27,5 +27,7 @@ export {
 } from "./pipeline-assessment.js";
 export type { AssessmentBody, PipelineAssessment } from "./pipeline-assessment.js";
 export type { ProtectStageResult } from "./stages/protect.js";
-export { passThroughProtect } from "./stages/protect.js";
 export type { VerifyStageResult } from "./stages/verify.js";
+export { passThroughProtect } from "./stages/protect.js";
+export { passThroughVerify } from "./stages/verify.js";
+export { scoreWithLegacySufficiency } from "./legacy-score.js";
