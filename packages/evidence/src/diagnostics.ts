@@ -1,7 +1,11 @@
 import { z } from "zod";
 import type { EvidenceLedger, EvidenceSpan } from "@context-overflow/core";
 
-const KnownCountSchema = z.strictObject({ known: z.boolean(), value: z.number().int().nonnegative().nullable() });
+const KnownCountSchema = z.strictObject({
+  known: z.boolean(),
+  value: z.number().int().nonnegative().nullable(),
+  unit: z.enum(["failures", "test-files", "unknown"]),
+});
 
 export const DiagnosticFailureSchema = z.strictObject({
   id: z.string().regex(/^failure:\d+$/),
@@ -54,15 +58,13 @@ function familyOf(text: string): DiagnosticFacts["target"] {
   return selectedParser(text)?.id ?? (/(?:ERROR|FAIL|Exception|panic|assertion failed)/i.test(text) ? "generic" : "unsupported");
 }
 
-function countFromText(text: string): number | null {
-  const matches = [
-    /Tests\s+(\d+)\s+failed/i,
-    /Test Files\s+(\d+)\s+failed/i,
-    /(?:failures?|failed)\s*[:=]\s*(\d+)/i,
-  ];
-  for (const pattern of matches) {
-    const match = pattern.exec(text);
-    if (match?.[1] !== undefined) return Number(match[1]);
+function countFromText(text: string): { value: number; unit: "failures" | "test-files" } | null {
+  const testFiles = /Test Files\s+(\d+)\s+failed/i.exec(text);
+  if (testFiles?.[1] !== undefined) return { value: Number(testFiles[1]), unit: "test-files" };
+  const failures = /Tests\s+(\d+)\s+failed|(?:failures?|failed)\s*[:=]\s*(\d+)/i.exec(text);
+  if (failures !== null) {
+    const value = failures[1] ?? failures[2];
+    if (value !== undefined) return { value: Number(value), unit: "failures" };
   }
   return null;
 }
@@ -80,7 +82,14 @@ function assertionValues(spans: readonly EvidenceSpan[]): { expected: string; ac
     const paired = /^(?:expected|want|assert(?:ion)?)[\s:=]+(.+?)[,;]\s*(?:actual|got|received)[\s:=]+(.+)$/i.exec(line);
     if (paired?.[1] !== undefined && paired[2] !== undefined) return [{ expected: paired[1], actual: paired[2] }];
   }
+
   return [];
+}
+
+function isAssertionDetail(content: string): boolean {
+  const line = content.trim();
+  return /^(?:Expected|Received|Actual|Got|Want):/i.test(line)
+    || /^(?:expected|want|assert(?:ion)?)[\s:=]+.+?[,;]\s*(?:actual|got|received)[\s:=]+.+$/i.test(line);
 }
 
 function nestedCauses(spans: readonly EvidenceSpan[]): { type: string; message: string }[] {
@@ -90,43 +99,105 @@ function nestedCauses(spans: readonly EvidenceSpan[]): { type: string; message: 
   });
 }
 
-export function parseDiagnosticFacts(ledger: EvidenceLedger): DiagnosticFacts {
-  const text = ledger.intake.sources.map(({ artifact }) => artifact.content).join("\n");
+function parseSourceFacts(
+  sourceId: string,
+  text: string,
+  spans: readonly EvidenceSpan[],
+  warnings: EvidenceLedger["warnings"],
+): Omit<DiagnosticFacts, "method"> {
   const target = familyOf(text);
-  const diagnostic = ledger.evidence.filter((span) => ["error-message", "exception-type", "failing-test", "stack-frame"].includes(span.category));
+  const diagnostic = spans
+    .filter((span) => span.artifactId === sourceId
+      && ["error-message", "exception-type", "failing-test", "stack-frame"].includes(span.category))
+    .sort((left, right) => left.range.utf16.start - right.range.utf16.start);
   const boundaries = diagnostic.filter((span) => span.category === "failing-test");
-  const rootMessages = diagnostic.filter((span) => span.category === "error-message" && !/^\s*Caused by:/i.test(span.content));
-  const fallback = boundaries.length === 0
-    ? rootMessages.length > 0
+  const rootMessages = diagnostic.filter((span) => span.category === "error-message"
+    && !/^\s*Caused by:/i.test(span.content) && !isAssertionDetail(span.content));
+  const fallback = boundaries.length > 0
+    ? boundaries
+    : rootMessages.length > 0
       ? rootMessages
-      : diagnostic.filter((span) => span.category === "exception-type")
-    : boundaries;
-  const failures: DiagnosticFailure[] = [];
-  fallback.forEach((boundary, index) => {
-    const next = fallback[index + 1];
+      : diagnostic.filter((span) => span.category === "exception-type");
+  const assertionRoot = fallback.length === 0
+    ? diagnostic.find((span) => span.category === "error-message" && isAssertionDetail(span.content))
+    : undefined;
+  const roots = assertionRoot === undefined ? fallback : [assertionRoot];
+  const failures: DiagnosticFailure[] = roots.map((boundary, index) => {
+    const next = roots[index + 1];
     const end = next?.range.utf16.start ?? Number.MAX_SAFE_INTEGER;
-    const related = spansBetween(diagnostic, boundary.range.utf16.start, end, boundary.artifactId);
+    const related = spansBetween(diagnostic, boundary.range.utf16.start, end, sourceId);
     const failureSpans = related.length > 0 ? related : [boundary];
-    failures.push({
-      id: `failure:${index + 1}`, sourceId: boundary.artifactId,
+    return {
+      id: `failure:${index + 1}`, sourceId,
       evidenceIds: [...new Set(failureSpans.map((span) => span.id))],
       messages: failureSpans.filter((span) => span.category === "error-message").map((span) => span.content),
       exceptionTypes: failureSpans.filter((span) => span.category === "exception-type").map((span) => span.content),
       assertions: assertionValues(failureSpans),
       frames: failureSpans.filter((span) => span.category === "stack-frame").map((span) => span.content),
       nestedCauses: nestedCauses(failureSpans),
-    });
+    };
   });
   const reported = countFromText(text);
-  const complete = !ledger.warnings.some((warning) => warning.code === "truncated-stack-trace")
+  const complete = !warnings.some((warning) => warning.code === "truncated-stack-trace")
     && !/(?:output|stack|trace)\s+(?:truncated|omitted)|\.\.\.\s*\d+\s+more/i.test(text);
-  return DiagnosticFactsSchema.parse({
-    method: "diagnostic-facts-v1", target, supported: target !== "unsupported", complete,
+  return {
+    target,
+    supported: target !== "unsupported",
+    complete,
     completenessReason: complete ? "No explicit truncation marker was observed." : "An explicit truncation or omitted-frame marker was observed.",
-    failures, reportedFailureCount: { known: reported !== null, value: reported }, parsedFailureCount: failures.length,
+    failures,
+    reportedFailureCount: {
+      known: reported !== null && target !== "unsupported",
+      value: reported !== null && target !== "unsupported" ? reported.value : null,
+      unit: reported?.unit ?? "unknown",
+    },
+    parsedFailureCount: failures.length,
     metadata: {
-      command: ledger.evidence.find((span) => span.category === "command")?.content ?? null,
-      exitCode: (() => { const match = /(?:exit code|exit status)\s*[:=]?\s*(-?\d+)/i.exec(text); return match?.[1] === undefined ? null : Number(match[1]); })(),
+      command: spans.find((span) => span.artifactId === sourceId && span.category === "command")?.content ?? null,
+      exitCode: (() => {
+        const match = /(?:exit code|exit status)\s*[:=]?\s*(-?\d+)/i.exec(text);
+        return match?.[1] === undefined ? null : Number(match[1]);
+      })(),
+    },
+  };
+}
+
+export function parseDiagnosticFacts(ledger: EvidenceLedger): DiagnosticFacts {
+  const sourceFacts = ledger.intake.sources.map(({ artifact }) => parseSourceFacts(
+    artifact.id,
+    artifact.content,
+    ledger.evidence,
+    ledger.warnings.filter((warning) => warning.source.artifactId === artifact.id),
+  ));
+  const targets = [...new Set(sourceFacts.map((facts) => facts.target))];
+  const target = targets.length === 1 ? targets[0]! : targets.length === 0 ? "unsupported" : "generic";
+  const supported = sourceFacts.length > 0 && sourceFacts.every((facts) => facts.supported);
+  const units = [...new Set(sourceFacts.filter((facts) => facts.reportedFailureCount.known).map((facts) => facts.reportedFailureCount.unit))];
+  const reportedValue = units.length === 1
+    ? sourceFacts.filter((facts) => facts.reportedFailureCount.known)
+      .reduce((sum, facts) => sum + (facts.reportedFailureCount.value ?? 0), 0)
+    : null;
+  const failures = sourceFacts.flatMap((facts) => facts.failures).map((failure, index) => ({
+    ...failure,
+    id: `failure:${index + 1}`,
+  }));
+  const complete = sourceFacts.length > 0 && sourceFacts.every((facts) => facts.complete);
+  return DiagnosticFactsSchema.parse({
+    method: "diagnostic-facts-v1",
+    target,
+    supported,
+    complete,
+    completenessReason: complete ? "No explicit truncation marker was observed." : "An explicit truncation or omitted-frame marker was observed.",
+    failures,
+    reportedFailureCount: {
+      known: supported && units.length === 1,
+      value: supported && units.length === 1 ? reportedValue : null,
+      unit: units.length === 1 ? units[0] : "unknown",
+    },
+    parsedFailureCount: failures.length,
+    metadata: {
+      command: sourceFacts.find((facts) => facts.metadata.command !== null)?.metadata.command ?? null,
+      exitCode: sourceFacts.find((facts) => facts.metadata.exitCode !== null)?.metadata.exitCode ?? null,
     },
   });
 }

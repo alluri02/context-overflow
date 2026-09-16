@@ -49,3 +49,56 @@ test("diagnostic facts preserve family assertions, frames, and nested JVM causes
   const jvm = parseDiagnosticFacts(extractEvidence(intakeOf([{ id: "jvm", content: cases[2].content }])));
   assert.deepEqual(jvm.failures[0]?.nestedCauses, [{ type: "java.io.IOException", message: "inner" }]);
 });
+
+test("one assertion with expected and received is one failure group", () => {
+  const content = [
+    "AssertionError: values differ",
+    "Expected: valid-token",
+    "Received: actual-token",
+    "    at tests/auth.test.ts:12:3",
+  ].join("\n");
+  const facts = parseDiagnosticFacts(extractEvidence(intakeOf([{ id: "assertion", content }])));
+  assert.equal(facts.failures.length, 1);
+  assert.deepEqual(facts.failures[0]?.assertions, [{ expected: "valid-token", actual: "actual-token" }]);
+  assert.equal(facts.failures[0]?.frames.length, 1);
+});
+
+test("diagnostic groups remain source-local with deterministic IDs", () => {
+  const first = "Error: first\n    at first.ts:4:1\n";
+  const second = "Error: second\n    at second.ts:8:1\n";
+  const facts = parseDiagnosticFacts(extractEvidence(intakeOf([
+    { id: "first", content: first },
+    { id: "second", content: second },
+  ])));
+  assert.deepEqual(facts.failures.map(({ id, sourceId }) => ({ id, sourceId })), [
+    { id: "failure:1", sourceId: "first" },
+    { id: "failure:2", sourceId: "second" },
+  ]);
+  assert.ok(facts.failures.every((failure) => failure.evidenceIds.every((id) => id.includes(`:${failure.sourceId}:`))));
+});
+
+test("two root failures in one source remain independently identifiable", () => {
+  const content = "Error: first\n    at first.ts:4:1\nError: second\n    at second.ts:8:1\n";
+  const facts = parseDiagnosticFacts(extractEvidence(intakeOf([{ id: "one-source", content }])));
+  assert.equal(facts.failures.length, 2);
+  assert.deepEqual(facts.failures.map(({ messages }) => messages), [["Error: first"], ["Error: second"]]);
+});
+
+test("count units remain explicit and incompatible aggregate units stay unknown", () => {
+  const facts = parseDiagnosticFacts(extractEvidence(intakeOf([
+    { id: "failures", content: "Tests 2 failed\nError: first\n" },
+    { id: "files", content: "Test Files 1 failed\nError: second\n" },
+  ])));
+  assert.equal(facts.reportedFailureCount.known, false);
+  assert.equal(facts.reportedFailureCount.value, null);
+  assert.equal(facts.reportedFailureCount.unit, "unknown");
+});
+
+test("unsupported input does not fabricate diagnostic support or counts", () => {
+  const facts = parseDiagnosticFacts(extractEvidence(intakeOf([{ id: "plain", content: "ordinary notes only" }])));
+  assert.equal(facts.target, "unsupported");
+  assert.equal(facts.supported, false);
+  assert.equal(facts.reportedFailureCount.known, false);
+  assert.equal(facts.reportedFailureCount.unit, "unknown");
+  assert.equal(facts.failures.length, 0);
+});

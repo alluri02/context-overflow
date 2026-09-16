@@ -22,10 +22,13 @@ export const CompletenessReportSchema = z.strictObject({
 export type CompletenessSource = z.infer<typeof CompletenessSourceSchema>;
 export type CompletenessReport = z.infer<typeof CompletenessReportSchema>;
 
-function expectedCount(text: string): number | null {
-  for (const pattern of [/Tests\s+(\d+)\s+failed/i, /Test Files\s+(\d+)\s+failed/i, /(?:failures?|failed)\s*[:=]\s*(\d+)/i]) {
-    const match = pattern.exec(text);
-    if (match?.[1] !== undefined) return Number(match[1]);
+function expectedCount(text: string): { value: number; unit: "failures" | "test-files" } | null {
+  const testFiles = /Test Files\s+(\d+)\s+failed/i.exec(text);
+  if (testFiles?.[1] !== undefined) return { value: Number(testFiles[1]), unit: "test-files" };
+  const failures = /Tests\s+(\d+)\s+failed|(?:failures?|failed)\s*[:=]\s*(\d+)/i.exec(text);
+  if (failures !== null) {
+    const value = failures[1] ?? failures[2];
+    if (value !== undefined) return { value: Number(value), unit: "failures" };
   }
   return null;
 }
@@ -41,15 +44,19 @@ export function assessCompleteness(ledger: EvidenceLedger): CompletenessReport {
       ranking: ledger.ranking.filter((entry) => sourceEvidence.some((span) => span.id === entry.evidenceId)),
       warnings: ledger.warnings.filter((warning) => warning.source.artifactId === artifact.id),
     });
+    const expected = expectedCount(artifact.content);
+    const countMismatch = diagnostic.reportedFailureCount.known
+      && diagnostic.reportedFailureCount.unit === "failures"
+      && diagnostic.reportedFailureCount.value !== diagnostic.parsedFailureCount;
     const missingBlocks = [...new Set([
       ...sourceWarnings.filter((warning) => warning.code === "truncated-stack-trace").map(() => "truncated stack or capture block"),
       ...(/(?:output|stack|trace)\s+(?:truncated|omitted)|\.\.\.\s*\d+\s+more/i.test(artifact.content) ? ["explicit truncation marker"] : []),
-      ...(diagnostic.reportedFailureCount.known && diagnostic.reportedFailureCount.value !== diagnostic.parsedFailureCount ? ["reported and captured failure counts differ"] : []),
+      ...(countMismatch ? ["reported and captured failure counts differ"] : []),
     ])].slice(0, 8);
     const status = missingBlocks.length > 0 ? "truncated" : diagnostic.supported ? "complete" : "unknown";
     return {
       sourceId: artifact.id, sourceHash: artifact.hash, status,
-      expectedFailureCount: expectedCount(artifact.content), capturedFailureCount: diagnostic.parsedFailureCount,
+      expectedFailureCount: expected?.value ?? null, capturedFailureCount: diagnostic.parsedFailureCount,
       missingBlocks,
     } satisfies CompletenessSource;
   });

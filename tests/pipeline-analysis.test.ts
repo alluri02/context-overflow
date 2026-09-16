@@ -98,6 +98,28 @@ test("keeps diagnostic groups source-local and preserves completeness/count unit
   assert.ok(analysis.projection!.completeness.sources.every((item) => item.sourceHash.startsWith("sha256:")));
 });
 
+test("projects corrected failure IDs and source-local citations into OriginalAnalysis", () => {
+  const first = source("first", "first.log", [
+    "FAIL first test",
+    "AssertionError: mismatch",
+    "Expected: one",
+    "Received: two",
+    "    at first.ts:4:1",
+  ].join("\n"));
+  const second = source("second", "second.log", "Error: second\n    at second.ts:8:1\n");
+  const original = intake([first, second]);
+  const analysis = analyzeOriginalSources({ intake: original, classification: envelope(original) });
+  assert.deepEqual(analysis.failures, [
+    { failureId: "failure:first:1", sourceId: "first" },
+    { failureId: "failure:second:1", sourceId: "second" },
+  ]);
+  const firstFailure = analysis.projection!.diagnostics.sources[0]?.failures[0];
+  assert.equal(firstFailure?.failureId, "failure:first:1");
+  assert.deepEqual(firstFailure?.assertions, [{ expected: "one", actual: "two" }]);
+  assert.ok(firstFailure?.citations.every((citation) => citation.artifactId === "first"));
+  assert.ok(firstFailure?.citations.every((citation) => citation.range.utf16.end <= first.artifact.content.length));
+});
+
 test("distinguishes name-only association from authorized exact-content association", () => {
   const log = source("log", "logs/output.log", "Failure in src/app.ts\n");
   const app = source("app", "src/app.ts", "export const value = 1;\n", "source");
