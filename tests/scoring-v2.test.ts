@@ -6,15 +6,17 @@ import {
   allScoringProfiles,
   assessCriterion,
   canonicalJson,
-  compareEvidenceSufficiencyV2,
   createArtifact,
-  createSufficiencyV2Pair,
+  createPipelineFeatureSnapshot,
+  createScoringRepresentation,
+  countTokens,
   createTrustedFeatureSnapshot,
   evidenceIdFor,
   getScoringProfile,
   hashScoringSpec,
   hashText,
-  scoreDeveloperWorkflowEvidence,
+  profileRubricDescriptor,
+  scoreDeveloperWorkflowEvidence as scoreEvidenceProvider,
   scoreEvidenceSufficiencyV2,
   semanticAssessmentCacheKey,
   selectScoringProfileV2,
@@ -22,6 +24,8 @@ import {
   ScoringProfileSchema,
   sourceRangeFor,
   SufficiencyV2ReportSchema,
+  summarizeScoringRepresentation,
+  utf8EstimateTokenizer,
   runFrozenSemanticAssessor,
 } from "@context-overflow/core";
 import type {
@@ -33,6 +37,7 @@ import type {
   FrozenSemanticAssessmentCache,
   FrozenSemanticAssessmentRequest,
   ScoringProfile,
+  ScoringProviderInput,
   SufficiencyV2Input,
   TrustedFeatureSnapshot,
   TrustedFeatureSnapshotInput,
@@ -71,15 +76,50 @@ function input(
   criteria: CriterionAssessment[],
   overrides: Partial<SufficiencyV2Input> = {},
 ): SufficiencyV2Input {
+  const targetDescriptor = {
+    subject: "synthetic target",
+    repository: "alluri02/context-overflow",
+    revision: "abcdef1234567890",
+    runId: "run-1",
+    artifactIds: [],
+    authoritativePaths: [],
+  };
+  const rubric = profileRubricDescriptor(profile);
+  const target = { ...targetDescriptor, targetHash: hashScoringSpec(targetDescriptor) };
+  const featureSnapshotCanonical = canonicalJson({ producer: "test", profile, target });
+  const validationEvidenceId = "evidence:validation:0:1:command";
+  const currentValidation = overrides.currentValidation === true;
   return {
-    phase: "raw",
+    phase: "prepared",
+    validatedReduction: true,
     profile,
-    rubricVersion: "test-rubric-v1",
-    rubricHash: hashScoringSpec({ version: "test-rubric-v1", profile }),
+    profileSelection: {
+      profile,
+      candidates: [profile],
+      source: "explicit-profile",
+      ambiguous: false,
+    },
+    target,
+    featureSnapshotCanonical,
+    featureSnapshotHash: hashText(featureSnapshotCanonical),
+    representation: summarizeScoringRepresentation(representation("", [])),
+    validation: currentValidation ? {
+      status: "passed",
+      boundTargetHash: target.targetHash,
+      resultEvidenceIds: [validationEvidenceId],
+      negativeTests: false,
+    } : {
+      status: "unknown",
+      boundTargetHash: null,
+      resultEvidenceIds: [],
+      negativeTests: false,
+    },
+    rubric,
+    rubricVersion: rubric.version,
+    rubricHash: hashScoringSpec(rubric),
     lineage: {
       lineageId: hashText("lineage"),
       sourceSnapshotHash: hashText("raw-snapshot"),
-      parentSnapshotHash: null,
     },
     criteria,
     hardGateSignals: {},
@@ -87,7 +127,21 @@ function input(
     requestedAction: "read",
     currentValidation: false,
     explicitlyAuthorized: false,
-    provenance: [],
+    provenance: currentValidation ? [{
+      evidenceId: validationEvidenceId,
+      artifactId: "validation",
+      artifactName: "validation",
+      artifactHash: hashText("validation-artifact"),
+      contentHash: hashText("v"),
+      range: {
+        utf16: { start: 0, end: 1 },
+        utf8: { start: 0, end: 1 },
+      },
+      revision: target.revision,
+      runId: target.runId,
+      capturedAt: null,
+      relationship: "direct",
+    }] : [],
     ...overrides,
   };
 }
@@ -118,6 +172,32 @@ function evidence(source: Artifact, content: string, category: EvidenceCategory)
   };
 }
 
+function representation(
+  payload: string,
+  evidence: readonly EvidenceSpan[],
+  options: {
+    beforePayload?: string;
+    visibleEvidenceIds?: readonly string[];
+    transformations?: readonly unknown[];
+    mappings?: readonly unknown[];
+    restorations?: readonly unknown[];
+    warnings?: readonly unknown[];
+  } = {},
+) {
+  const before = countTokens(options.beforePayload ?? payload, utf8EstimateTokenizer);
+  const after = countTokens(payload, utf8EstimateTokenizer);
+  return createScoringRepresentation({
+    payload,
+    evidence,
+    ...(options.visibleEvidenceIds === undefined ? {} : { visibleEvidenceIds: options.visibleEvidenceIds }),
+    tokenChange: { before, after, delta: after.count - before.count },
+    transformations: options.transformations ?? [],
+    mappings: options.mappings ?? [],
+    restorations: options.restorations ?? [],
+    warnings: options.warnings ?? [],
+  });
+}
+
 function trustedSnapshot(overrides: Partial<TrustedFeatureSnapshotInput> = {}): TrustedFeatureSnapshot {
   const target = overrides.target ?? {
     subject: "synthetic target",
@@ -132,7 +212,12 @@ function trustedSnapshot(overrides: Partial<TrustedFeatureSnapshotInput> = {}): 
       request: "Diagnose the failure",
       intent: "diagnose",
       intentStatus: "explicit",
-      explicitProfile: null,
+      profileSelection: {
+        profile: "runtime-exception",
+        candidates: ["runtime-exception"],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
       audience: null,
       scope: null,
       successCriteria: [],
@@ -167,7 +252,7 @@ function trustedSnapshot(overrides: Partial<TrustedFeatureSnapshotInput> = {}): 
     integrity: "validated",
     readiness: { status: "ready" },
     action: { requested: "read", explicitlyAuthorized: false },
-    lineage: { lineageId: hashText("trusted-lineage"), parentSnapshotHash: null },
+    lineage: { lineageId: hashText("trusted-lineage") },
     facts: [],
   };
   return createTrustedFeatureSnapshot({
@@ -181,6 +266,18 @@ function trustedSnapshot(overrides: Partial<TrustedFeatureSnapshotInput> = {}): 
       negativeTests: false,
     },
   });
+}
+
+function scoreDeveloperWorkflowEvidence(
+  input: Omit<ScoringProviderInput, "representation">,
+) {
+  const payload = input.sources.map((source) => source.content).join("\n");
+  const result = scoreEvidenceProvider({
+    ...input,
+    representation: representation(payload, input.evidence, { warnings: input.warnings }),
+  });
+  if (result.status !== "scored") throw new Error(`Expected a scored prepared package: ${result.reason}`);
+  return result.report;
 }
 
 test("v2 profile priors are exact, versioned, and sum to 10,000 basis points", () => {
@@ -322,38 +419,22 @@ test("v2 caps and hard gates constrain actionability without becoming model conf
   assert.match(blocked.uncertainty, /not probability, correctness, model confidence, model quality, or approval/);
 });
 
-test("v2 raw-to-prepared deltas require matching lineage, profile, rubric, and scoring spec", () => {
+test("v2 prepared reports bind profile, target, rubric, scoring spec, and reduced representation", () => {
   const profile = "implementation-request";
-  const raw = scoreEvidenceSufficiencyV2(input(profile, assessments(profile, {})));
   const prepared = scoreEvidenceSufficiencyV2(input(profile, assessments(profile, {}), {
-    phase: "prepared",
-    lineage: {
-      ...raw.lineage,
-      sourceSnapshotHash: hashText("prepared-snapshot"),
-      parentSnapshotHash: raw.lineage.sourceSnapshotHash,
-    },
     currentValidation: true,
   }));
-  const delta = compareEvidenceSufficiencyV2(raw, prepared);
-  assert.equal(delta.lineageId, raw.lineage.lineageId);
-  assert.equal(delta.criteria.length, 10);
-  assert.equal(delta.percentDelta, 31);
+  const otherRubricDescriptor = { ...prepared.rubric, version: "other-rubric-v1" };
   const otherRubric = scoreEvidenceSufficiencyV2(input(profile, assessments(profile, {}), {
-    phase: "prepared",
+    rubric: otherRubricDescriptor,
     rubricVersion: "other-rubric-v1",
-    rubricHash: hashScoringSpec({ version: "other-rubric-v1", profile }),
-    lineage: prepared.lineage,
+    rubricHash: hashScoringSpec(otherRubricDescriptor),
     currentValidation: true,
   }));
-  assert.throws(() => compareEvidenceSufficiencyV2(raw, otherRubric), /incompatible rubricVersion/);
-  assert.throws(
-    () => compareEvidenceSufficiencyV2(raw, {
-      ...prepared,
-      lineage: { ...prepared.lineage, parentSnapshotHash: hashText("wrong-parent") },
-    }),
-    /not derived from the raw source snapshot/,
-  );
-  assert.throws(() => createSufficiencyV2Pair(raw, prepared, { ...delta, percentDelta: delta.percentDelta + 1 }), /Attached delta/);
+  assert.notEqual(prepared.rubricHash, otherRubric.rubricHash);
+  assert.equal(prepared.phase, "prepared");
+  assert.equal(prepared.target.targetHash.startsWith("sha256:"), true);
+  assert.equal(prepared.representationHash, hashScoringSpec(prepared.representation));
 });
 
 test("v2 provider does not accept a same-basename source as exact target identity", () => {
@@ -368,7 +449,12 @@ test("v2 provider does not accept a same-basename source as exact target identit
       request: "Diagnose the failure",
       intent: "diagnose",
       intentStatus: "explicit",
-      explicitProfile: "runtime-exception",
+      profileSelection: {
+        profile: "runtime-exception",
+        candidates: ["runtime-exception"],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
       audience: null,
       scope: "Payments",
       successCriteria: [],
@@ -383,7 +469,7 @@ test("v2 provider does not accept a same-basename source as exact target identit
     },
   });
   const report = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot,
     sources: [source],
     evidence: [evidence(source, "/src/Payments/RateTable.cs", "path")],
@@ -405,7 +491,12 @@ test("v2 provider does not let an unrelated exception resolve a causal chain", (
       request: "Diagnose the failure",
       intent: "diagnose",
       intentStatus: "explicit",
-      explicitProfile: "runtime-exception",
+      profileSelection: {
+        profile: "runtime-exception",
+        candidates: ["runtime-exception"],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
       audience: null,
       scope: "settlement",
       successCriteria: [],
@@ -424,14 +515,14 @@ test("v2 provider does not let an unrelated exception resolve a causal chain", (
     evidence(outer, "System.InvalidOperationException", "exception-type"),
   ];
   const before = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot,
     sources: [outer],
     evidence: baseEvidence,
     warnings: [{ code: "truncated-input", severity: "warning", message: "Inner exception is elided.", sources: [] }],
   });
   const after = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot,
     sources: [outer, unrelated],
     evidence: [...baseEvidence, evidence(unrelated, "System.FormatException", "exception-type")],
@@ -466,7 +557,7 @@ test("v2 provider does not infer causal closure from an unrelated exception in t
     },
   });
   const before = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot,
     sources: [beforeSource],
     evidence: [
@@ -476,7 +567,7 @@ test("v2 provider does not infer causal closure from an unrelated exception in t
     warnings: [],
   });
   const after = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot,
     sources: [afterSource],
     evidence: [
@@ -500,7 +591,12 @@ test("v2 provider does not let an unrelated command satisfy reproduction", () =>
       request: "Fix the failing test",
       intent: "diagnose",
       intentStatus: "explicit",
-      explicitProfile: "test-failure",
+      profileSelection: {
+        profile: "test-failure",
+        candidates: ["test-failure"],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
       audience: null,
       scope: "settlement test",
       successCriteria: ["test passes"],
@@ -513,11 +609,9 @@ test("v2 provider does not let an unrelated command satisfy reproduction", () =>
       artifactIds: ["failure", "maintenance"],
       authoritativePaths: [],
     },
-    integrity: "unvalidated",
-    readiness: { status: "unvalidated", reasons: ["Raw input is not prepared."] },
   });
   const report = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot,
     sources: [failure, maintenance],
     evidence: [
@@ -527,7 +621,6 @@ test("v2 provider does not let an unrelated command satisfy reproduction", () =>
     warnings: [],
   });
   assert.equal(report.criteria.find((criterion) => criterion.criterion === "R")?.lowerPermille, 0);
-  assert.ok(report.caps.some((cap) => cap.id === "no-reproduction-or-immutable-occurrence"));
 });
 
 test("v2 provider rejects duplicate evidence identity and quarantines structured secret or injection findings", () => {
@@ -546,10 +639,10 @@ test("v2 provider rejects duplicate evidence identity and quarantines structured
     },
   });
   assert.throws(() => scoreDeveloperWorkflowEvidence({
-    phase: "raw", snapshot, sources: [source], evidence: [signal, signal], warnings: [],
+    phase: "prepared", snapshot, sources: [source], evidence: [signal, signal], warnings: [],
   }), /Evidence IDs must be unique/);
   const report = scoreDeveloperWorkflowEvidence({
-    phase: "raw", snapshot, sources: [source], evidence: [signal], warnings: [],
+    phase: "prepared", snapshot, sources: [source], evidence: [signal], warnings: [],
   });
   assert.equal(report.provenance.length, 1);
   assert.ok(report.hardGates.some((gate) => gate.effect === "quarantine"));
@@ -566,6 +659,7 @@ test("v2 provider blocks wrong-revision validation and leaves partial chronology
     "log",
     "2026-09-16T05:00:00.000Z",
   );
+  const incidentEvidence = evidence(source, "production service impact", "error-message");
   const target = {
     subject: "production service",
     repository: null,
@@ -579,7 +673,12 @@ test("v2 provider blocks wrong-revision validation and leaves partial chronology
       request: "Explain the production incident",
       intent: "diagnose",
       intentStatus: "explicit",
-      explicitProfile: "operational-incident",
+      profileSelection: {
+        profile: "operational-incident",
+        candidates: ["operational-incident"],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
       audience: "on-call engineer",
       scope: "production service",
       successCriteria: ["explain impact"],
@@ -588,13 +687,13 @@ test("v2 provider blocks wrong-revision validation and leaves partial chronology
     validation: {
       status: "passed",
       boundTargetHash: hashScoringSpec(target),
-      resultEvidenceIds: [],
+      resultEvidenceIds: [incidentEvidence.id],
       negativeTests: false,
     },
     security: {
       scanCompleted: true,
       sourceTrust: [{ artifactId: "incident", trust: "trusted-primary" }],
-      findings: [{ code: "wrong-target", artifactId: "incident", evidenceIds: [], detail: "Validation belongs to the wrong revision." }],
+      findings: [{ code: "wrong-target", artifactId: "incident", evidenceIds: [incidentEvidence.id], detail: "Validation belongs to the wrong revision." }],
       permissionAnalysis: false,
       negativeTests: false,
     },
@@ -604,7 +703,7 @@ test("v2 provider blocks wrong-revision validation and leaves partial chronology
     phase: "prepared",
     snapshot,
     sources: [source],
-    evidence: [evidence(source, "production service impact", "error-message")],
+    evidence: [incidentEvidence],
     warnings: [],
   });
   assert.ok(report.hardGates.some((gate) => gate.id === "wrong-subject-revision-run-artifact" && gate.effect === "block"));
@@ -614,6 +713,7 @@ test("v2 provider blocks wrong-revision validation and leaves partial chronology
 
 test("v2 passed validation bound to another target is a hard block", () => {
   const source = artifact("build", "build.log", "ERROR compile failed", "build-output");
+  const resultEvidence = evidence(source, "ERROR compile failed", "error-message");
   const snapshot = trustedSnapshot({
     target: {
       subject: "build",
@@ -626,7 +726,7 @@ test("v2 passed validation bound to another target is a hard block", () => {
     validation: {
       status: "passed",
       boundTargetHash: hashText("different-target"),
-      resultEvidenceIds: [],
+      resultEvidenceIds: [resultEvidence.id],
       negativeTests: false,
     },
   });
@@ -634,12 +734,23 @@ test("v2 passed validation bound to another target is a hard block", () => {
     phase: "prepared",
     snapshot,
     sources: [source],
-    evidence: [evidence(source, "ERROR compile failed", "error-message")],
+    evidence: [resultEvidence],
     warnings: [],
   });
   assert.equal(report.currentValidation, false);
   assert.equal(report.effectiveVerdict, "blocked");
   assert.ok(report.hardGates.some((gate) => gate.id === "wrong-subject-revision-run-artifact"));
+});
+
+test("v2 passed validation requires cited result evidence", () => {
+  assert.throws(() => trustedSnapshot({
+    validation: {
+      status: "passed",
+      boundTargetHash: hashText("target"),
+      resultEvidenceIds: [],
+      negativeTests: false,
+    },
+  }), /at least one result evidence ID/);
 });
 
 test("v2 profile selection distinguishes ordinary summaries from explicit continuation handoffs", () => {
@@ -680,9 +791,17 @@ test("v2 profile selection distinguishes ordinary summaries from explicit contin
     request: "Investigate",
     sourceTypes: ["test-output", "build-output"],
   });
-  assert.equal(ambiguous.profile, "test-failure");
+  assert.equal(ambiguous.profile, null);
   assert.deepEqual(ambiguous.candidates, ["test-failure", "build-ci-failure"]);
   assert.equal(ambiguous.ambiguous, true);
+  const reversed = selectScoringProfileV2Detailed({
+    explicitProfile: null,
+    intent: "diagnose",
+    intentStatus: "ambiguous",
+    request: "Investigate",
+    sourceTypes: ["build-output", "test-output"],
+  });
+  assert.deepEqual(reversed, ambiguous);
 });
 
 test("v2 intent and validation criteria ignore untrusted artifact prose", () => {
@@ -692,7 +811,12 @@ test("v2 intent and validation criteria ignore untrusted artifact prose", () => 
       request: "Explain this",
       intent: "explain",
       intentStatus: "explicit",
-      explicitProfile: "explanation",
+      profileSelection: {
+        profile: "explanation",
+        candidates: ["explanation"],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
       audience: null,
       scope: null,
       successCriteria: [],
@@ -706,7 +830,7 @@ test("v2 intent and validation criteria ignore untrusted artifact prose", () => 
     },
   });
   const report = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot,
     sources: [source],
     evidence: [],
@@ -715,6 +839,70 @@ test("v2 intent and validation criteria ignore untrusted artifact prose", () => 
   assert.equal(report.criteria.find((criterion) => criterion.criterion === "I")?.lowerPermille, 250);
   assert.equal(report.criteria.find((criterion) => criterion.criterion === "V")?.lowerPermille, 0);
   assert.equal(report.currentValidation, false);
+});
+
+test("v2 refuses to score without a validated reduced-package contract or an unambiguous profile", () => {
+  const source = artifact("raw", "raw.log", "ERROR failed");
+  const signal = evidence(source, "ERROR failed", "error-message");
+  const preparedRepresentation = representation(source.content, [signal]);
+  const unvalidated = scoreEvidenceProvider({
+    phase: "prepared",
+    snapshot: trustedSnapshot({
+      integrity: "unvalidated",
+      readiness: { status: "unvalidated", reasons: ["Reduction has not been validated."] },
+    }),
+    representation: preparedRepresentation,
+    sources: [source],
+    evidence: [signal],
+    warnings: [],
+  });
+  assert.deepEqual(unvalidated.status, "unavailable");
+  if (unvalidated.status !== "unavailable") throw new Error("Expected unavailable scoring.");
+  assert.equal(unvalidated.reason, "validated-reduction-required");
+  assert.equal(unvalidated.mode, "shadow");
+  assert.equal(unvalidated.enforcementAuthority, "v1");
+  assert.throws(() => scoreEvidenceProvider({
+    phase: "raw" as "prepared",
+    snapshot: trustedSnapshot(),
+    representation: preparedRepresentation,
+    sources: [source],
+    evidence: [signal],
+    warnings: [],
+  }), /prepared/);
+
+  const ambiguousSources = [
+    artifact("test", "test.tap", "not ok 1", "test-output"),
+    artifact("build", "build.log", "ERROR build", "build-output"),
+  ];
+  const ambiguousSelection = selectScoringProfileV2Detailed({
+    explicitProfile: null,
+    intent: "diagnose",
+    intentStatus: "ambiguous",
+    request: "Investigate",
+    sourceTypes: ambiguousSources.map((source) => source.type),
+  });
+  const ambiguousSnapshot = createPipelineFeatureSnapshot({
+    request: "Investigate",
+    intent: "diagnose",
+    intentStatus: "ambiguous",
+    sources: ambiguousSources,
+    profileSelection: ambiguousSelection,
+    integrity: "validated",
+    readiness: { status: "ready" },
+    requestedAction: "read",
+  });
+  const ambiguous = scoreEvidenceProvider({
+    phase: "prepared",
+    snapshot: ambiguousSnapshot,
+    representation: representation("", []),
+    sources: ambiguousSources,
+    evidence: [],
+    warnings: [],
+  });
+  assert.equal(ambiguous.status, "unavailable");
+  if (ambiguous.status !== "unavailable") throw new Error("Expected unavailable scoring.");
+  assert.equal(ambiguous.reason, "explicit-profile-required");
+  assert.equal(ambiguous.profileSelection.profile, null);
 });
 
 test("v2 normalized fact authority cannot self-attest provenance, validation, or trust", () => {
@@ -773,6 +961,13 @@ test("v2 report schema rejects forged derived fields", () => {
   for (const forged of [
     { ...report, profileHash: hashText("forged-profile") },
     { ...report, scoringSpecHash: hashText("forged-spec") },
+    {
+      ...report,
+      rubric: {
+        ...report.rubric,
+        requiredEvidence: [...report.rubric.requiredEvidence, "forged requirement"],
+      },
+    },
     { ...report, verdict: "strong" as const },
     { ...report, effectivePercent: 100 },
     { ...report, caps: [] },
@@ -781,6 +976,27 @@ test("v2 report schema rejects forged derived fields", () => {
   ]) {
     assert.equal(SufficiencyV2ReportSchema.safeParse(forged).success, false);
   }
+});
+
+test("v2 report schema rejects forged gate and cap attribution", () => {
+  const profile = "runtime-exception";
+  const blocked = scoreEvidenceSufficiencyV2(input(profile, assessments(profile, {}), {
+    hardGateSignals: {
+      failedIntegrity: true,
+      reasons: { "failed-integrity": "Trusted integrity check failed." },
+    },
+  }));
+  assert.equal(SufficiencyV2ReportSchema.safeParse({
+    ...blocked,
+    hardGates: blocked.hardGates.map((gate) => ({ ...gate, reason: "Forged reason." })),
+  }).success, false);
+  const capped = scoreEvidenceSufficiencyV2(input(profile, assessments(profile, {}), {
+    capSignals: { hasObjectiveOrDecisiveArtifact: false },
+  }));
+  assert.equal(SufficiencyV2ReportSchema.safeParse({
+    ...capped,
+    caps: capped.caps.map((cap) => ({ ...cap, reason: "Forged cap reason." })),
+  }).success, false);
 });
 
 test("v2 rubric levels cannot award credit from empty or repeated requirements", () => {
@@ -805,13 +1021,18 @@ test("v2 rubric levels cannot award credit from empty or repeated requirements",
 test("v2 reproduction requires a trusted relationship even when an unrelated command shares the same artifact", () => {
   const source = artifact("combined", "combined.log", "ERROR settlement failed\nnpm run clean", "test-output");
   const report = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot: trustedSnapshot({
       task: {
         request: "Fix the failing test",
         intent: "diagnose",
         intentStatus: "explicit",
-        explicitProfile: "test-failure",
+        profileSelection: {
+          profile: "test-failure",
+          candidates: ["test-failure"],
+          source: "explicit-profile",
+          ambiguous: false,
+        },
         audience: null,
         scope: "settlement",
         successCriteria: ["test passes"],
@@ -897,10 +1118,10 @@ test("v2 provider binds unique evidence identities to exact source bytes and enf
   };
   const snapshot = trustedSnapshot();
   const one = scoreDeveloperWorkflowEvidence({
-    phase: "raw", snapshot, sources: [source], evidence: [first], warnings: [],
+    phase: "prepared", snapshot, sources: [source], evidence: [first], warnings: [],
   });
   const repeated = scoreDeveloperWorkflowEvidence({
-    phase: "raw", snapshot, sources: [source], evidence: [first, second], warnings: [],
+    phase: "prepared", snapshot, sources: [source], evidence: [first, second], warnings: [],
   });
   assert.equal(
     repeated.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille,
@@ -909,7 +1130,7 @@ test("v2 provider binds unique evidence identities to exact source bytes and enf
   const otherText = "ERROR other";
   const otherRange = sourceRangeFor(otherText, 0, otherText.length);
   assert.throws(() => scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot,
     sources: [source],
     evidence: [{
@@ -922,10 +1143,89 @@ test("v2 provider binds unique evidence identities to exact source bytes and enf
     warnings: [],
   }), /Evidence content must match the exact source range/);
   assert.throws(() => scoreDeveloperWorkflowEvidence({
-    phase: "raw",
+    phase: "prepared",
     snapshot,
     sources: Array.from({ length: 33 }, (_, index) => artifact(`source-${index}`, `source-${index}.log`, "ERROR")),
     evidence: [],
     warnings: [],
   }), /Too big/);
+});
+
+test("v2 prepared identity binds payload visibility mappings restorations and warnings", () => {
+  const source = artifact("diff", "src/change.ts", "const oldValue = 1;\nconst newValue = 2;", "diff");
+  const diff = evidence(source, "const oldValue = 1;", "diff");
+  const code = evidence(source, "const newValue = 2;", "code");
+  const snapshot = trustedSnapshot({
+    task: {
+      request: "Review the change",
+      intent: "review",
+      intentStatus: "explicit",
+      profileSelection: {
+        profile: "source-diff-review",
+        candidates: ["source-diff-review"],
+        source: "explicit-profile",
+        ambiguous: false,
+      },
+      audience: "reviewer",
+      scope: "src/change.ts",
+      successCriteria: ["review risks"],
+    },
+    target: {
+      subject: "change",
+      repository: "alluri02/context-overflow",
+      revision: "abcdef1234567890",
+      runId: null,
+      artifactIds: ["diff"],
+      authoritativePaths: [],
+    },
+    facts: [{
+      id: "expected-observed",
+      criterion: "D",
+      level: 3,
+      state: "present",
+      authority: "pipeline-observed",
+      evidenceIds: [diff.id],
+      finding: "The before and after forms are present.",
+    }],
+  });
+  const visible = representation(source.content, [diff, code], {
+    visibleEvidenceIds: [diff.id, code.id],
+    transformations: [],
+    mappings: [{ kind: "retained" }],
+    restorations: [],
+    warnings: [],
+  });
+  const hidden = representation("const oldValue = 1;", [diff, code], {
+    beforePayload: source.content,
+    visibleEvidenceIds: [diff.id],
+    transformations: [{ kind: "omit-code" }],
+    mappings: [{ kind: "omitted" }],
+    restorations: [{ transformationId: "restore-1" }],
+    warnings: [{ code: "truncated-input" }],
+  });
+  const beforeResult = scoreEvidenceProvider({
+    phase: "prepared",
+    snapshot,
+    representation: visible,
+    sources: [source],
+    evidence: [diff, code],
+    warnings: [],
+  });
+  const afterResult = scoreEvidenceProvider({
+    phase: "prepared",
+    snapshot,
+    representation: hidden,
+    sources: [source],
+    evidence: [diff, code],
+    warnings: [{ code: "truncated-input", severity: "warning", message: "Prepared view is truncated.", sources: [] }],
+  });
+  assert.equal(beforeResult.status, "scored");
+  assert.equal(afterResult.status, "scored");
+  if (beforeResult.status !== "scored" || afterResult.status !== "scored") throw new Error("Expected prepared scores.");
+  const before = beforeResult.report;
+  const after = afterResult.report;
+  assert.notEqual(before.representationHash, after.representationHash);
+  assert.notEqual(before.lineage.sourceSnapshotHash, after.lineage.sourceSnapshotHash);
+  assert.ok((after.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille ?? 1000)
+    < (before.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille ?? 0));
 });

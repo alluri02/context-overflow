@@ -1,98 +1,31 @@
 import {
-  AppliedCapSchema,
   CapSignalsSchema,
-  HardGateFindingSchema,
   HardGateSignalsSchema,
+  hardGateFindingsForSignals,
+  scoreCapsForSignals,
 } from "./contracts.js";
 import type {
   AppliedCap,
   CapSignals,
   HardGateFinding,
   HardGateSignals,
-  ScoreCapId,
   ScoringProfile,
 } from "./contracts.js";
 
-function finding(
-  signals: HardGateSignals,
-  id: HardGateFinding["id"],
-  effect: HardGateFinding["effect"],
-  defaultReason: string,
-  capPercent: number | null = null,
-): HardGateFinding {
-  return HardGateFindingSchema.parse({
-    id,
-    effect,
-    capPercent,
-    reason: signals.reasons[id] ?? defaultReason,
-    evidenceIds: signals.evidenceIds[id] ?? [],
-  });
-}
-
 export function evaluateHardGates(input: HardGateSignals): HardGateFinding[] {
-  const signals = HardGateSignalsSchema.parse(input);
-  const findings: HardGateFinding[] = [];
-  if (signals.wrongSubjectRevisionRunArtifact) {
-    findings.push(finding(signals, "wrong-subject-revision-run-artifact", "block", "Decisive evidence belongs to the wrong subject, revision, run, or artifact."));
-  }
-  if (signals.unverifiableDecisiveProvenance) {
-    findings.push(finding(signals, "unverifiable-decisive-provenance", "block", "Decisive evidence provenance cannot be verified."));
-  }
-  if (signals.secretSensitiveContent) {
-    findings.push(finding(signals, "secret-sensitive-quarantine", "quarantine", "Sensitive or secret-bearing evidence must be quarantined before use."));
-  }
-  if (signals.untrustedContentUsedAsAuthority) {
-    findings.push(finding(signals, "untrusted-content-as-authority", "block", "Untrusted evidence content cannot act as policy or tool authority."));
-  }
-  if (signals.unresolvedDecisiveContradiction === "material") {
-    findings.push(finding(signals, "unresolved-decisive-contradiction", "cap", "A material contradiction remains unresolved.", 39));
-  } else if (signals.unresolvedDecisiveContradiction === "decisive") {
-    findings.push(finding(signals, "unresolved-decisive-contradiction", "block", "A decisive contradiction remains unresolved."));
-  }
-  if (signals.failedIntegrity) {
-    findings.push(finding(signals, "failed-integrity", "block", "Evidence integrity validation failed."));
-  }
-  if (signals.protectedEvidenceMutation) {
-    findings.push(finding(signals, "protected-evidence-mutation", "block", "Protected evidence changed during preparation."));
-  }
-  return findings;
-}
-
-function cap(id: ScoreCapId, maxPercent: number, reason: string): AppliedCap {
-  return AppliedCapSchema.parse({ id, maxPercent, reason });
+  return hardGateFindingsForSignals(HardGateSignalsSchema.parse(input));
 }
 
 export function evaluateScoreCaps(input: {
   profile: ScoringProfile;
   currentValidation: boolean;
   capSignals: CapSignals;
-  hardGates: readonly HardGateFinding[];
+  hardGateSignals: HardGateSignals;
 }): AppliedCap[] {
-  const signals = CapSignalsSchema.parse(input.capSignals);
-  const caps: AppliedCap[] = [];
-  if (!signals.hasObjectiveOrDecisiveArtifact) {
-    caps.push(cap("no-objective-artifact", 29, "No objective or decisive observed artifact is present."));
-  }
-  if (!signals.hasExpectedTargetIdentity) {
-    caps.push(cap("missing-target-identity", 49, "Expected target identity is missing."));
-  }
-  if (!signals.hasReproductionOrImmutableOccurrence) {
-    caps.push(cap("no-reproduction-or-immutable-occurrence", 49, "Neither a reproduction nor an immutable observed occurrence is present."));
-  }
-  if (signals.materiallyTruncated) {
-    caps.push(cap("material-truncation", 59, "Material evidence is truncated."));
-  }
-  if ((input.profile === "source-diff-review" || input.profile === "implementation-request") && !input.currentValidation) {
-    caps.push(cap("missing-current-validation", 69, "Review or implementation evidence lacks validation against the current target."));
-  }
-  if (signals.permissionOrDataExpansion && !signals.hasPermissionAnalysisAndNegativeTests) {
-    caps.push(cap("permission-expansion-without-analysis", 49, "Permission or data-access expansion lacks analysis and negative tests."));
-  }
-  if (input.profile === "continue-work-handoff" && !signals.handoffHasRepoRefValidationAndWorkState) {
-    caps.push(cap("incomplete-handoff", 49, "Handoff lacks repository/ref, validation, or completed-versus-remaining state."));
-  }
-  if (input.hardGates.some((gate) => gate.id === "unresolved-decisive-contradiction" && gate.effect === "cap")) {
-    caps.push(cap("unresolved-decisive-contradiction", 39, "A material decisive contradiction remains unresolved."));
-  }
-  return caps;
+  return scoreCapsForSignals({
+    profile: input.profile,
+    currentValidation: input.currentValidation,
+    capSignals: CapSignalsSchema.parse(input.capSignals),
+    hardGateSignals: HardGateSignalsSchema.parse(input.hardGateSignals),
+  });
 }

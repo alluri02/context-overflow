@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EvidenceIdSchema } from "../contracts.js";
 import { DescriptionSchema, HashSchema, IdentifierSchema, SourceRangeSchema, hashText } from "../source.js";
+import { TokenChangeSchema } from "../tokenizer.js";
 
 export const SCORING_V2_METHOD = "developer-workflow-evidence-sufficiency-v2" as const;
 export const SCORING_V2_SCHEMA_VERSION = 2 as const;
@@ -69,8 +70,114 @@ export const WeightBasisPointsSchema = z.number().int().min(0).max(10_000);
 export const PercentSchema = z.number().int().min(0).max(100);
 export const PermilleSchema = z.number().int().min(0).max(1000);
 
-export const ScoringPhaseSchema = z.enum(["raw", "prepared"]);
+export const ScoringPhaseSchema = z.literal("prepared");
 export type ScoringPhase = z.infer<typeof ScoringPhaseSchema>;
+
+export const ProfileSelectionV2Schema = z.strictObject({
+  profile: ScoringProfileSchema.nullable(),
+  candidates: z.array(ScoringProfileSchema).max(ScoringProfileSchema.options.length),
+  source: z.enum(["explicit-profile", "explicit-intent", "artifact-family", "unavailable"]),
+  ambiguous: z.boolean(),
+}).superRefine((selection, context) => {
+  if (new Set(selection.candidates).size !== selection.candidates.length
+    || (selection.profile !== null && !selection.candidates.includes(selection.profile))) {
+    context.addIssue({ code: "custom", path: ["candidates"], message: "Profile candidates must be unique and include any selected profile." });
+  }
+  if (selection.candidates.length > 1 && !selection.ambiguous) {
+    context.addIssue({ code: "custom", path: ["ambiguous"], message: "Multiple profile candidates must remain marked ambiguous." });
+  }
+  if ((selection.source === "explicit-profile" || selection.source === "explicit-intent") && selection.ambiguous) {
+    context.addIssue({ code: "custom", path: ["ambiguous"], message: "Explicit profile or intent selection cannot remain ambiguous." });
+  }
+  if ((selection.profile === null) !== (selection.source === "unavailable")) {
+    context.addIssue({ code: "custom", path: ["profile"], message: "Unavailable selection must not claim a profile." });
+  }
+});
+export type ProfileSelectionV2 = z.infer<typeof ProfileSelectionV2Schema>;
+
+const RubricItemDescriptorSchema = z.strictObject({
+  id: IdentifierSchema,
+  description: DescriptionSchema,
+  applicability: CriterionApplicabilitySchema,
+});
+
+const RubricLevelDescriptorSchema = z.strictObject({
+  valuePermille: CriterionValuePermilleSchema,
+  requires: z.array(IdentifierSchema),
+});
+
+export const RubricDescriptorSchema = z.strictObject({
+  version: DescriptionSchema,
+  providerVersion: DescriptionSchema,
+  profile: ScoringProfileSchema,
+  requiredEvidence: z.array(DescriptionSchema).min(1).max(32),
+  criteria: z.array(z.strictObject({
+    criterion: CriterionIdSchema,
+    applicability: CriterionApplicabilitySchema,
+    items: z.array(RubricItemDescriptorSchema).max(4),
+    levels: z.array(RubricLevelDescriptorSchema).length(4),
+  })).length(CriterionIdSchema.options.length),
+}).superRefine((rubric, context) => {
+  const criteria = rubric.criteria.map((criterion) => criterion.criterion);
+  if (new Set(criteria).size !== CriterionIdSchema.options.length
+    || CriterionIdSchema.options.some((criterion) => !criteria.includes(criterion))) {
+    context.addIssue({ code: "custom", path: ["criteria"], message: "Rubric descriptor must contain every criterion exactly once." });
+  }
+  rubric.criteria.forEach((criterion, index) => {
+    const itemIds = criterion.items.map((item) => item.id);
+    if (new Set(itemIds).size !== itemIds.length) {
+      context.addIssue({ code: "custom", path: ["criteria", index, "items"], message: "Rubric item IDs must be unique." });
+    }
+  });
+});
+export type RubricDescriptor = z.infer<typeof RubricDescriptorSchema>;
+
+export const ScoringRepresentationSchema = z.strictObject({
+  payloadHash: HashSchema,
+  payloadUtf8Bytes: z.number().int().nonnegative(),
+  visibleEvidenceCount: z.number().int().nonnegative().max(SCORING_V2_LIMITS.maxEvidence),
+  retrievableEvidenceCount: z.number().int().nonnegative().max(SCORING_V2_LIMITS.maxEvidence),
+  visibleEvidenceHash: HashSchema,
+  retrievableEvidenceHash: HashSchema,
+  tokenChange: TokenChangeSchema,
+  transformationCount: z.number().int().nonnegative(),
+  mappingCount: z.number().int().nonnegative(),
+  restorationCount: z.number().int().nonnegative(),
+  warningCount: z.number().int().nonnegative(),
+  transformationsHash: HashSchema,
+  mappingsHash: HashSchema,
+  restorationsHash: HashSchema,
+  warningsHash: HashSchema,
+});
+export type ScoringRepresentation = z.infer<typeof ScoringRepresentationSchema>;
+
+export const ScoringTargetDescriptorSchema = z.strictObject({
+  subject: DescriptionSchema.nullable(),
+  repository: DescriptionSchema.nullable(),
+  revision: DescriptionSchema.nullable(),
+  runId: DescriptionSchema.nullable(),
+  artifactIds: z.array(IdentifierSchema).max(SCORING_V2_LIMITS.maxSources),
+  authoritativePaths: z.array(DescriptionSchema).max(SCORING_V2_LIMITS.maxSources * 2),
+});
+export type ScoringTargetDescriptor = z.infer<typeof ScoringTargetDescriptorSchema>;
+
+export const ScoringTargetSchema = ScoringTargetDescriptorSchema.extend({
+  targetHash: HashSchema,
+}).superRefine((target, context) => {
+  const { targetHash, ...descriptor } = target;
+  if (targetHash !== hashScoringSpec(descriptor)) {
+    context.addIssue({ code: "custom", path: ["targetHash"], message: "Target hash must bind the complete target descriptor." });
+  }
+});
+export type ScoringTarget = z.infer<typeof ScoringTargetSchema>;
+
+export const ValidationBindingSchema = z.strictObject({
+  status: z.enum(["not-run", "passed", "failed", "unknown"]),
+  boundTargetHash: HashSchema.nullable(),
+  resultEvidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations),
+  negativeTests: z.boolean(),
+});
+export type ValidationBinding = z.infer<typeof ValidationBindingSchema>;
 
 export const EvidenceProvenanceSchema = z.strictObject({
   evidenceId: EvidenceIdSchema,
@@ -89,7 +196,6 @@ export type EvidenceProvenance = z.infer<typeof EvidenceProvenanceSchema>;
 export const SourceLineageSchema = z.strictObject({
   lineageId: HashSchema,
   sourceSnapshotHash: HashSchema,
-  parentSnapshotHash: HashSchema.nullable(),
 });
 export type SourceLineage = z.infer<typeof SourceLineageSchema>;
 
@@ -199,6 +305,7 @@ export const ScoreCapIdSchema = z.enum([
   "missing-current-validation",
   "permission-expansion-without-analysis",
   "incomplete-handoff",
+  "indeterminate-profile",
   "unresolved-decisive-contradiction",
 ]);
 export type ScoreCapId = z.infer<typeof ScoreCapIdSchema>;
@@ -218,6 +325,7 @@ export const CapSignalsSchema = z.strictObject({
   permissionOrDataExpansion: z.boolean().default(false),
   hasPermissionAnalysisAndNegativeTests: z.boolean().default(true),
   handoffHasRepoRefValidationAndWorkState: z.boolean().default(true),
+  profileIndeterminate: z.boolean().default(false),
 });
 export type CapSignals = z.infer<typeof CapSignalsSchema>;
 
@@ -296,6 +404,7 @@ export const SCORING_SPEC_DEFINITION = Object.freeze({
     missingCurrentValidation: 69,
     permissionExpansionWithoutAnalysis: 49,
     incompleteHandoff: 49,
+    indeterminateProfile: 49,
     unresolvedDecisiveContradiction: 39,
   },
 });
@@ -341,48 +450,62 @@ function expectedVerdict(percent: number): SufficiencyVerdictV2 {
   return "strong";
 }
 
-function expectedGateShape(signals: HardGateSignals): readonly {
-  id: HardGateId;
-  effect: GateEffect;
-  capPercent: number | null;
-}[] {
-  const expected: { id: HardGateId; effect: GateEffect; capPercent: number | null }[] = [];
-  if (signals.wrongSubjectRevisionRunArtifact) expected.push({ id: "wrong-subject-revision-run-artifact", effect: "block", capPercent: null });
-  if (signals.unverifiableDecisiveProvenance) expected.push({ id: "unverifiable-decisive-provenance", effect: "block", capPercent: null });
-  if (signals.secretSensitiveContent) expected.push({ id: "secret-sensitive-quarantine", effect: "quarantine", capPercent: null });
-  if (signals.untrustedContentUsedAsAuthority) expected.push({ id: "untrusted-content-as-authority", effect: "block", capPercent: null });
+export function hardGateFindingsForSignals(input: HardGateSignals): HardGateFinding[] {
+  const signals = HardGateSignalsSchema.parse(input);
+  const finding = (
+    id: HardGateId,
+    effect: GateEffect,
+    reason: string,
+    capPercent: number | null = null,
+  ): HardGateFinding => HardGateFindingSchema.parse({
+    id,
+    effect,
+    capPercent,
+    reason: signals.reasons[id] ?? reason,
+    evidenceIds: [...new Set(signals.evidenceIds[id] ?? [])],
+  });
+  const expected: HardGateFinding[] = [];
+  if (signals.wrongSubjectRevisionRunArtifact) expected.push(finding("wrong-subject-revision-run-artifact", "block", "Decisive evidence belongs to the wrong subject, revision, run, or artifact."));
+  if (signals.unverifiableDecisiveProvenance) expected.push(finding("unverifiable-decisive-provenance", "block", "Decisive evidence provenance cannot be verified."));
+  if (signals.secretSensitiveContent) expected.push(finding("secret-sensitive-quarantine", "quarantine", "Sensitive or secret-bearing evidence must be quarantined before use."));
+  if (signals.untrustedContentUsedAsAuthority) expected.push(finding("untrusted-content-as-authority", "block", "Untrusted evidence content cannot act as policy or tool authority."));
   if (signals.unresolvedDecisiveContradiction === "material") {
-    expected.push({ id: "unresolved-decisive-contradiction", effect: "cap", capPercent: 39 });
+    expected.push(finding("unresolved-decisive-contradiction", "cap", "A material contradiction remains unresolved.", 39));
   } else if (signals.unresolvedDecisiveContradiction === "decisive") {
-    expected.push({ id: "unresolved-decisive-contradiction", effect: "block", capPercent: null });
+    expected.push(finding("unresolved-decisive-contradiction", "block", "A decisive contradiction remains unresolved."));
   }
-  if (signals.failedIntegrity) expected.push({ id: "failed-integrity", effect: "block", capPercent: null });
-  if (signals.protectedEvidenceMutation) expected.push({ id: "protected-evidence-mutation", effect: "block", capPercent: null });
+  if (signals.failedIntegrity) expected.push(finding("failed-integrity", "block", "Evidence integrity validation failed."));
+  if (signals.protectedEvidenceMutation) expected.push(finding("protected-evidence-mutation", "block", "Protected evidence changed during preparation."));
   return expected;
 }
 
-function expectedCaps(report: {
+export function scoreCapsForSignals(report: {
   profile: ScoringProfile;
   currentValidation: boolean;
   capSignals: CapSignals;
   hardGateSignals: HardGateSignals;
-}): readonly { id: ScoreCapId; maxPercent: number }[] {
-  const caps: { id: ScoreCapId; maxPercent: number }[] = [];
-  if (!report.capSignals.hasObjectiveOrDecisiveArtifact) caps.push({ id: "no-objective-artifact", maxPercent: 29 });
-  if (!report.capSignals.hasExpectedTargetIdentity) caps.push({ id: "missing-target-identity", maxPercent: 49 });
-  if (!report.capSignals.hasReproductionOrImmutableOccurrence) caps.push({ id: "no-reproduction-or-immutable-occurrence", maxPercent: 49 });
-  if (report.capSignals.materiallyTruncated) caps.push({ id: "material-truncation", maxPercent: 59 });
+}): AppliedCap[] {
+  const cap = (id: ScoreCapId, maxPercent: number, reason: string): AppliedCap =>
+    AppliedCapSchema.parse({ id, maxPercent, reason });
+  const caps: AppliedCap[] = [];
+  if (!report.capSignals.hasObjectiveOrDecisiveArtifact) caps.push(cap("no-objective-artifact", 29, "No objective or decisive observed artifact is present."));
+  if (!report.capSignals.hasExpectedTargetIdentity) caps.push(cap("missing-target-identity", 49, "Expected target identity is missing."));
+  if (!report.capSignals.hasReproductionOrImmutableOccurrence) caps.push(cap("no-reproduction-or-immutable-occurrence", 49, "Neither a reproduction nor an immutable observed occurrence is present."));
+  if (report.capSignals.materiallyTruncated) caps.push(cap("material-truncation", 59, "Material evidence is truncated."));
   if ((report.profile === "source-diff-review" || report.profile === "implementation-request") && !report.currentValidation) {
-    caps.push({ id: "missing-current-validation", maxPercent: 69 });
+    caps.push(cap("missing-current-validation", 69, "Review or implementation evidence lacks validation against the current target."));
   }
   if (report.capSignals.permissionOrDataExpansion && !report.capSignals.hasPermissionAnalysisAndNegativeTests) {
-    caps.push({ id: "permission-expansion-without-analysis", maxPercent: 49 });
+    caps.push(cap("permission-expansion-without-analysis", 49, "Permission or data-access expansion lacks analysis and negative tests."));
   }
   if (report.profile === "continue-work-handoff" && !report.capSignals.handoffHasRepoRefValidationAndWorkState) {
-    caps.push({ id: "incomplete-handoff", maxPercent: 49 });
+    caps.push(cap("incomplete-handoff", 49, "Handoff lacks repository/ref, validation, or completed-versus-remaining state."));
+  }
+  if (report.capSignals.profileIndeterminate) {
+    caps.push(cap("indeterminate-profile", 49, "Multiple workflow profiles remain plausible."));
   }
   if (report.hardGateSignals.unresolvedDecisiveContradiction === "material") {
-    caps.push({ id: "unresolved-decisive-contradiction", maxPercent: 39 });
+    caps.push(cap("unresolved-decisive-contradiction", 39, "A material decisive contradiction remains unresolved."));
   }
   return caps.sort((left, right) => left.maxPercent - right.maxPercent
     || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
@@ -392,9 +515,18 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   method: z.literal(SCORING_V2_METHOD),
   schemaVersion: z.literal(SCORING_V2_SCHEMA_VERSION),
   phase: ScoringPhaseSchema,
+  validatedReduction: z.literal(true),
   profile: ScoringProfileSchema,
+  profileSelection: ProfileSelectionV2Schema,
   profileVersion: DescriptionSchema,
   profileHash: HashSchema,
+  target: ScoringTargetSchema,
+  featureSnapshotCanonical: z.string().min(2).max(256 * 1024),
+  featureSnapshotHash: HashSchema,
+  representation: ScoringRepresentationSchema,
+  representationHash: HashSchema,
+  validation: ValidationBindingSchema,
+  rubric: RubricDescriptorSchema,
   rubricVersion: DescriptionSchema,
   rubricHash: HashSchema,
   scoringSpecVersion: DescriptionSchema,
@@ -435,8 +567,35 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   if (report.profileVersion !== PROFILE_SPEC_VERSION || report.profileHash !== hashScoringSpec(profile)) {
     context.addIssue({ code: "custom", path: ["profileHash"], message: "Profile version and hash must identify the selected built-in profile." });
   }
-  if (report.rubricHash !== hashScoringSpec({ version: report.rubricVersion, profile: report.profile })) {
-    context.addIssue({ code: "custom", path: ["rubricHash"], message: "Rubric hash must bind its version and profile." });
+  if (report.profileSelection.profile !== report.profile || report.profileSelection.ambiguous) {
+    context.addIssue({ code: "custom", path: ["profileSelection"], message: "Persisted profile selection must identify the scored profile." });
+  }
+  if (report.featureSnapshotHash !== hashText(report.featureSnapshotCanonical)) {
+    context.addIssue({ code: "custom", path: ["featureSnapshotHash"], message: "Feature snapshot hash must bind its canonical serialized body." });
+  }
+  try {
+    const snapshot = JSON.parse(report.featureSnapshotCanonical) as { target?: unknown };
+    if (canonicalJson(snapshot) !== report.featureSnapshotCanonical
+      || canonicalJson(snapshot.target) !== canonicalJson(report.target)) {
+      context.addIssue({ code: "custom", path: ["featureSnapshotCanonical"], message: "Feature snapshot must be canonical and contain the reported target." });
+    }
+  } catch {
+    context.addIssue({ code: "custom", path: ["featureSnapshotCanonical"], message: "Feature snapshot must be canonical JSON." });
+  }
+  const provenanceIdsForValidation = new Set(report.provenance.map((entry) => entry.evidenceId));
+  const expectedCurrentValidation = report.validation.status === "passed"
+    && report.validation.boundTargetHash === report.target.targetHash
+    && report.validation.resultEvidenceIds.length > 0
+    && report.validation.resultEvidenceIds.every((id) => provenanceIdsForValidation.has(id));
+  if (report.currentValidation !== expectedCurrentValidation) {
+    context.addIssue({ code: "custom", path: ["currentValidation"], message: "Current validation must be a nonempty attestation bound to this target and supplied provenance." });
+  }
+  if (report.rubric.profile !== report.profile || report.rubric.version !== report.rubricVersion
+    || report.rubricHash !== hashScoringSpec(report.rubric)) {
+    context.addIssue({ code: "custom", path: ["rubricHash"], message: "Rubric hash must bind the full provider, requirements, items, levels, and applicability." });
+  }
+  if (report.representationHash !== hashScoringSpec(report.representation)) {
+    context.addIssue({ code: "custom", path: ["representationHash"], message: "Representation hash must bind payload, visibility, retrieval, mappings, restorations, and warnings." });
   }
   if (report.scoringSpecVersion !== SCORING_SPEC_VERSION || report.scoringSpecHash !== hashScoringSpec(SCORING_SPEC_DEFINITION)) {
     context.addIssue({ code: "custom", path: ["scoringSpecHash"], message: "Scoring specification version and hash must match v2." });
@@ -474,18 +633,12 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   if (canonicalJson(report.groups) !== canonicalJson(expectedGroups)) {
     context.addIssue({ code: "custom", path: ["groups"], message: "Grouped subscores must be derived from their declared criteria and weights." });
   }
-  const expectedGates = expectedGateShape(report.hardGateSignals);
-  if (report.hardGates.length !== expectedGates.length || report.hardGates.some((gate, index) => {
-    const expected = expectedGates[index];
-    return expected === undefined || gate.id !== expected.id || gate.effect !== expected.effect || gate.capPercent !== expected.capPercent;
-  })) {
+  const expectedGates = hardGateFindingsForSignals(report.hardGateSignals);
+  if (canonicalJson(report.hardGates) !== canonicalJson(expectedGates)) {
     context.addIssue({ code: "custom", path: ["hardGates"], message: "Hard-gate findings must be derived from the recorded gate signals." });
   }
-  const expectedCapValues = expectedCaps(report);
-  if (report.caps.length !== expectedCapValues.length || report.caps.some((cap, index) => {
-    const expected = expectedCapValues[index];
-    return expected === undefined || cap.id !== expected.id || cap.maxPercent !== expected.maxPercent;
-  })) {
+  const expectedCapValues = scoreCapsForSignals(report);
+  if (canonicalJson(report.caps) !== canonicalJson(expectedCapValues)) {
     context.addIssue({ code: "custom", path: ["caps"], message: "Caps must be derived from the recorded cap and gate signals." });
   }
   const maximumPermille = (expectedCapValues[0]?.maxPercent ?? 100) * 10;
@@ -550,6 +703,26 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   }
 });
 export type SufficiencyV2Report = z.infer<typeof SufficiencyV2ReportSchema>;
+
+export const PreparedSufficiencyV2ResultSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("scored"),
+    mode: z.literal("shadow"),
+    enforcementAuthority: z.literal("v1"),
+    report: SufficiencyV2ReportSchema,
+  }),
+  z.strictObject({
+    status: z.literal("unavailable"),
+    mode: z.literal("shadow"),
+    enforcementAuthority: z.literal("v1"),
+    reason: z.enum(["explicit-profile-required", "validated-reduction-required", "legacy-artifact"]),
+    profileSelection: ProfileSelectionV2Schema,
+    targetHash: HashSchema,
+    featureSnapshotHash: HashSchema,
+    representationHash: HashSchema,
+  }),
+]);
+export type PreparedSufficiencyV2Result = z.infer<typeof PreparedSufficiencyV2ResultSchema>;
 
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) {

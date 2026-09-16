@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DescriptionSchema, HashSchema } from "../source.js";
+import { DescriptionSchema, HashSchema, hashText } from "../source.js";
 import {
   CriterionAssessmentSchema,
   CriterionIdSchema,
@@ -7,13 +7,18 @@ import {
   EvidenceProvenanceSchema,
   HardGateSignalsSchema,
   PROFILE_SPEC_VERSION,
+  ProfileSelectionV2Schema,
   RequestedActionV2Schema,
+  RubricDescriptorSchema,
   SCORING_V2_METHOD,
   SCORING_V2_SCHEMA_VERSION,
   SCORING_SPEC_DEFINITION,
   SCORING_SPEC_VERSION,
   ScoringPhaseSchema,
   ScoringProfileSchema,
+  ScoringRepresentationSchema,
+  ScoringTargetSchema,
+  ValidationBindingSchema,
   ScoringV2Error,
   SourceLineageSchema,
   SufficiencyV2ReportSchema,
@@ -37,7 +42,15 @@ export const SCORING_SPEC_HASH = hashScoringSpec(SCORING_SPEC_DEFINITION);
 
 export const SufficiencyV2InputSchema = z.strictObject({
   phase: ScoringPhaseSchema,
+  validatedReduction: z.literal(true),
   profile: ScoringProfileSchema,
+  profileSelection: ProfileSelectionV2Schema,
+  target: ScoringTargetSchema,
+  featureSnapshotCanonical: z.string().min(2).max(256 * 1024),
+  featureSnapshotHash: HashSchema,
+  representation: ScoringRepresentationSchema,
+  validation: ValidationBindingSchema,
+  rubric: RubricDescriptorSchema,
   rubricVersion: DescriptionSchema,
   rubricHash: HashSchema,
   lineage: SourceLineageSchema,
@@ -49,9 +62,15 @@ export const SufficiencyV2InputSchema = z.strictObject({
   explicitlyAuthorized: z.boolean(),
   provenance: z.array(EvidenceProvenanceSchema),
 }).superRefine((input, context) => {
-  const expected = hashScoringSpec({ version: input.rubricVersion, profile: input.profile });
-  if (input.rubricHash !== expected) {
-    context.addIssue({ code: "custom", path: ["rubricHash"], message: "Rubric hash must bind its version and selected profile." });
+  if (input.profileSelection.profile !== input.profile) {
+    context.addIssue({ code: "custom", path: ["profileSelection"], message: "Profile selection must identify the scored profile." });
+  }
+  if (input.featureSnapshotHash !== hashText(input.featureSnapshotCanonical)) {
+    context.addIssue({ code: "custom", path: ["featureSnapshotHash"], message: "Feature snapshot hash must bind its canonical body." });
+  }
+  if (input.rubric.profile !== input.profile || input.rubric.version !== input.rubricVersion
+    || input.rubricHash !== hashScoringSpec(input.rubric)) {
+    context.addIssue({ code: "custom", path: ["rubricHash"], message: "Rubric hash must bind the full rubric descriptor." });
   }
 });
 export type SufficiencyV2Input = z.input<typeof SufficiencyV2InputSchema>;
@@ -130,7 +149,7 @@ export function scoreEvidenceSufficiencyV2(input: SufficiencyV2Input): Sufficien
     profile: parsed.profile,
     currentValidation: parsed.currentValidation,
     capSignals: parsed.capSignals,
-    hardGates,
+    hardGateSignals: parsed.hardGateSignals,
   }).sort((left, right) => left.maxPercent - right.maxPercent || left.id.localeCompare(right.id));
   const assessedWeightBps = criteria.reduce((sum, criterion) =>
     sum + (criterion.state === "unknown" || criterion.state === "not-applicable"
@@ -158,9 +177,18 @@ export function scoreEvidenceSufficiencyV2(input: SufficiencyV2Input): Sufficien
     method: SCORING_V2_METHOD,
     schemaVersion: SCORING_V2_SCHEMA_VERSION,
     phase: parsed.phase,
+    validatedReduction: true,
     profile: parsed.profile,
+    profileSelection: parsed.profileSelection,
     profileVersion: PROFILE_SPEC_VERSION,
     profileHash: scoringProfileHash(parsed.profile),
+    target: parsed.target,
+    featureSnapshotCanonical: parsed.featureSnapshotCanonical,
+    featureSnapshotHash: parsed.featureSnapshotHash,
+    representation: parsed.representation,
+    representationHash: hashScoringSpec(parsed.representation),
+    validation: parsed.validation,
+    rubric: parsed.rubric,
     rubricVersion: parsed.rubricVersion,
     rubricHash: parsed.rubricHash,
     scoringSpecVersion: SCORING_SPEC_VERSION,
