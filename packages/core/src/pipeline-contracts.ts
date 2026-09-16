@@ -5,19 +5,24 @@ import { SufficiencyReportSchema } from "./sufficiency.js";
 import { TokenChangeSchema, TokenCountSchema } from "./tokenizer.js";
 import {
   EvidenceContractSchema,
+  PipelineClassificationEnvelopeSchema,
   TaskBindingSchema,
   WorkflowClassificationSchema,
   WorkflowSourceBindingSchema,
 } from "./workflow-contracts.js";
 import { DescriptionSchema, HashSchema, IdentifierSchema, TextSchema } from "./source.js";
 import { SourceReferenceSchema } from "./contracts.js";
+import {
+  OriginalAnalysisProjectionSchema,
+  OriginalObservationIdSchema,
+} from "./pipeline-analysis-contracts.js";
 
 const NonnegativeIntegerSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const BoundedReasonSchema = IdentifierSchema.max(96);
 
 export const PipelineSchemaVersionSchema = z.literal(1);
 export const PipelinePolicyIdentitySchema = z.strictObject({
-  classifierVersion: z.literal("workflow-rules-v1"),
+  classifierVersion: z.enum(["workflow-rules-v1", "binary-workflow-rules-v1"]),
   analysisVersion: z.literal("analysis-v1"),
   reductionPolicy: z.strictObject({ id: z.literal("reversible"), version: z.literal("v1") }),
   protectionVersion: z.literal("passthrough-v1"),
@@ -60,7 +65,7 @@ export const DetectorIdSchema = z.enum([
 export type DetectorId = z.infer<typeof DetectorIdSchema>;
 
 export const FailureBindingSchema = z.strictObject({
-  failureId: IdentifierSchema,
+  failureId: z.string().regex(/^failure(?::[A-Za-z0-9][A-Za-z0-9._-]*)?:\d+$/).or(IdentifierSchema),
   sourceId: IdentifierSchema,
 });
 export type FailureBinding = z.infer<typeof FailureBindingSchema>;
@@ -70,9 +75,11 @@ export const OriginalAnalysisSchema = z.strictObject({
   analysisVersion: IdentifierSchema,
   task: TaskBindingSchema,
   sources: z.array(WorkflowSourceBindingSchema).max(32),
+  routing: z.enum(["ci-failure", "bug-fix"]).optional(),
   citations: z.array(SourceReferenceSchema).max(256),
   failures: z.array(FailureBindingSchema).max(256),
-  observationIds: z.array(IdentifierSchema).max(512),
+  observationIds: z.array(OriginalObservationIdSchema).max(512),
+  projection: OriginalAnalysisProjectionSchema.optional(),
 }).superRefine((analysis, context) => {
   const sourceIds = analysis.sources.map(({ sourceId }) => sourceId);
   if (new Set(sourceIds).size !== sourceIds.length) {
@@ -272,6 +279,7 @@ export const AssessmentBodySchema = z.strictObject({
   sources: z.array(WorkflowSourceBindingSchema).max(32),
   preparation: PreparationBindingSchema,
   classification: WorkflowClassificationSchema,
+  classificationEnvelope: PipelineClassificationEnvelopeSchema.optional(),
   originalAnalysis: OriginalAnalysisSchema,
   optimization: OptimizationResultSchema,
   protection: ProtectionResultSchema,
@@ -284,6 +292,22 @@ export const AssessmentBodySchema = z.strictObject({
     revision: z.number().int().positive(),
     preparation: PreparationBindingSchema,
   }),
+}).superRefine((assessment, context) => {
+  const envelope = assessment.classificationEnvelope;
+  if (envelope === undefined && assessment.policy.classifierVersion === "binary-workflow-rules-v1") {
+    context.addIssue({
+      code: "custom",
+      path: ["classificationEnvelope"],
+      message: "Binary classifier policy identity requires the binary classification envelope.",
+    });
+  }
+  if (envelope !== undefined && assessment.policy.classifierVersion !== envelope.binary.classifierVersion) {
+    context.addIssue({
+      code: "custom",
+      path: ["policy", "classifierVersion"],
+      message: "Pipeline policy classifier identity must match the persisted classification envelope.",
+    });
+  }
 });
 export type AssessmentBody = z.infer<typeof AssessmentBodySchema>;
 

@@ -12,6 +12,9 @@ import {
   ProtectionResultSchema,
   VerificationResultSchema,
   WorkflowClassificationSchema,
+  BinaryWorkflowClassificationSchema,
+  PipelineClassificationEnvelopeSchema,
+  createPipelineClassificationEnvelope,
   hashText,
   sourceRangeFor,
   utf8EstimateTokenizer,
@@ -271,6 +274,66 @@ test("representative classified, unchanged, gap, conflict, and placeholders vali
   assert.equal(VerificationResultSchema.parse(verification).decision, "not-evaluated");
   assert.equal(AssessmentBodySchema.parse(assessment.body).scoreSource, "legacy-sufficiency-v1");
   assert.equal(PipelineAssessmentSchema.parse(assessment).body.schemaVersion, 1);
+});
+
+test("binary classifier envelope preserves the classifier and routes without duplicating it", () => {
+  const binary = BinaryWorkflowClassificationSchema.parse({
+    schemaVersion: 1,
+    classifierVersion: "binary-workflow-rules-v1",
+    label: "ci_failure",
+    confidence: 0.82,
+    decisionType: "score",
+    ciScore: 12,
+    bugFixScore: 2,
+    matchedFeatures: [],
+    ambiguous: false,
+    reason: "The strongest supported evidence favors an automated CI failure.",
+    inputBinding: { taskHash: null, sourceBindings: [] },
+  });
+
+  test("binary envelope assessments bind policy identity without invalidating legacy workflow policy records", () => {
+    const binary = BinaryWorkflowClassificationSchema.parse({
+      schemaVersion: 1,
+      classifierVersion: "binary-workflow-rules-v1",
+      label: "bug_fix",
+      confidence: 0.5,
+      decisionType: "fallback",
+      ciScore: 0,
+      bugFixScore: 0,
+      matchedFeatures: [],
+      ambiguous: true,
+      reason: "Inconclusive; conservative bug-fix fallback.",
+      inputBinding: { taskHash: null, sourceBindings: [] },
+    });
+    const envelope = createPipelineClassificationEnvelope(binary);
+    const binaryBody = {
+      ...assessment.body,
+      classificationEnvelope: envelope,
+      policy: { ...assessment.body.policy, classifierVersion: "binary-workflow-rules-v1" as const },
+    };
+    assert.equal(AssessmentBodySchema.safeParse(binaryBody).success, true);
+    assert.equal(AssessmentBodySchema.safeParse({
+      ...binaryBody,
+      policy: { ...binaryBody.policy, classifierVersion: "workflow-rules-v1" as const },
+    }).success, false);
+    assert.equal(AssessmentBodySchema.safeParse({
+      ...assessment.body,
+      policy: { ...assessment.body.policy, classifierVersion: "binary-workflow-rules-v1" as const },
+    }).success, false);
+    assert.equal(AssessmentBodySchema.safeParse(assessment.body).success, true);
+  });
+  const envelope = createPipelineClassificationEnvelope(binary);
+  assert.deepEqual(envelope.binary, binary);
+  assert.deepEqual(envelope.routing, { policyVersion: "binary-routing-v1", kind: "ci-failure" });
+  assert.equal(PipelineClassificationEnvelopeSchema.safeParse(envelope).success, true);
+  assert.equal(PipelineClassificationEnvelopeSchema.safeParse({
+    ...envelope,
+    routing: { ...envelope.routing, kind: "bug-fix" },
+  }).success, false);
+  assert.equal(PipelineClassificationEnvelopeSchema.safeParse({
+    ...envelope,
+    schemaVersion: 2,
+  }).success, false);
 });
 
 test("invalid discriminants, duplicates, versions, ranges, operations, bindings, and recursive digests reject", () => {

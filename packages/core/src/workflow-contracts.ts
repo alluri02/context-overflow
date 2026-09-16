@@ -140,6 +140,42 @@ export const BinaryWorkflowClassificationSchema = z.strictObject({
 });
 export type BinaryWorkflowClassification = z.infer<typeof BinaryWorkflowClassificationSchema>;
 
+export const BinaryWorkflowRoutingSchema = z.strictObject({
+  policyVersion: z.literal("binary-routing-v1"),
+  kind: z.enum(["ci-failure", "bug-fix"]),
+});
+export type BinaryWorkflowRouting = z.infer<typeof BinaryWorkflowRoutingSchema>;
+
+export const PipelineClassificationEnvelopeSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  binary: BinaryWorkflowClassificationSchema,
+  routing: BinaryWorkflowRoutingSchema,
+}).superRefine((envelope, context) => {
+  const expected = envelope.binary.label === "ci_failure" ? "ci-failure" : "bug-fix";
+  if (envelope.routing.kind !== expected) {
+    context.addIssue({
+      code: "custom",
+      path: ["routing", "kind"],
+      message: "Binary routing kind must match the unchanged classifier label.",
+    });
+  }
+});
+export type PipelineClassificationEnvelope = z.infer<typeof PipelineClassificationEnvelopeSchema>;
+
+export function createPipelineClassificationEnvelope(
+  binary: BinaryWorkflowClassification,
+): PipelineClassificationEnvelope {
+  const classification = BinaryWorkflowClassificationSchema.parse(binary);
+  return PipelineClassificationEnvelopeSchema.parse({
+    schemaVersion: 1,
+    binary: classification,
+    routing: {
+      policyVersion: "binary-routing-v1",
+      kind: classification.label === "ci_failure" ? "ci-failure" : "bug-fix",
+    },
+  });
+}
+
 export interface WorkflowSourceInput { readonly id: string; readonly name: string; readonly content: string; readonly hash?: string; }
 export interface WorkflowClassificationInput { readonly request: string | null; readonly sources: readonly WorkflowSourceInput[]; }
 export function workflowInputBinding(input: WorkflowClassificationInput): WorkflowInputBinding {

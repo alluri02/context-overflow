@@ -1,0 +1,130 @@
+import { z } from "zod";
+import {
+  EvidenceCategorySchema,
+  EvidenceIdSchema,
+  SourceReferenceSchema,
+} from "./contracts.js";
+import { MissingFactsReportSchema } from "./missing-facts.js";
+import { RepetitionCandidatesSchema } from "./repetition-candidates.js";
+import { DescriptionSchema, HashSchema, IdentifierSchema, SourceRangeSchema } from "./source.js";
+
+const CountSchema = z.strictObject({
+  known: z.boolean(),
+  value: z.number().int().nonnegative().nullable(),
+  unit: z.enum(["failures", "test-files", "unknown"]),
+});
+
+export const OriginalEvidenceSchema = z.strictObject({
+  id: EvidenceIdSchema,
+  sourceId: IdentifierSchema,
+  category: EvidenceCategorySchema,
+  range: SourceRangeSchema,
+  hash: HashSchema,
+});
+export type OriginalEvidence = z.infer<typeof OriginalEvidenceSchema>;
+
+export const OriginalDiagnosticFailureSchema = z.strictObject({
+  failureId: z.string().regex(/^failure(?::[A-Za-z0-9][A-Za-z0-9._-]*)?:\d+$/),
+  sourceId: IdentifierSchema,
+  evidenceIds: z.array(EvidenceIdSchema).min(1).max(64),
+  citations: z.array(SourceReferenceSchema).min(1).max(64),
+  messages: z.array(DescriptionSchema).max(64),
+  exceptionTypes: z.array(DescriptionSchema).max(32),
+  assertions: z.array(z.strictObject({ expected: DescriptionSchema, actual: DescriptionSchema })).max(16),
+  frames: z.array(DescriptionSchema).max(128),
+  nestedCauses: z.array(z.strictObject({ type: DescriptionSchema, message: z.string() })).max(32),
+});
+export type OriginalDiagnosticFailure = z.infer<typeof OriginalDiagnosticFailureSchema>;
+
+export const OriginalObservationIdSchema = z.union([
+  IdentifierSchema,
+  EvidenceIdSchema,
+  z.string().regex(/^failure(?::[A-Za-z0-9][A-Za-z0-9._-]*)?:\d+$/),
+]);
+
+export const OriginalDiagnosticSourceSchema = z.strictObject({
+  sourceId: IdentifierSchema,
+  target: z.enum(["vitest", "node-v8", "python", "go", "rust", "jvm", "dotnet", "cpp-gdb", "generic", "unsupported"]),
+  supported: z.boolean(),
+  complete: z.boolean(),
+  completenessReason: DescriptionSchema,
+  failures: z.array(OriginalDiagnosticFailureSchema).max(256),
+  reportedFailureCount: CountSchema,
+  parsedFailureCount: z.number().int().nonnegative(),
+  command: z.string().nullable(),
+  exitCode: z.number().int().nullable(),
+});
+export type OriginalDiagnosticSource = z.infer<typeof OriginalDiagnosticSourceSchema>;
+
+export const OriginalDiagnosticsSchema = z.strictObject({
+  method: z.literal("original-diagnostics-v1"),
+  sources: z.array(OriginalDiagnosticSourceSchema).max(32),
+});
+export type OriginalDiagnostics = z.infer<typeof OriginalDiagnosticsSchema>;
+
+export const OriginalCompletenessSourceSchema = z.strictObject({
+  sourceId: IdentifierSchema,
+  sourceHash: HashSchema,
+  status: z.enum(["complete", "truncated", "unknown"]),
+  expectedFailureCount: z.number().int().nonnegative().nullable(),
+  capturedFailureCount: z.number().int().nonnegative(),
+  countUnit: z.enum(["failures", "test-files", "unknown"]),
+  missingBlocks: z.array(DescriptionSchema).max(8),
+});
+export type OriginalCompletenessSource = z.infer<typeof OriginalCompletenessSourceSchema>;
+
+export const OriginalCompletenessSchema = z.strictObject({
+  method: z.literal("original-completeness-v1"),
+  status: z.enum(["complete", "truncated", "unknown"]),
+  sources: z.array(OriginalCompletenessSourceSchema).min(1).max(32),
+});
+export type OriginalCompleteness = z.infer<typeof OriginalCompletenessSchema>;
+
+export const OriginalSourceMatchSchema = z.strictObject({
+  evidenceId: EvidenceIdSchema,
+  sourceIds: z.array(IdentifierSchema).max(32),
+  reference: DescriptionSchema,
+  association: z.literal("name-only"),
+});
+
+export const OriginalExactSourceMatchSchema = z.strictObject({
+  sourceId: IdentifierSchema,
+  sourceHash: HashSchema,
+  contentLength: z.number().int().positive(),
+  association: z.literal("exact-content"),
+});
+
+export const OriginalSourceMatchesSchema = z.strictObject({
+  method: z.literal("original-source-matches-v1"),
+  status: z.enum(["none", "unique", "ambiguous"]),
+  matches: z.array(OriginalSourceMatchSchema).max(64),
+  unmatchedEvidenceIds: z.array(EvidenceIdSchema).max(64),
+  exactContentMatches: z.array(OriginalExactSourceMatchSchema).max(32),
+  unavailable: z.literal(false),
+});
+export type OriginalSourceMatches = z.infer<typeof OriginalSourceMatchesSchema>;
+
+export const OriginalScopeInputSchema = z.strictObject({
+  sourceId: IdentifierSchema,
+  sourceHash: HashSchema,
+  kind: z.enum(["whole-source", "explicit-source-range"]),
+  range: SourceRangeSchema.nullable(),
+});
+export type OriginalScopeInput = z.infer<typeof OriginalScopeInputSchema>;
+
+export const OriginalMissingFactsSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("available"), report: MissingFactsReportSchema }),
+  z.strictObject({ status: z.literal("unavailable"), reason: DescriptionSchema }),
+]);
+export type OriginalMissingFacts = z.infer<typeof OriginalMissingFactsSchema>;
+
+export const OriginalAnalysisProjectionSchema = z.strictObject({
+  evidence: z.array(OriginalEvidenceSchema).max(65_536),
+  diagnostics: OriginalDiagnosticsSchema,
+  completeness: OriginalCompletenessSchema,
+  sourceMatches: OriginalSourceMatchesSchema,
+  repetition: RepetitionCandidatesSchema,
+  scopes: z.array(OriginalScopeInputSchema).max(32),
+  missingFacts: OriginalMissingFactsSchema,
+});
+export type OriginalAnalysisProjection = z.infer<typeof OriginalAnalysisProjectionSchema>;
