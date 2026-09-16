@@ -15,6 +15,7 @@ export {
 } from "./paste-attachment.js";
 export {
   AUTOMATIC_PASTE_MIN_LINES,
+  AUTOMATIC_PASTE_MIN_TOKENS,
   AUTOMATIC_PASTE_PROMPT_PREFIX,
   PipelineAutomaticPasteStateSchema,
   AutomaticPasteWorkflow,

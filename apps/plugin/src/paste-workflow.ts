@@ -19,6 +19,7 @@ import type { ReceiptSummary } from "@context-overflow/review";
 import type { WriteGateEnforcement } from "./write-gate.js";
 
 export const AUTOMATIC_PASTE_MIN_LINES = 40;
+export const AUTOMATIC_PASTE_MIN_TOKENS = 1_000;
 export const AUTOMATIC_PASTE_PROMPT_PREFIX = "[CONTEXT OVERFLOW - APPROVED PREPARED CONTEXT]";
 
 const DEFAULT_REQUEST = "Diagnose the failure represented by the pasted content.";
@@ -185,7 +186,8 @@ function suggestedPromptFor(preparation: ValidatedPreparation, receipt: ReceiptS
 export function isAutomaticPaste(prompt: string): boolean {
   if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) return false;
   const { content } = splitRequestAndContent(prompt);
-  if (countLines(content) < AUTOMATIC_PASTE_MIN_LINES) return false;
+  if (countLines(content) < AUTOMATIC_PASTE_MIN_LINES
+    && countTokens(content, utf8EstimateTokenizer).count < AUTOMATIC_PASTE_MIN_TOKENS) return false;
   return classifyArtifact(content).candidates
     .some((candidate) => AUTOMATIC_ARTIFACT_TYPES.has(candidate.type));
 }
