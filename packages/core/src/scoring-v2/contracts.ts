@@ -128,6 +128,25 @@ export const RubricDescriptorSchema = z.strictObject({
     if (new Set(itemIds).size !== itemIds.length) {
       context.addIssue({ code: "custom", path: ["criteria", index, "items"], message: "Rubric item IDs must be unique." });
     }
+    const expectedLevels: CriterionValuePermille[] = [250, 500, 750, 1000];
+    let prior = new Set<string>();
+    criterion.levels.forEach((level, levelIndex) => {
+      const required = new Set(level.requires);
+      if (level.valuePermille !== expectedLevels[levelIndex]
+        || required.size !== level.requires.length
+        || level.requires.some((id) => !itemIds.includes(id))) {
+        context.addIssue({ code: "custom", path: ["criteria", index, "levels", levelIndex], message: "Rubric levels must use valid cumulative quarter-step requirements." });
+      }
+      if (criterion.applicability !== "not-applicable" && required.size <= prior.size) {
+        context.addIssue({ code: "custom", path: ["criteria", index, "levels", levelIndex], message: "Each applicable rubric level must be a strict superset." });
+      }
+      prior = required;
+    });
+    if (criterion.applicability === "not-applicable"
+      ? criterion.items.length > 0 || criterion.levels.some((level) => level.requires.length > 0)
+      : criterion.items.length === 0 || (criterion.levels[0]?.requires.length ?? 0) === 0) {
+      context.addIssue({ code: "custom", path: ["criteria", index], message: "Rubric applicability and checklist requirements are inconsistent." });
+    }
   });
 });
 export type RubricDescriptor = z.infer<typeof RubricDescriptorSchema>;
@@ -148,6 +167,10 @@ export const ScoringRepresentationSchema = z.strictObject({
   mappingsHash: HashSchema,
   restorationsHash: HashSchema,
   warningsHash: HashSchema,
+}).superRefine((representation, context) => {
+  if (representation.visibleEvidenceCount > representation.retrievableEvidenceCount) {
+    context.addIssue({ code: "custom", path: ["visibleEvidenceCount"], message: "Visible evidence cannot exceed retrievable evidence." });
+  }
 });
 export type ScoringRepresentation = z.infer<typeof ScoringRepresentationSchema>;
 
@@ -292,8 +315,8 @@ export const HardGateSignalsSchema = z.strictObject({
   unresolvedDecisiveContradiction: z.enum(["none", "material", "decisive"]).default("none"),
   failedIntegrity: z.boolean().default(false),
   protectedEvidenceMutation: z.boolean().default(false),
-  reasons: z.partialRecord(z.string(), DescriptionSchema).default({}),
-  evidenceIds: z.partialRecord(z.string(), z.array(EvidenceIdSchema)).default({}),
+  reasons: z.partialRecord(HardGateIdSchema, DescriptionSchema).default({}),
+  evidenceIds: z.partialRecord(HardGateIdSchema, z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations)).default({}),
 });
 export type HardGateSignals = z.infer<typeof HardGateSignalsSchema>;
 
@@ -564,6 +587,11 @@ export const SufficiencyV2ReportSchema = z.strictObject({
       context.addIssue({ code: "custom", path: ["criteria", index, "applicability"], message: "Criterion applicability must match the selected profile." });
     }
   });
+  report.rubric.criteria.forEach((criterion, index) => {
+    if (profile.criteria.find((entry) => entry.criterion === criterion.criterion)?.applicability !== criterion.applicability) {
+      context.addIssue({ code: "custom", path: ["rubric", "criteria", index, "applicability"], message: "Rubric applicability must match the selected profile." });
+    }
+  });
   if (report.profileVersion !== PROFILE_SPEC_VERSION || report.profileHash !== hashScoringSpec(profile)) {
     context.addIssue({ code: "custom", path: ["profileHash"], message: "Profile version and hash must identify the selected built-in profile." });
   }
@@ -607,11 +635,11 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   const weighted = (bound: "lowerPermille" | "upperPermille", selected = report.criteria, denominator = 10_000): number =>
     denominator === 0 ? 0 : roundHalfUp(selected.reduce((sum, criterion) =>
       sum + (weights.get(criterion.criterion) ?? 0) * criterion[bound], 0), denominator);
-  const rawLower = weighted("lowerPermille");
-  const rawUpper = weighted("upperPermille");
-  if (report.uncappedComposite.lowerPermille !== rawLower
-    || report.uncappedComposite.upperPermille !== rawUpper
-    || report.uncappedComposite.percent !== roundHalfUp(rawLower, 10)
+  const expectedUncappedLower = weighted("lowerPermille");
+  const expectedUncappedUpper = weighted("upperPermille");
+  if (report.uncappedComposite.lowerPermille !== expectedUncappedLower
+    || report.uncappedComposite.upperPermille !== expectedUncappedUpper
+    || report.uncappedComposite.percent !== roundHalfUp(expectedUncappedLower, 10)
     || report.uncappedComposite.assessedWeightBps !== assessedWeightBps) {
     context.addIssue({ code: "custom", path: ["uncappedComposite"], message: "Uncapped composite must be recomputed from criterion values and profile weights." });
   }
@@ -642,8 +670,8 @@ export const SufficiencyV2ReportSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["caps"], message: "Caps must be derived from the recorded cap and gate signals." });
   }
   const maximumPermille = (expectedCapValues[0]?.maxPercent ?? 100) * 10;
-  const expectedLower = Math.min(rawLower, maximumPermille);
-  const expectedUpper = Math.min(rawUpper, maximumPermille);
+  const expectedLower = Math.min(expectedUncappedLower, maximumPermille);
+  const expectedUpper = Math.min(expectedUncappedUpper, maximumPermille);
   if (report.composite.lowerPermille !== expectedLower
     || report.composite.upperPermille !== expectedUpper
     || report.composite.assessedWeightBps !== assessedWeightBps) {

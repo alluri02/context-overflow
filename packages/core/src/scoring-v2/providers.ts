@@ -224,6 +224,14 @@ export const TrustedFeatureSnapshotSchema = TrustedFeatureSnapshotBodySchema.ext
   if (new Set(facts).size !== facts.length) {
     context.addIssue({ code: "custom", path: ["facts"], message: "Each criterion level may have at most one normalized fact." });
   }
+  if (new Set(snapshot.target.artifactIds).size !== snapshot.target.artifactIds.length
+    || new Set(snapshot.target.authoritativePaths.map(normalizePath)).size !== snapshot.target.authoritativePaths.length) {
+    context.addIssue({ code: "custom", path: ["target"], message: "Target artifact IDs and authoritative paths must be unique." });
+  }
+  const trustedSources = snapshot.security.sourceTrust.map((source) => source.artifactId);
+  if (new Set(trustedSources).size !== trustedSources.length) {
+    context.addIssue({ code: "custom", path: ["security", "sourceTrust"], message: "Each source may have only one trust classification." });
+  }
   if (snapshot.validation.status === "passed"
     && (snapshot.validation.boundTargetHash === null || snapshot.validation.resultEvidenceIds.length === 0)) {
     context.addIssue({
@@ -361,7 +369,7 @@ export const PreparedReductionEvidenceSchema = z.strictObject({
 });
 export type PreparedReductionEvidence = z.infer<typeof PreparedReductionEvidenceSchema>;
 
-const ScoringProviderInputSchema = z.strictObject({
+export const ScoringProviderInputSchema = z.strictObject({
   phase: ScoringPhaseSchema,
   snapshot: TrustedFeatureSnapshotSchema,
   representation: PreparedReductionEvidenceSchema,
@@ -378,6 +386,9 @@ const ScoringProviderInputSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["evidence"], message: "Evidence IDs must be unique; duplicate occurrences cannot increase coverage." });
   }
   const byId = new Map(input.sources.map((source) => [source.id, source]));
+  if (input.snapshot.security.sourceTrust.some((entry) => !byId.has(entry.artifactId))) {
+    context.addIssue({ code: "custom", path: ["snapshot", "security", "sourceTrust"], message: "Trust classifications may identify only supplied sources." });
+  }
   const suppliedEvidence = new Set(evidenceIds);
   if (new Set(input.representation.visibleEvidenceIds).size !== input.representation.visibleEvidenceIds.length
     || new Set(input.representation.retrievableEvidenceIds).size !== input.representation.retrievableEvidenceIds.length) {

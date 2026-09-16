@@ -861,6 +861,9 @@ test("v2 refuses to score without a validated reduced-package contract or an una
   assert.equal(unvalidated.reason, "validated-reduction-required");
   assert.equal(unvalidated.mode, "shadow");
   assert.equal(unvalidated.enforcementAuthority, "v1");
+  const validLowLevel = input("runtime-exception", assessments("runtime-exception", {}));
+  const { validatedReduction: _validatedReduction, ...withoutValidatedReduction } = validLowLevel;
+  assert.throws(() => scoreEvidenceSufficiencyV2(withoutValidatedReduction as SufficiencyV2Input), /validatedReduction/);
   assert.throws(() => scoreEvidenceProvider({
     phase: "raw" as "prepared",
     snapshot: trustedSnapshot(),
@@ -961,6 +964,9 @@ test("v2 report schema rejects forged derived fields", () => {
   for (const forged of [
     { ...report, profileHash: hashText("forged-profile") },
     { ...report, scoringSpecHash: hashText("forged-spec") },
+    { ...report, target: { ...report.target, targetHash: hashText("forged-target") } },
+    { ...report, featureSnapshotHash: hashText("forged-snapshot") },
+    { ...report, representation: { ...report.representation, warningCount: report.representation.warningCount + 1 } },
     {
       ...report,
       rubric: {
