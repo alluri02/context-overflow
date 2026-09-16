@@ -142,6 +142,7 @@ textarea {
       <span class="muted">estimated tokens</span>
     </div>
     <div class="metric"><span class="muted">Reduced</span><strong id="saved">--</strong></div>
+    <p id="reduction-note" class="muted"></p>
     <p id="estimator" class="muted"></p>
     <h2>Missing or incomplete evidence</h2>
     <ul id="gaps"></ul>
@@ -186,6 +187,9 @@ function render(state) {
   byId("original").textContent = summary ? format(summary.originalTokens) : "--";
   byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";
   byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";
+  byId("reduction-note").textContent = summary?.savedTokens === 0
+    ? "No safe whole-line reduction was available. Protected evidence is retained byte-exact; only profitable repeated physical lines, explicit success lines, and boilerplate are omitted."
+    : "";
   byId("estimator").textContent = summary
     ? "Estimated with " + summary.tokenizer + " (" + summary.tokenMethod + "); these are context estimates, not actual model usage."
     : "";
@@ -208,7 +212,7 @@ function render(state) {
   byId("update").classList.toggle("primary", pending && summary?.verdict !== "sufficient");
   byId("go-ahead").classList.toggle("primary", pending && summary?.verdict === "sufficient");
   if (!pending) byId("evidence-form").classList.add("hidden");
-  if (state.stage === "active") byId("notice").textContent = "Reduced context was sent to the current conversation.";
+  if (state.stage === "active") byId("notice").textContent = "Prepared context was sent to the current conversation.";
   if (state.stage === "completed") byId("notice").textContent = "The approved turn completed.";
   if (state.stage === "cancelled") byId("notice").textContent = "The paste was cancelled and was not sent to the agent.";
 }
@@ -217,7 +221,7 @@ async function refresh() {
   catch (error) { byId("notice").textContent = error.message; }
 }
 byId("go-ahead").addEventListener("click", async () => {
-  byId("notice").textContent = "Sending reduced context…";
+  byId("notice").textContent = "Sending prepared context…";
   for (const button of document.querySelectorAll("button")) button.disabled = true;
   try { render(await request("/api/continue", { method: "POST", body: "{}" })); }
   catch (error) { byId("notice").textContent = error.message; await refresh(); }

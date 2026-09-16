@@ -70,6 +70,22 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.equal(await workflow.writeGate(), null);
 });
 
+test("evidence-dense compact logs explain when no safe whole-line reduction is available", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const source = Array.from({ length: 3 }, (_, index) => JSON.stringify({
+    t: `2026-09-15T12:00:0${index}Z`,
+    l: "Error",
+    x: `System.TimeoutException: Distinct synthetic failure ${index}. ${`frame-${index} `.repeat(1_000)}`,
+  })).join("\n");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
+  const result = await workflow.handlePrompt(`Diagnose this failure\n\n${source}`);
+  assert.equal(result.kind, "review");
+  if (result.kind !== "review") throw new Error("Expected an automatic review.");
+  assert.equal(result.summary.savedTokens, 0);
+  assert.equal(result.summary.savedPercent, 0);
+  assert.match(result.modifiedPrompt, /No safe whole-line omission was available/);
+});
+
 test("additional pasted evidence is added locally and rescored before continuation", async (context) => {
   const directory = await temporaryDirectory(context);
   const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");

@@ -137,6 +137,12 @@ directory. Canvas ID `context-overflow-paste-review` opens automatically and
 displays the evidence score, readiness, missing classes, named-but-absent files,
 and the original-to-prepared token estimate.
 
+Reduction is deliberately conservative and may be zero. The current reversible
+policy omits only profitable repeated physical lines, explicit success lines,
+and boilerplate. A few large structured-log records can remain unchanged when
+their physical lines contain protected exception, path, identifier, and
+coordinate evidence; those bytes are retained exactly rather than summarized.
+
 The canvas asks one question with two choices:
 
 - **Update evidence** accepts up to 1 MiB of additional text directly in the

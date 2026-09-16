@@ -528,6 +528,11 @@ The canvas shows:
 - the original -> prepared estimated token count and reduction;
 - one question with **Update evidence** and **Go ahead with this evidence**.
 
+A zero reduction is valid for evidence-dense input. The reversible reducer only
+omits profitable repeated physical lines, explicit success lines, and
+boilerplate; it retains protected evidence byte-exact rather than summarizing a
+few oversized structured-log records.
+
 Go ahead records the user's decision and sends only the prepared payload back to
 the current app conversation. Partial or insufficient cases carry an explicit
 warning telling the agent not to infer missing facts, while normal coding actions
