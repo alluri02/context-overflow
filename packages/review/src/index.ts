@@ -20,7 +20,11 @@ export type {
 export type {
   CancellationToken, WorkflowClassifierPort, OptimizerPort, ProtectorPort, VerifierPort, LegacyScorePort,
 } from "./pipeline-ports.js";
-export type { ContextPipelineAssessment } from "./context-pipeline.js";
+export type {
+  ContextPipelineAssessment, ContextPipelineDependencies, ContextPipelineInput, ContextPipelinePublisher,
+  OriginalSourceAnalysisPort,
+} from "./context-pipeline.js";
+export { runContextPipeline } from "./context-pipeline.js";
 export {
   PIPELINE_ASSESSMENT_MAX_BYTES, sealPipelineAssessment, putPipelineAssessment, getPipelineAssessment,
   publishPipelineReviewReference,

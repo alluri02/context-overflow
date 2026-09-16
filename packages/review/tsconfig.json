@@ -8,6 +8,7 @@
   },
   "references": [
     { "path": "../core" },
+    { "path": "../classifiers" },
     { "path": "../evidence" },
     { "path": "../reducer" },
     { "path": "../retrieval" }

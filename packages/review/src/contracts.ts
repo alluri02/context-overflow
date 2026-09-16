@@ -35,12 +35,31 @@ const LegacyReviewBindingSchema = z.strictObject({
   ...ReviewSubjectSchema.shape,
 });
 
+const LegacyPipelineClassificationIdentitySchema = z.strictObject({
+  workflow: z.enum(["unit-test-failure", "ci-failure", "runtime-failure"]).nullable(),
+  classifierVersion: IdentifierSchema,
+});
+
+const BinaryPipelineClassificationIdentitySchema = z.strictObject({
+  label: z.enum(["ci_failure", "bug_fix"]),
+  routing: z.enum(["ci-failure", "bug-fix"]),
+  classifierVersion: z.literal("binary-workflow-rules-v1"),
+}).superRefine((classification, context) => {
+  const expected = classification.label === "ci_failure" ? "ci-failure" : "bug-fix";
+  if (classification.routing !== expected) {
+    context.addIssue({ code: "custom", path: ["routing"], message: "Binary classification routing must match its label." });
+  }
+});
+
 const PipelineIdentitySchema = z.strictObject({
   assessment: z.strictObject({ handle: RetrievalHandleSchema, digest: HashSchema, schemaVersion: z.literal(1) }),
   projection: z.strictObject({ digest: HashSchema, schemaVersion: z.literal(1), kind: z.enum(["automatic-conversation", "configured-handoff", "manual"]) }),
   task: HashSchema.nullable(),
   sources: z.array(z.strictObject({ sourceId: IdentifierSchema, hash: HashSchema })).max(32),
-  classification: z.strictObject({ workflow: z.enum(["unit-test-failure", "ci-failure", "runtime-failure"]).nullable(), classifierVersion: IdentifierSchema }),
+  classification: z.union([
+    LegacyPipelineClassificationIdentitySchema,
+    BinaryPipelineClassificationIdentitySchema,
+  ]),
   policy: z.strictObject({ classifierVersion: IdentifierSchema, analysisVersion: IdentifierSchema, reductionPolicyVersion: IdentifierSchema }),
 });
 

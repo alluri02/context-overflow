@@ -178,6 +178,88 @@ export function createPipelineClassificationEnvelope(
   });
 }
 
+function compatibilityEvidenceContract(
+  workflow: "ci-failure" | "runtime-failure",
+): EvidenceContract {
+  return {
+    schemaVersion: 1,
+    workflow,
+    requirements: workflow === "ci-failure"
+      ? [{
+          requirementId: "failure-signal",
+          applicability: "always",
+          failureScope: "workflow",
+          sourceScope: "any-source",
+          description: "The captured automated failure signal.",
+        }]
+      : [{
+          requirementId: "failure-signal",
+          applicability: "always",
+          failureScope: "workflow",
+          sourceScope: "any-source",
+          description: "The captured product or runtime failure signal.",
+        }, {
+          requirementId: "causal-chain",
+          applicability: "always",
+          failureScope: "failure",
+          sourceScope: "named-source",
+          description: "The nested cause or causal chain for each failure.",
+        }],
+  };
+}
+
+function compatibilityReasonCode(id: string): string {
+  return id.length <= 96 ? id : id.slice(0, 96);
+}
+
+/**
+ * Retains the binary classifier as the active payload while supplying the
+ * legacy field required by the v4 preparation and optimization contracts.
+ */
+export function adaptBinaryWorkflowClassification(
+  binary: BinaryWorkflowClassification,
+): WorkflowClassification {
+  const classification = BinaryWorkflowClassificationSchema.parse(binary);
+  const workflow = classification.label === "ci_failure" ? "ci-failure" : "runtime-failure";
+  const citations = classification.matchedFeatures.map((feature) => ({
+    kind: feature.citation.kind,
+    sourceId: feature.citation.sourceId,
+    range: feature.citation.range,
+    reasonCode: compatibilityReasonCode(feature.id),
+  }));
+  const reasonCodes = classification.matchedFeatures
+    .slice(0, 16)
+    .map(({ id }) => compatibilityReasonCode(id));
+  const base = {
+    schemaVersion: CLASSIFIER_SCHEMA_VERSION,
+    classifierVersion: classification.classifierVersion,
+    task: classification.inputBinding.taskHash === null
+      ? { presence: "absent" as const, hash: null }
+      : { presence: "present" as const, hash: classification.inputBinding.taskHash },
+    taskHash: classification.inputBinding.taskHash,
+    sourceBindings: classification.inputBinding.sourceBindings.map(({ id, hash }) => ({ sourceId: id, hash })),
+    candidates: [workflow],
+    reasonCodes: reasonCodes.length === 0 ? ["binary-classification"] : reasonCodes,
+    citations: citations.length === 0
+      ? [{ kind: "task" as const, sourceId: null, range: null, reasonCode: "binary-classification" }]
+      : citations,
+  };
+  if (classification.ambiguous) {
+    return WorkflowClassificationSchema.parse({
+      ...base,
+      status: "ambiguous",
+      workflow: null,
+      evidenceContract: null,
+    });
+  }
+  return WorkflowClassificationSchema.parse({
+    ...base,
+    status: "classified",
+    workflow,
+    evidenceContract: compatibilityEvidenceContract(workflow),
+  });
+}
+
 export interface WorkflowSourceInput { readonly id: string; readonly name: string; readonly content: string; readonly hash?: string; }
 export interface WorkflowClassificationInput { readonly request: string | null; readonly sources: readonly WorkflowSourceInput[]; }
 export function workflowInputBinding(input: WorkflowClassificationInput): WorkflowInputBinding {

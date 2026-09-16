@@ -1,10 +1,10 @@
 import type {
+  BinaryWorkflowClassification,
   ClassificationInput,
   LegacyScoreInput,
   OptimizationResult,
   ProtectionResult,
   VerificationResult,
-  WorkflowClassification,
   OptimizationInput,
   ProtectionInput,
   VerificationInput,
@@ -16,7 +16,7 @@ export interface CancellationToken {
 }
 
 export interface WorkflowClassifierPort {
-  classify(input: ClassificationInput, cancellation: CancellationToken): Promise<WorkflowClassification>;
+  classify(input: ClassificationInput, cancellation: CancellationToken): Promise<BinaryWorkflowClassification>;
 }
 
 export interface OptimizerPort {
