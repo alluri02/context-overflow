@@ -88,6 +88,21 @@ test("JSON output carries the action, enforcement and override", () => {
   assert.equal(gate.override?.actor, "reviewer");
 });
 
+test("v1 behavior freeze: gate CLI scores raw supplied sources before validation", () => {
+  const result = runCli(["gate", "--action", "read", "--json", ...REQUEST, ...SOURCE]);
+  assert.equal(result.status, 0, result.stderr);
+  const gate = JSON.parse(result.stdout) as {
+    method: string;
+    inputs: { integrity: string; readiness: string };
+    sufficiency: { method: string; blockers: string[] };
+  };
+  assert.equal(gate.method, "evidence-gate-v1");
+  assert.equal(gate.inputs.integrity, "unvalidated");
+  assert.equal(gate.inputs.readiness, "unvalidated");
+  assert.equal(gate.sufficiency.method, "evidence-sufficiency-v1");
+  assert.match(gate.sufficiency.blockers.join(" "), /integrity is not validated/);
+});
+
 test("the gate command is documented in help", () => {
   const result = runCli(["--help"]);
   assert.equal(result.status, 0);

@@ -83,6 +83,23 @@ test("a complete paste carries no incomplete-evidence banner", async (context) =
   assert.doesNotMatch(payload.prompt, /INCOMPLETE EVIDENCE/);
 });
 
+test("v1 behavior freeze: ask gates on validated prepared evidence", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const result = ask(["Fix this failing test", "--log", COMPLETE, "--json"], directory);
+  assert.equal(result.status, 0, result.stderr);
+  const payload = JSON.parse(result.stdout) as {
+    gate: {
+      method: string;
+      inputs: { integrity: string; readiness: string };
+      sufficiency: { method: string };
+    };
+  };
+  assert.equal(payload.gate.method, "evidence-gate-v1");
+  assert.equal(payload.gate.inputs.integrity, "validated");
+  assert.equal(payload.gate.inputs.readiness, "ready");
+  assert.equal(payload.gate.sufficiency.method, "evidence-sufficiency-v1");
+});
+
 test("ask reads a pasted log from stdin, which is how it is actually used", async (context) => {
   const directory = await temporaryDirectory(context);
   const { readFile } = await import("node:fs/promises");

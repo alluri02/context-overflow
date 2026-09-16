@@ -13,6 +13,18 @@ const correct = {
   missingEvidence: [],
 };
 
+test("v1 behavior freeze: model-answer quality remains a separate eight-point rubric", async () => {
+  const source = bundledFixtures().find((fixture) => fixture.id === "unit-mismatch");
+  assert.ok(source);
+  const fixture = await prepareFixture(source, new MemoryStore());
+  const result = scoreAnswer(JSON.stringify(correct), fixture, "prepared");
+  assert.equal(result.reason, null);
+  assert.equal(result.score?.total, 8);
+  assert.equal(result.score?.maximum, 8);
+  assert.equal("percent" in (result.score ?? {}), false);
+  assert.equal("verdict" in (result.score ?? {}), false);
+});
+
 test("explicit rubric scores supported single assertions, not mentions, negation, contradictory guesses or duplicated JSON keys", async () => {
   const source = bundledFixtures().find((fixture) => fixture.id === "unit-mismatch");
   assert.ok(source);

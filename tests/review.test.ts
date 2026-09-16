@@ -53,6 +53,16 @@ test("receipt summary is bounded and truthful; ledgers and exact source/payload/
   assert.equal(hashText(Buffer.from(raw).toString("utf8")), omission.retrievalHandle.slice(5));
 });
 
+test("v1 behavior freeze: review receipts score validated prepared evidence", async () => {
+  const { review } = await ready();
+  const summary = createReceiptSummary(review);
+  assert.equal(summary.gate.method, "evidence-gate-v1");
+  assert.equal(summary.gate.inputs.integrity, "validated");
+  assert.equal(summary.gate.inputs.readiness, summary.readiness.status);
+  assert.equal(summary.gate.inputs.evidenceCount, review.preparation.document.context.evidenceManifest.length);
+  assert.equal(summary.gate.sufficiency.method, "evidence-sufficiency-v1");
+});
+
 test("approval is explicit, exactly bound and frozen; read-only inspection and consumption never write or reset it", async () => {
   const { store, preparation, review, anchor } = await ready();
   await assert.rejects(() => consumeApprovedReview(store, anchor, review.binding, "not-a-decision"), /no current user-issued approval/);

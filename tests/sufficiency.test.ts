@@ -43,10 +43,43 @@ test("an empty context scores zero and never claims sufficiency", () => {
   assert.deepEqual(SufficiencyReportSchema.parse(report), report);
 });
 
-test("requirement weights sum to one hundred for every intent profile", () => {
+test("v1 behavior freeze: every intent has golden weights, score, and verdict", () => {
+  const golden = {
+    diagnose: {
+      weights: [20, 15, 16, 25, 16, 8],
+      percent: 88,
+    },
+    explain: {
+      weights: [12, 18, 15, 20, 25, 10],
+      percent: 90,
+    },
+    summarize: {
+      weights: [34, 20, 16, 15, 10, 5],
+      percent: 93,
+    },
+    review: {
+      weights: [8, 10, 17, 12, 43, 10],
+      percent: 94,
+    },
+    implement: {
+      weights: [8, 8, 12, 10, 47, 15],
+      percent: 95,
+    },
+  } as const;
+  const sources = [{ id: "code", name: "/workspace/src/RateTable.cs", content: "class RateTable {}\n" }];
+  const evidence = [
+    spanOf("code", "FAIL settlement", 0, "error-message"),
+    spanOf("code", "System.FormatException", 30, "exception-type"),
+    spanOf("code", "at RateTable.Parse", 60, "stack-frame"),
+    spanOf("code", "/src/RateTable.cs", 90, "path"),
+    spanOf("code", "dotnet test", 120, "command"),
+  ];
   for (const intent of ["diagnose", "explain", "summarize", "review", "implement"] as const) {
-    const report = score({ sources: [{ id: "a", name: "a.log", content: "x\n" }], evidence: [], intent });
+    const report = score({ sources, evidence, intent });
     assert.equal(report.requirements.reduce((sum, requirement) => sum + requirement.weight, 0), 100, intent);
+    assert.deepEqual(report.requirements.map((requirement) => requirement.weight), golden[intent].weights, intent);
+    assert.equal(report.percent, golden[intent].percent, intent);
+    assert.equal(report.verdict, "partial", intent);
     assert.equal(report.profile, intent);
     assert.equal(report.profileSource, "declared-intent");
   }
@@ -80,7 +113,7 @@ test("a declared causal chain whose inner failure is absent is reported as absen
   assert.match(report.statement, /inner exception this failure points at/);
 });
 
-test("supplying the artifact that resolves the chain raises the score and clears the named reference", () => {
+test("v1 limitation characterization: an unrelated exception resolves a dangling causal chain", () => {
   const log = [
     "ERROR settling batch",
     "System.InvalidOperationException: Failed to settle.",
@@ -88,7 +121,7 @@ test("supplying the artifact that resolves the chain raises the score and clears
     " ---> [inner exception elided by log rotation]",
     "",
   ].join("\n");
-  const inner = "System.FormatException: bad input\nCommand: dotnet run\n";
+  const unrelated = "System.FormatException: unrelated background job\n";
   const before = score({
     sources: [{ id: "log", name: "worker.log", content: log }],
     evidence: [
@@ -99,26 +132,39 @@ test("supplying the artifact that resolves the chain raises the score and clears
     ],
   });
   const after = score({
-    sources: [{ id: "log", name: "worker.log", content: log }, { id: "inner", name: "inner.txt", content: inner }],
+    sources: [{ id: "log", name: "worker.log", content: log }, { id: "unrelated", name: "other.log", content: unrelated }],
     evidence: [
       spanOf("log", "ERROR settling batch", 0, "error-message"),
       spanOf("log", "System.InvalidOperationException", 30, "exception-type"),
       spanOf("log", "   at Outer.Settle()", 80, "stack-frame"),
       spanOf("log", "/src/Outer.cs", 140, "path"),
-      spanOf("inner", "System.FormatException", 0, "exception-type"),
-      spanOf("inner", "   at Inner.Parse()", 40, "stack-frame"),
-      spanOf("inner", "dotnet run", 80, "command"),
-      spanOf("inner", "inner.txt", 120, "path"),
+      spanOf("unrelated", "System.FormatException", 0, "exception-type"),
     ],
   });
   assert.ok(after.percent > before.percent);
   assert.equal(after.requirements.find((requirement) => requirement.id === "causal-chain")?.status, "present");
-  assert.equal(after.requirements.find((requirement) => requirement.id === "reproduction")?.status, "present");
+  assert.equal(after.requirements.find((requirement) => requirement.id === "reproduction")?.status, "absent");
   const delta = compareSufficiency(before, after);
   assert.equal(delta.delta, after.percent - before.percent);
   assert.ok(delta.resolved.includes("causal-chain"));
   assert.deepEqual(delta.regressed, []);
-  assert.deepEqual(delta.suppliedReferences, []);
+});
+
+test("v1 limitation characterization: an unrelated command receives reproduction credit", () => {
+  const report = score({
+    sources: [
+      { id: "failure", name: "failure.log", content: "ERROR settlement failed\n" },
+      { id: "unrelated", name: "maintenance.log", content: "Command: npm run clean\n" },
+    ],
+    evidence: [
+      spanOf("failure", "ERROR settlement failed", 0, "error-message"),
+      spanOf("unrelated", "npm run clean", 0, "command"),
+    ],
+  });
+  const reproduction = report.requirements.find((requirement) => requirement.id === "reproduction");
+  assert.equal(reproduction?.status, "present");
+  assert.equal(reproduction?.observed, 1);
+  assert.equal(reproduction?.satisfiedBy.length, 1);
 });
 
 test("references are only counted when they name an actual file", () => {
@@ -130,9 +176,9 @@ test("references are only counted when they name an actual file", () => {
   assert.match(report.requirements.find((requirement) => requirement.id === "implicated-source")?.finding ?? "", /no source file is named/);
 });
 
-test("a supplied file is recognized by basename regardless of directory spelling", () => {
+test("v1 limitation characterization: a same-basename file falsely proves source coverage", () => {
   const report = score({
-    sources: [{ id: "code", name: "C:\\work\\src\\RateTable.cs", content: "class RateTable {}\n" }],
+    sources: [{ id: "code", name: "C:\\work\\unrelated\\RateTable.cs", content: "class UnrelatedRateTable {}\n" }],
     evidence: [spanOf("code", "/src/Payments/RateTable.cs", 0, "path")],
   });
   assert.deepEqual(report.namedButAbsent, []);
