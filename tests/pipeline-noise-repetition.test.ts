@@ -93,8 +93,8 @@ test("Noise projects repetition, success and boilerplate from one canonical ledg
   assert.equal(result.compression.tokenChange.delta, result.compression.tokenizer.after.count - result.compression.tokenizer.before.count);
   assert.equal(result.compression.outcome, "reduced");
   assert.equal(result.reducedTextHash, result.canonicalPreparationBinding.preparedTextHash);
-  assert.equal(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-01")?.outcome, "not-evaluated");
-  assert.deepEqual(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-01")?.reasonCodes, ["deferred-s3b"]);
+  assert.equal(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-01")?.outcome, "not-detected");
+  assert.deepEqual(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-01")?.reasonCodes, ["no-source-match"]);
   assert.equal(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-02")?.outcome, "not-evaluated");
   assert.deepEqual(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-02")?.reasonCodes, ["deferred-s3c"]);
   assert.equal(result.cqEvaluations.find(({ detectorId }) => detectorId === "CQ-04")?.outcome, "detected");

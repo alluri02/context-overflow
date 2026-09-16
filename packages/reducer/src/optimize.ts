@@ -59,6 +59,7 @@ function makeEvaluation(
   outcome: CqEvaluation["outcome"],
   reasonCodes: string[],
   appliedTransformationIds: string[] = [],
+  observedFactReferences: string[] = [],
 ): CqEvaluation {
   return CqEvaluationSchema.parse({
     detectorId,
@@ -67,7 +68,7 @@ function makeEvaluation(
     outcome,
     reasonCodes,
     findingIds: [],
-    observedFactReferences: [],
+    observedFactReferences,
     appliedTransformationIds,
   });
 }
@@ -81,8 +82,37 @@ function makeEvaluations(
   const cq05 = reductions.filter((record) => operationCategory(record.operation) === "CQ-05");
   const unsafeRepetitions = (analysis.projection?.repetition.candidates ?? [])
     .filter((candidate) => !candidate.foldable);
+  const sourceMatches = analysis.projection?.sourceMatches;
+  const exactMatches = sourceMatches?.exactContentMatches ?? [];
+  const coverageTruncated = sourceMatches?.coverage?.truncated ?? false;
+  const exactCoverageTruncated = sourceMatches?.exactContentCoverage?.truncated ?? false;
+  const cq01Outcome = sourceMatches === undefined || sourceMatches.unavailable
+    ? "insufficient-evidence"
+    : exactMatches.length > 0
+      ? "detected"
+      : sourceMatches.status === "ambiguous" || coverageTruncated
+        ? "insufficient-evidence"
+        : sourceMatches.status === "unique"
+          ? "detected"
+          : "not-detected";
+  const cq01Reasons = sourceMatches === undefined || sourceMatches.unavailable
+    ? ["source-match-unavailable"]
+    : exactMatches.length > 0
+      ? ["exact-content-match", ...(exactCoverageTruncated ? ["exact-content-coverage-truncated"] : []), ...(coverageTruncated ? ["coverage-truncated"] : [])]
+      : sourceMatches.status === "ambiguous"
+        ? ["ambiguous-source-association", ...(coverageTruncated ? ["coverage-truncated"] : [])]
+        : sourceMatches.status === "unique"
+          ? ["name-only-source-association", ...(coverageTruncated ? ["coverage-truncated"] : [])]
+          : ["no-source-match", ...(coverageTruncated ? ["coverage-truncated"] : [])];
+  const cq01Facts = sourceMatches === undefined
+    ? []
+    : [
+        ...sourceMatches.matches.map(({ evidenceId }) => evidenceId),
+        ...sourceMatches.unmatchedEvidenceIds,
+        ...sourceMatches.exactContentMatches.map(({ sourceId }) => sourceId),
+      ];
   return [
-    makeEvaluation("CQ-01", "noise", "not-evaluated", ["deferred-s3b"]),
+    makeEvaluation("CQ-01", "noise", cq01Outcome, cq01Reasons, [], cq01Facts),
     makeEvaluation("CQ-02", "noise", "not-evaluated", ["deferred-s3c"]),
     makeEvaluation(
       "CQ-04",

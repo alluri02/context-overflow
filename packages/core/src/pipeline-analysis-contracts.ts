@@ -100,7 +100,18 @@ export const OriginalSourceMatchesSchema = z.strictObject({
   matches: z.array(OriginalSourceMatchSchema).max(64),
   unmatchedEvidenceIds: z.array(EvidenceIdSchema).max(64),
   exactContentMatches: z.array(OriginalExactSourceMatchSchema).max(32),
-  unavailable: z.literal(false),
+  coverage: z.strictObject({
+    totalPathEvidence: z.number().int().nonnegative(),
+    observedPathEvidence: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+  }).default({ totalPathEvidence: 0, observedPathEvidence: 0, truncated: false }),
+  exactContentCoverage: z.strictObject({
+    totalExactContentMatches: z.number().int().nonnegative(),
+    observedExactContentMatches: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+  }).default({ totalExactContentMatches: 0, observedExactContentMatches: 0, truncated: false }),
+  unavailable: z.boolean().default(false),
+  unavailableReason: DescriptionSchema.nullable().default(null),
 });
 export type OriginalSourceMatches = z.infer<typeof OriginalSourceMatchesSchema>;
 

@@ -134,7 +134,10 @@ export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAn
       matches: sourceMatches.matches.map((match) => ({ ...match, association: "name-only" as const })),
       unmatchedEvidenceIds: sourceMatches.unmatchedEvidenceIds,
       exactContentMatches: sourceMatches.exactContentMatches.map((match) => ({ ...match, association: "exact-content" as const })),
+      coverage: sourceMatches.coverage,
+      exactContentCoverage: sourceMatches.exactContentCoverage,
       unavailable: false as const,
+      unavailableReason: null,
     },
     repetition: deriveRepetitionCandidates(
       intake.sources.map(({ artifact }) => ({ id: artifact.id, content: artifact.content })),
