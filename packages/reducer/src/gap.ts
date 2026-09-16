@@ -1,8 +1,10 @@
 import {
   CqEvaluationSchema,
+  EvidenceContractSchema,
   FindingSchema,
   NoiseResultSchema,
   type CqEvaluation,
+  type EvidenceContract,
   type Finding,
   type NoiseResult,
   type OriginalAnalysis,
@@ -11,12 +13,13 @@ import {
 export interface GapInput {
   readonly originalAnalysis: OriginalAnalysis;
   readonly noise: NoiseResult;
+  readonly evidenceContract?: EvidenceContract | null;
 }
 
 export interface GapResult {
   readonly noise: NoiseResult;
   readonly observations: readonly GapSourceObservation[];
-  readonly gapEvaluations: readonly [CqEvaluation];
+  readonly gapEvaluations: readonly [CqEvaluation, CqEvaluation];
   readonly gapFindings: readonly Finding[];
 }
 
@@ -26,6 +29,7 @@ export interface GapSourceObservation {
   readonly deliveredView: "available";
   readonly parserCoverage: "supported" | "partial" | "unknown";
   readonly taskSufficiency: "available" | "unavailable";
+  readonly evidenceOrigin: "original-capture" | "file-supplied" | "capture-repaired";
 }
 
 function sourceCitations(analysis: OriginalAnalysis, sourceId: string) {
@@ -40,6 +44,19 @@ function sourceFactReferences(
     source.sourceId,
     ...(diagnostics?.failures.flatMap((failure) => [failure.failureId, ...failure.evidenceIds]) ?? []),
   ];
+}
+
+function sourceEvidenceOrigin(
+  analysis: OriginalAnalysis,
+  sourceId: string,
+  status: "complete" | "truncated" | "unknown",
+): GapSourceObservation["evidenceOrigin"] {
+  const matches = analysis.projection?.sourceMatches;
+  if (matches?.exactContentMatches.some((match) => match.sourceId === sourceId)
+    || matches?.matches.some((match) => match.sourceIds.includes(sourceId))) {
+    return "file-supplied";
+  }
+  return status === "complete" ? "original-capture" : "capture-repaired";
 }
 
 function evaluateSource(
@@ -111,6 +128,219 @@ function evaluateSource(
   };
 }
 
+interface GapObligation {
+  readonly requirementId: string;
+  readonly applicability: "always" | "when-referenced" | "when-assertion-values-declared" | "optional";
+  readonly failureScope: "workflow" | "source" | "failure";
+  readonly sourceScope: "any-source" | "named-source" | "source-range";
+  readonly description: string;
+}
+
+function defaultObligations(analysis: OriginalAnalysis): readonly GapObligation[] {
+  const requirements = analysis.routing === "ci-failure"
+    ? [
+        {
+          requirementId: "failure-signal",
+          applicability: "always" as const,
+          failureScope: "failure" as const,
+          sourceScope: "any-source" as const,
+          description: "The captured CI failure signal.",
+        },
+        {
+          requirementId: "assertion-values",
+          applicability: "when-assertion-values-declared" as const,
+          failureScope: "failure" as const,
+          sourceScope: "named-source" as const,
+          description: "Expected and received values for each declared assertion.",
+        },
+      ]
+    : [
+        {
+          requirementId: "failure-signal",
+          applicability: "always" as const,
+          failureScope: "failure" as const,
+          sourceScope: "any-source" as const,
+          description: "The captured product or runtime failure signal.",
+        },
+        {
+          requirementId: "causal-chain",
+          applicability: "always" as const,
+          failureScope: "failure" as const,
+          sourceScope: "named-source" as const,
+          description: "The nested cause or causal chain for each failure.",
+        },
+        {
+          requirementId: "implicated-source",
+          applicability: "when-referenced" as const,
+          failureScope: "failure" as const,
+          sourceScope: "named-source" as const,
+          description: "The source artifact named by each failure.",
+        },
+      ];
+  return requirements;
+}
+
+function obligationKind(obligation: GapObligation): "assertion" | "cause" | "source" | "signal" | "command" | "other" {
+  const value = `${obligation.requirementId} ${obligation.description}`.toLowerCase();
+  if (/assert|expected|received|actual|want|got/.test(value)) return "assertion";
+  if (/cause|causal|inner|nested|root/.test(value)) return "cause";
+  if (/source|file|artifact|implicated/.test(value)) return "source";
+  if (/command|reproduc|invocation/.test(value)) return "command";
+  if (/failure|signal|diagnostic|test/.test(value)) return "signal";
+  return "other";
+}
+
+function relevantFailures(
+  analysis: OriginalAnalysis,
+  obligation: GapObligation,
+): NonNullable<OriginalAnalysis["projection"]>["diagnostics"]["sources"][number]["failures"] {
+  const sources = analysis.projection?.diagnostics.sources ?? [];
+  if (obligation.failureScope === "workflow") return sources.flatMap(({ failures }) => failures);
+  if (obligation.failureScope === "source") return sources.flatMap(({ failures }) => failures);
+  return sources.flatMap(({ failures }) => failures);
+}
+
+function failureCitations(
+  analysis: OriginalAnalysis,
+  failureId: string,
+): NonNullable<OriginalAnalysis["projection"]>["diagnostics"]["sources"][number]["failures"][number]["citations"] {
+  const sources = analysis.projection?.diagnostics.sources ?? [];
+  return sources.flatMap(({ failures }) => failures)
+    .find((failure) => failure.failureId === failureId)?.citations ?? [];
+}
+
+function sourceHasNamedArtifact(
+  analysis: OriginalAnalysis,
+  failure: NonNullable<OriginalAnalysis["projection"]>["diagnostics"]["sources"][number]["failures"][number],
+): boolean {
+  const sourceMatches = analysis.projection?.sourceMatches;
+  const evidence = analysis.projection?.evidence ?? [];
+  if (sourceMatches === undefined) return false;
+  const failureEvidence = new Set(failure.evidenceIds);
+  return sourceMatches.matches.some((match) =>
+    match.sourceIds.length > 0 && (
+      failureEvidence.has(match.evidenceId)
+      || (() => {
+        const pathEvidence = evidence.find((candidate) => candidate.id === match.evidenceId);
+        return pathEvidence?.category === "path"
+          && failure.citations.some((citation) =>
+            citation.artifactId === pathEvidence.sourceId
+            && citation.range.utf16.start < pathEvidence.range.utf16.end
+            && pathEvidence.range.utf16.start < citation.range.utf16.end);
+      })()
+    ));
+}
+
+function isApplicable(obligation: GapObligation, failures: ReturnType<typeof relevantFailures>): boolean {
+  if (obligation.applicability === "optional") return false;
+  if (obligation.applicability === "when-assertion-values-declared") {
+    return failures.some((failure) => failure.assertions.length > 0
+      || failure.messages.some((message) => /expected|received|actual|assertion|want|got/i.test(message)));
+  }
+  if (obligation.applicability === "when-referenced") {
+    return failures.some((failure) => failure.citations.length > 0);
+  }
+  return true;
+}
+
+function satisfied(
+  analysis: OriginalAnalysis,
+  obligation: GapObligation,
+  failure: NonNullable<OriginalAnalysis["projection"]>["diagnostics"]["sources"][number]["failures"][number] | undefined,
+): { status: "present" | "partial" | "absent"; referenceIds: string[] } {
+  const kind = obligationKind(obligation);
+  const candidates = failure === undefined ? relevantFailures(analysis, obligation) : [failure];
+  const referenceIds = candidates.flatMap((candidate) => [candidate.failureId, ...candidate.evidenceIds]);
+  if (kind === "assertion") {
+    const complete = candidates.some((candidate) => candidate.assertions.some(({ expected, actual }) => expected.length > 0 && actual.length > 0));
+    const partial = candidates.some((candidate) => candidate.messages.some((message) => /expected|received|actual|assertion|want|got/i.test(message)));
+    return { status: complete ? "present" : partial ? "partial" : "absent", referenceIds };
+  }
+  if (kind === "cause") {
+    const present = candidates.some((candidate) => candidate.nestedCauses.length > 0);
+    const declared = candidates.some((candidate) => candidate.messages.some((message) => /caused by|inner|nested|root cause/i.test(message)));
+    return { status: present ? "present" : declared ? "partial" : "absent", referenceIds };
+  }
+  if (kind === "source") {
+    const present = candidates.some((candidate) => sourceHasNamedArtifact(analysis, candidate));
+    return { status: present ? "present" : "absent", referenceIds };
+  }
+  if (kind === "signal") {
+    const present = candidates.some((candidate) => candidate.messages.length > 0 || candidate.exceptionTypes.length > 0);
+    return { status: present ? "present" : "absent", referenceIds };
+  }
+  if (kind === "command") {
+    const present = (analysis.projection?.diagnostics.sources ?? []).some((source) => source.command !== null);
+    return { status: present ? "present" : "absent", referenceIds };
+  }
+  return { status: candidates.length > 0 ? "present" : "absent", referenceIds };
+}
+
+function evaluateMissingEvidence(
+  analysis: OriginalAnalysis,
+  obligations: readonly GapObligation[],
+): { evaluation: CqEvaluation; findings: Finding[] } {
+  const findings: Finding[] = [];
+  const references: string[] = [];
+  for (const obligation of obligations) {
+    const failures = relevantFailures(analysis, obligation);
+    if (!isApplicable(obligation, failures)) continue;
+    const candidates = obligation.failureScope === "failure" && failures.length > 0 ? failures : [undefined];
+    for (const failure of candidates) {
+      const result = satisfied(analysis, obligation, failure);
+      references.push(...result.referenceIds);
+      if (result.status === "present") continue;
+      const citations = failure === undefined
+        ? analysis.citations.slice(0, 8)
+        : failureCitations(analysis, failure.failureId).slice(0, 8);
+      if (citations.length === 0) continue;
+      const scope = failure === undefined ? "the captured workflow" : failure.failureId;
+      const sourceId = failure?.sourceId ?? citations[0]?.artifactId;
+      findings.push(FindingSchema.parse({
+        findingId: `gap-cq06-${obligation.requirementId}-${(failure?.failureId ?? "workflow").replace(/[^A-Za-z0-9._-]/g, "-")}`,
+        detectorId: "CQ-06",
+        category: "gap",
+        authority: "deterministic",
+        requirementId: obligation.requirementId,
+        factKind: null,
+        failure: failure === undefined || sourceId === undefined ? null : { failureId: failure.failureId, sourceId },
+        citations,
+        evidenceCoverage: result.status === "partial" ? "partial" : "absent",
+        suggestedNextEvidence: [
+          result.status === "partial"
+            ? `Provide the remaining ${obligation.description.toLowerCase()} for ${scope}.`
+            : `Provide ${obligation.description.toLowerCase()} for ${scope}.`,
+        ],
+      }));
+    }
+
+  }
+  const outcome = findings.length > 0 ? "detected" : "not-detected";
+  return {
+    evaluation: CqEvaluationSchema.parse({
+      detectorId: "CQ-06",
+      detectorVersion: "gap-v1",
+      category: "gap",
+      outcome,
+      reasonCodes: findings.length > 0 ? ["workflow-obligation-missing"] : ["workflow-obligations-present"],
+      findingIds: findings.map(({ findingId }) => findingId),
+      observedFactReferences: [...new Set(references)],
+      appliedTransformationIds: [],
+    }),
+    findings,
+  };
+}
+
+function obligationsFor(
+  analysis: OriginalAnalysis,
+  evidenceContract: EvidenceContract | null | undefined,
+): readonly GapObligation[] {
+  if (evidenceContract === undefined || evidenceContract === null) {
+    return defaultObligations(analysis);
+  }
+  return EvidenceContractSchema.parse(evidenceContract).requirements;
+}
+
 export function evaluateGap(input: GapInput): GapResult {
   const before = input.noise;
   NoiseResultSchema.parse(input.noise);
@@ -119,6 +349,7 @@ export function evaluateGap(input: GapInput): GapResult {
   const completeness = analysis.projection?.completeness;
 
   if (completeness === undefined || completeness.sources.length === 0) {
+    const cq06 = evaluateMissingEvidence(analysis, obligationsFor(analysis, input.evidenceContract));
     return {
       noise,
       observations: [],
@@ -131,8 +362,8 @@ export function evaluateGap(input: GapInput): GapResult {
         findingIds: [],
         observedFactReferences: [],
         appliedTransformationIds: [],
-      })],
-      gapFindings: [],
+      }), cq06.evaluation],
+      gapFindings: cq06.findings,
     };
   }
 
@@ -151,6 +382,7 @@ export function evaluateGap(input: GapInput): GapResult {
             ? "partial"
             : "unknown",
       taskSufficiency: analysis.projection?.missingFacts.status === "available" ? "available" : "unavailable",
+      evidenceOrigin: sourceEvidenceOrigin(analysis, source.sourceId, source.status),
     };
   });
   const outcome = observations.some(({ outcome }) => outcome === "detected")
@@ -161,6 +393,7 @@ export function evaluateGap(input: GapInput): GapResult {
   const findings = observations.flatMap(({ finding }) => finding === undefined ? [] : [finding]);
   const reasonCodes = [...new Set(observations.flatMap(({ reasonCodes: codes }) => codes))];
   const observedFactReferences = [...new Set(observations.flatMap(({ references }) => references))];
+  const cq06 = evaluateMissingEvidence(analysis, obligationsFor(analysis, input.evidenceContract));
   const result: GapResult = {
     noise,
     observations: sourceObservations,
@@ -173,8 +406,8 @@ export function evaluateGap(input: GapInput): GapResult {
       findingIds: findings.map(({ findingId }) => findingId),
       observedFactReferences,
       appliedTransformationIds: [],
-    })],
-    gapFindings: findings,
+    }), cq06.evaluation],
+    gapFindings: [...findings, ...cq06.findings],
   };
 
   if (result.noise !== before
