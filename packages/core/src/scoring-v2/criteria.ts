@@ -10,7 +10,7 @@ import {
   ScoringV2Error,
   hashScoringSpec,
 } from "./contracts.js";
-import type { CriterionAssessment, CriterionValuePermille } from "./contracts.js";
+import type { CriterionAssessment, CriterionId, CriterionValuePermille } from "./contracts.js";
 
 export const ChecklistItemSchema = z.strictObject({
   id: IdentifierSchema,
@@ -47,14 +47,26 @@ export const CriterionRubricSchema = z.strictObject({
     if (required.size !== level.requires.length || level.requires.some((id) => !itemIds.includes(id))) {
       context.addIssue({ code: "custom", path: ["levels", index, "requires"], message: "Level requirements must be unique known checklist IDs." });
     }
-    if ([...prior].some((id) => !required.has(id))) {
-      context.addIssue({ code: "custom", path: ["levels", index, "requires"], message: "Higher levels must retain every lower-level requirement." });
+    if ([...prior].some((id) => !required.has(id))
+      || (rubric.applicability !== "not-applicable" && required.size <= prior.size)) {
+      context.addIssue({ code: "custom", path: ["levels", index, "requires"], message: "Each higher level must be a strict superset of the lower level." });
     }
     prior = required;
   });
+  const applicable = rubric.items.filter((item) => item.applicability !== "not-applicable");
+  if (rubric.applicability !== "not-applicable" && applicable.length === 0) {
+    context.addIssue({ code: "custom", path: ["items"], message: "Applicable criteria require at least one applicable checklist item." });
+  }
+  if (rubric.applicability !== "not-applicable" && (rubric.levels[0]?.requires.length ?? 0) === 0) {
+    context.addIssue({ code: "custom", path: ["levels", 0, "requires"], message: "The first scored level cannot be empty." });
+  }
+  if (rubric.applicability === "required" && !rubric.items.some((item) => item.applicability === "required")) {
+    context.addIssue({ code: "custom", path: ["items"], message: "A required criterion needs at least one required checklist item." });
+  }
   if (rubric.applicability === "not-applicable"
-    && rubric.items.some((item) => item.applicability !== "not-applicable")) {
-    context.addIssue({ code: "custom", path: ["items"], message: "A not-applicable criterion cannot contain applicable items." });
+    && (rubric.items.some((item) => item.applicability !== "not-applicable")
+      || rubric.levels.some((level) => level.requires.length > 0))) {
+    context.addIssue({ code: "custom", path: ["items"], message: "A not-applicable criterion cannot contain applicable or scoring requirements." });
   }
 });
 export type CriterionRubric = z.infer<typeof CriterionRubricSchema>;
@@ -176,13 +188,7 @@ export const FrozenSemanticAssessmentRequestSchema = z.strictObject({
     itemId: IdentifierSchema,
   })),
 }).superRefine((request, context) => {
-  const expected = hashScoringSpec({
-    version: request.version,
-    modelHash: request.modelHash,
-    promptHash: request.promptHash,
-    inputHash: request.inputHash,
-    configHash: request.configHash,
-  });
+  const expected = semanticAssessmentCacheKey(request);
   if (request.cacheKey !== expected) {
     context.addIssue({ code: "custom", path: ["cacheKey"], message: "Cache key must bind the full model, prompt, input, and configuration hashes." });
   }
@@ -215,8 +221,24 @@ export function semanticAssessmentCacheKey(input: {
   promptHash: string;
   inputHash: string;
   configHash: string;
+  allowedEvidenceIds: readonly string[];
+  requestedItems: readonly { criterion: CriterionId; itemId: string }[];
 }): string {
-  return hashScoringSpec({ version: "frozen-semantic-assessor-v2", ...input });
+  return hashScoringSpec({
+    version: "frozen-semantic-assessor-v2",
+    modelHash: input.modelHash,
+    promptHash: input.promptHash,
+    inputHash: input.inputHash,
+    configHash: input.configHash,
+    allowedEvidenceIds: [...input.allowedEvidenceIds].sort(),
+    requestedItems: [...input.requestedItems]
+      .map((item) => ({ criterion: item.criterion, itemId: item.itemId }))
+      .sort((left, right) => {
+        const leftKey = `${left.criterion}:${left.itemId}`;
+        const rightKey = `${right.criterion}:${right.itemId}`;
+        return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+      }),
+  });
 }
 
 function unknownSemanticResult(request: FrozenSemanticAssessmentRequest, reason: string): FrozenSemanticAssessmentResult {
@@ -231,6 +253,36 @@ function unknownSemanticResult(request: FrozenSemanticAssessmentRequest, reason:
   };
 }
 
+function deepFreeze<T>(value: T): Readonly<T> {
+  if (value !== null && typeof value === "object") {
+    for (const entry of Object.values(value as Record<string, unknown>)) {
+      deepFreeze(entry);
+    }
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function validSemanticResult(
+  request: FrozenSemanticAssessmentRequest,
+  input: unknown,
+): FrozenSemanticAssessmentResult | null {
+  const parsed = FrozenSemanticAssessmentResultSchema.safeParse(input);
+  if (!parsed.success || parsed.data.cacheKey !== request.cacheKey
+    || parsed.data.observations.length !== request.requestedItems.length) {
+    return null;
+  }
+  const allowed = new Set(request.allowedEvidenceIds);
+  const requested = new Set(request.requestedItems.map((item) => `${item.criterion}:${item.itemId}`));
+  const actual = parsed.data.observations.map((observation) => `${observation.criterion}:${observation.itemId}`);
+  if (new Set(actual).size !== actual.length || actual.some((item) => !requested.has(item))
+    || parsed.data.observations.some((observation) =>
+      observation.evidenceIds.some((evidenceId) => !allowed.has(evidenceId)))) {
+    return null;
+  }
+  return parsed.data;
+}
+
 export async function runFrozenSemanticAssessor(input: {
   assessor: FrozenSemanticAssessor;
   cache: FrozenSemanticAssessmentCache;
@@ -239,21 +291,13 @@ export async function runFrozenSemanticAssessor(input: {
   const request = FrozenSemanticAssessmentRequestSchema.parse(input.request);
   const cached = input.cache.get(request.cacheKey);
   if (cached !== undefined) {
-    const parsed = FrozenSemanticAssessmentResultSchema.safeParse(cached);
-    if (parsed.success && parsed.data.cacheKey === request.cacheKey) {
-      return parsed.data;
-    }
+    const valid = validSemanticResult(request, cached);
+    if (valid !== null) return valid;
   }
   try {
-    const result = FrozenSemanticAssessmentResultSchema.parse(await input.assessor.assess(Object.freeze(request)));
-    const allowed = new Set(request.allowedEvidenceIds);
-    const requested = new Set(request.requestedItems.map((item) => `${item.criterion}:${item.itemId}`));
-    if (result.cacheKey !== request.cacheKey
-      || result.observations.length !== request.requestedItems.length
-      || new Set(result.observations.map((observation) => `${observation.criterion}:${observation.itemId}`)).size !== result.observations.length
-      || result.observations.some((observation) =>
-        !requested.has(`${observation.criterion}:${observation.itemId}`)
-        || observation.evidenceIds.some((evidenceId) => !allowed.has(evidenceId)))) {
+    const frozenRequest = deepFreeze(structuredClone(request));
+    const result = validSemanticResult(request, await input.assessor.assess(frozenRequest));
+    if (result === null) {
       return unknownSemanticResult(request, "Semantic assessment failed strict evidence-ID or cache-key validation.");
     }
     input.cache.set(request.cacheKey, result);

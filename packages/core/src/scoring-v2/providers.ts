@@ -8,30 +8,33 @@ import {
   ReadinessSchema,
 } from "../contracts.js";
 import type { Artifact, ArtifactType, ContextWarning, EvidenceSpan, Intent } from "../contracts.js";
-import { DescriptionSchema, HashSchema, IdentifierSchema, hashText } from "../source.js";
+import { DescriptionSchema, HashSchema, IdentifierSchema, hashText, sliceSource } from "../source.js";
 import {
   CriterionIdSchema,
   RequestedActionV2Schema,
+  SCORING_V2_LIMITS,
   ScoringPhaseSchema,
   ScoringProfileSchema,
   hashScoringSpec,
 } from "./contracts.js";
 import type {
   CriterionAssessment,
+  CapSignals,
   CriterionId,
   EvidenceProvenance,
+  HardGateSignals,
   ScoringProfile,
   SufficiencyV2Report,
 } from "./contracts.js";
 import { CriterionRubricSchema, assessCriterion } from "./criteria.js";
 import type { ChecklistObservation, CriterionRubric } from "./criteria.js";
-import type { CapSignals, HardGateSignals } from "./gates.js";
 import { getScoringProfile } from "./profiles.js";
 import { scoreEvidenceSufficiencyV2 } from "./score.js";
 
 export const PROFILE_PROVIDER_VERSION = "artifact-family-feature-providers-v2.0.0";
 export const PROFILE_RUBRIC_VERSION = "developer-workflow-profile-rubrics-v2.0.0";
 export const TRUSTED_FEATURE_PRODUCER = "context-overflow-pipeline-v2" as const;
+const MAX_CRITERION_CITATIONS = SCORING_V2_LIMITS.maxCriterionCitations;
 
 export interface ProfileProviderSpec {
   readonly profile: ScoringProfile;
@@ -125,7 +128,7 @@ export const TrustedFeatureFactSchema = z.strictObject({
   level: z.number().int().min(1).max(4),
   state: z.enum(["present", "missing", "unknown", "contradicted"]),
   authority: z.enum(["pipeline-observed", "validated-attestation", "declared-task"]),
-  evidenceIds: z.array(EvidenceIdSchema),
+  evidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations),
   finding: DescriptionSchema,
 });
 export type TrustedFeatureFact = z.infer<typeof TrustedFeatureFactSchema>;
@@ -152,8 +155,8 @@ const TargetDescriptorSchema = z.strictObject({
   repository: DescriptionSchema.nullable(),
   revision: DescriptionSchema.nullable(),
   runId: DescriptionSchema.nullable(),
-  artifactIds: z.array(IdentifierSchema),
-  authoritativePaths: z.array(DescriptionSchema),
+  artifactIds: z.array(IdentifierSchema).max(SCORING_V2_LIMITS.maxSources),
+  authoritativePaths: z.array(DescriptionSchema).max(SCORING_V2_LIMITS.maxSources * 2),
 });
 
 const TrustedFeatureSnapshotBodySchema = z.strictObject({
@@ -171,7 +174,7 @@ const TrustedFeatureSnapshotBodySchema = z.strictObject({
   validation: z.strictObject({
     status: z.enum(["not-run", "passed", "failed", "unknown"]),
     boundTargetHash: HashSchema.nullable(),
-    resultEvidenceIds: z.array(EvidenceIdSchema),
+    resultEvidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations),
     negativeTests: z.boolean(),
   }),
   security: z.strictObject({
@@ -179,8 +182,8 @@ const TrustedFeatureSnapshotBodySchema = z.strictObject({
     sourceTrust: z.array(z.strictObject({
       artifactId: IdentifierSchema,
       trust: z.enum(["trusted-primary", "trusted-derived", "untrusted"]),
-    })),
-    findings: z.array(SecurityFindingSchema),
+    })).max(SCORING_V2_LIMITS.maxSources),
+    findings: z.array(SecurityFindingSchema).max(64),
     permissionAnalysis: z.boolean(),
     negativeTests: z.boolean(),
   }),
@@ -207,7 +210,7 @@ const TrustedFeatureSnapshotBodySchema = z.strictObject({
     lineageId: HashSchema,
     parentSnapshotHash: HashSchema.nullable(),
   }),
-  facts: z.array(TrustedFeatureFactSchema),
+  facts: z.array(TrustedFeatureFactSchema).max(SCORING_V2_LIMITS.maxFacts),
 });
 
 export const TrustedFeatureSnapshotSchema = TrustedFeatureSnapshotBodySchema.extend({
@@ -221,6 +224,17 @@ export const TrustedFeatureSnapshotSchema = TrustedFeatureSnapshotBodySchema.ext
   if (new Set(facts).size !== facts.length) {
     context.addIssue({ code: "custom", path: ["facts"], message: "Each criterion level may have at most one normalized fact." });
   }
+  snapshot.facts.forEach((fact, index) => {
+    if (fact.authority === "declared-task" && fact.criterion !== "I") {
+      context.addIssue({ code: "custom", path: ["facts", index, "authority"], message: "Declared task text may only establish intent and answerability." });
+    }
+    if (fact.authority === "pipeline-observed" && (fact.criterion === "P" || fact.criterion === "V" || fact.criterion === "T")) {
+      context.addIssue({ code: "custom", path: ["facts", index, "authority"], message: "Provenance, validation, and trust require validated attestations or dedicated pipeline fields." });
+    }
+    if (fact.authority === "validated-attestation" && fact.evidenceIds.length === 0) {
+      context.addIssue({ code: "custom", path: ["facts", index, "evidenceIds"], message: "Validated attestations require evidence IDs." });
+    }
+  });
 });
 export type TrustedFeatureSnapshot = z.infer<typeof TrustedFeatureSnapshotSchema>;
 
@@ -242,12 +256,122 @@ export function createTrustedFeatureSnapshot(input: TrustedFeatureSnapshotInput)
   return TrustedFeatureSnapshotSchema.parse({ ...body, snapshotHash: hashScoringSpec(body) });
 }
 
+export interface PipelineFeatureSnapshotInput {
+  readonly request: string | null;
+  readonly intent: Intent | null;
+  readonly intentStatus: "inferred" | "explicit" | "ambiguous" | "unknown";
+  readonly sources: readonly Artifact[];
+  readonly integrity: "validated" | "unvalidated" | "failed";
+  readonly readiness: z.infer<typeof ReadinessSchema>;
+  readonly requestedAction: z.infer<typeof RequestedActionV2Schema>;
+  readonly explicitlyAuthorized?: boolean;
+  readonly explicitProfile?: ScoringProfile | null;
+  readonly parentSnapshotHash?: string | null;
+  readonly target?: z.input<typeof TargetDescriptorSchema>;
+  readonly validation?: z.input<typeof TrustedFeatureSnapshotInputSchema.shape.validation>;
+  readonly security?: z.input<typeof TrustedFeatureSnapshotInputSchema.shape.security>;
+  readonly continuity?: z.input<typeof TrustedFeatureSnapshotInputSchema.shape.continuity>;
+  readonly facts?: readonly TrustedFeatureFact[];
+}
+
+export function createPipelineFeatureSnapshot(input: PipelineFeatureSnapshotInput): TrustedFeatureSnapshot {
+  const lineageId = hashScoringSpec({
+    request: input.request,
+    intent: input.intent,
+    sources: input.sources.map((source) => ({ id: source.id, hash: source.hash })),
+  });
+  return createTrustedFeatureSnapshot({
+    task: {
+      request: input.request,
+      intent: input.intent,
+      intentStatus: input.intentStatus,
+      explicitProfile: input.explicitProfile ?? null,
+      audience: null,
+      scope: null,
+      successCriteria: [],
+    },
+    target: input.target ?? {
+      subject: null,
+      repository: null,
+      revision: null,
+      runId: null,
+      artifactIds: input.sources.map((source) => source.id),
+      authoritativePaths: [],
+    },
+    validation: input.validation ?? {
+      status: "unknown",
+      boundTargetHash: null,
+      resultEvidenceIds: [],
+      negativeTests: false,
+    },
+    security: input.security ?? {
+      scanCompleted: false,
+      sourceTrust: input.sources.map((source) => ({ artifactId: source.id, trust: "untrusted" as const })),
+      findings: [],
+      permissionAnalysis: false,
+      negativeTests: false,
+    },
+    continuity: input.continuity ?? {
+      repository: null,
+      ref: null,
+      worktree: null,
+      completed: [],
+      remaining: [],
+      changedFiles: [],
+      decisions: [],
+      blockers: [],
+      nextSafeAction: null,
+      owner: null,
+      approval: null,
+    },
+    integrity: input.integrity,
+    readiness: input.readiness,
+    action: {
+      requested: input.requestedAction,
+      explicitlyAuthorized: input.explicitlyAuthorized ?? false,
+    },
+    lineage: {
+      lineageId,
+      parentSnapshotHash: input.parentSnapshotHash ?? null,
+    },
+    facts: [...(input.facts ?? [])],
+  });
+}
+
 const ScoringProviderInputSchema = z.strictObject({
   phase: ScoringPhaseSchema,
   snapshot: TrustedFeatureSnapshotSchema,
-  sources: z.array(ArtifactSchema),
-  evidence: z.array(EvidenceSpanSchema),
-  warnings: z.array(ContextWarningSchema),
+  sources: z.array(ArtifactSchema).min(1).max(SCORING_V2_LIMITS.maxSources),
+  evidence: z.array(EvidenceSpanSchema).max(SCORING_V2_LIMITS.maxEvidence),
+  warnings: z.array(ContextWarningSchema).max(SCORING_V2_LIMITS.maxWarnings),
+}).superRefine((input, context) => {
+  const sourceIds = input.sources.map((source) => source.id);
+  if (new Set(sourceIds).size !== sourceIds.length) {
+    context.addIssue({ code: "custom", path: ["sources"], message: "Source IDs must be unique." });
+  }
+  const evidenceIds = input.evidence.map((span) => span.id);
+  if (new Set(evidenceIds).size !== evidenceIds.length) {
+    context.addIssue({ code: "custom", path: ["evidence"], message: "Evidence IDs must be unique; duplicate occurrences cannot increase coverage." });
+  }
+  const byId = new Map(input.sources.map((source) => [source.id, source]));
+  input.evidence.forEach((span, index) => {
+    const source = byId.get(span.artifactId);
+    if (source === undefined) {
+      context.addIssue({ code: "custom", path: ["evidence", index, "artifactId"], message: "Evidence must identify a supplied source." });
+      return;
+    }
+    try {
+      if (sliceSource(source.content, span.range) !== span.content) {
+        context.addIssue({ code: "custom", path: ["evidence", index, "content"], message: "Evidence content must match the exact source range." });
+      }
+    } catch (error) {
+      context.addIssue({
+        code: "custom",
+        path: ["evidence", index, "range"],
+        message: error instanceof Error ? error.message : "Evidence range is invalid.",
+      });
+    }
+  });
 });
 export type ScoringProviderInput = z.input<typeof ScoringProviderInputSchema>;
 
@@ -288,50 +412,87 @@ function targetIdentity(
   return target.subject !== null && (target.revision !== null || target.runId !== null) && artifactsOrExactPaths;
 }
 
-function profileFor(input: {
+export const ProfileSelectionV2Schema = z.strictObject({
+  profile: ScoringProfileSchema,
+  candidates: z.array(ScoringProfileSchema).min(1),
+  source: z.enum(["explicit-profile", "explicit-intent", "artifact-family", "default-explanation"]),
+  ambiguous: z.boolean(),
+});
+export type ProfileSelectionV2 = z.infer<typeof ProfileSelectionV2Schema>;
+
+export function selectScoringProfileV2Detailed(input: {
   explicitProfile: ScoringProfile | null;
   intent: Intent | null;
+  intentStatus: "inferred" | "explicit" | "ambiguous" | "unknown";
   request: string | null;
   sourceTypes: readonly ArtifactType[];
-}): ScoringProfile {
-  if (input.explicitProfile !== null) return input.explicitProfile;
-  if (input.intent === "review") return "source-diff-review";
-  if (input.intent === "implement") return "implementation-request";
-  if (input.intent === "explain") return "explanation";
-  if (input.intent === "summarize") {
-    return /\b(?:continue work|continuation|handoff|resume|remaining work|next safe action)\b/i.test(input.request ?? "")
-      ? "continue-work-handoff"
-      : "explanation";
+}): ProfileSelectionV2 {
+  if (input.explicitProfile !== null) {
+    return ProfileSelectionV2Schema.parse({
+      profile: input.explicitProfile,
+      candidates: [input.explicitProfile],
+      source: "explicit-profile",
+      ambiguous: false,
+    });
   }
-  if (input.sourceTypes.includes("test-output")) return "test-failure";
-  if (input.sourceTypes.includes("build-output")) return "build-ci-failure";
-  if (input.sourceTypes.includes("stack-trace")) return "runtime-exception";
-  if (/\b(?:incident|outage|service degradation|production)\b/i.test(input.request ?? "")) return "operational-incident";
-  return "runtime-exception";
+  if (input.intentStatus === "explicit") {
+    let profile: ScoringProfile;
+    if (input.intent === "review") profile = "source-diff-review";
+    else if (input.intent === "implement") profile = "implementation-request";
+    else if (input.intent === "explain") profile = "explanation";
+    else if (input.intent === "summarize") {
+      profile = /\b(?:continue work|continuation|handoff|resume|remaining work|next safe action)\b/i.test(input.request ?? "")
+        ? "continue-work-handoff"
+        : "explanation";
+    } else {
+      profile = input.sourceTypes.includes("test-output") ? "test-failure"
+        : input.sourceTypes.includes("build-output") ? "build-ci-failure"
+          : input.sourceTypes.includes("stack-trace") ? "runtime-exception"
+            : input.sourceTypes.includes("log") ? "operational-incident"
+              : "runtime-exception";
+    }
+    return ProfileSelectionV2Schema.parse({
+      profile,
+      candidates: [profile],
+      source: "explicit-intent",
+      ambiguous: false,
+    });
+  }
+  const candidates: ScoringProfile[] = [];
+  if (input.sourceTypes.includes("test-output")) candidates.push("test-failure");
+  if (input.sourceTypes.includes("build-output")) candidates.push("build-ci-failure");
+  if (input.sourceTypes.includes("stack-trace")) candidates.push("runtime-exception");
+  if (input.sourceTypes.includes("log")) candidates.push("operational-incident");
+  if (input.sourceTypes.includes("diff")) candidates.push("source-diff-review");
+  if (input.sourceTypes.includes("issue") || input.sourceTypes.includes("source")) candidates.push("implementation-request");
+  if (input.sourceTypes.includes("chat")
+    && /\b(?:continue work|continuation|handoff|resume|remaining work|next safe action)\b/i.test(input.request ?? "")) {
+    candidates.push("continue-work-handoff");
+  }
+  const distinct = [...new Set(candidates)];
+  const selected = distinct[0] ?? "explanation";
+  return ProfileSelectionV2Schema.parse({
+    profile: selected,
+    candidates: distinct.length === 0 ? [selected] : distinct,
+    source: distinct.length === 0 ? "default-explanation" : "artifact-family",
+    ambiguous: distinct.length > 1 || input.intentStatus === "ambiguous",
+  });
 }
 
 export function selectScoringProfileV2(input: {
   readonly explicitProfile: ScoringProfile | null;
   readonly intent: Intent | null;
+  readonly intentStatus: "inferred" | "explicit" | "ambiguous" | "unknown";
   readonly request: string | null;
   readonly sourceTypes: readonly ArtifactType[];
 }): ScoringProfile {
-  return profileFor(input);
+  return selectScoringProfileV2Detailed(input).profile;
 }
 
 function evidenceIds(evidence: readonly EvidenceSpan[], categories: readonly EvidenceSpan["category"][]): string[] {
   const selected = new Set(categories);
-  return [...new Set(evidence.filter((span) => selected.has(span.category)).map((span) => span.id))];
-}
-
-function inlineCauseChain(sources: readonly Artifact[]): boolean {
-  const marker = /--->|Caused by:|InnerException|The above exception was the direct cause of|During handling of the above exception|Suppressed:/i;
-  const exception = /[A-Za-z_$][A-Za-z0-9_.$]*(?:Error|Exception)\b/;
-  return sources.some((source) => {
-    const lines = source.content.split(/\r?\n/);
-    return lines.some((line, index) => marker.test(line)
-      && lines.slice(index, index + 4).some((candidate) => exception.test(candidate)));
-  });
+  return [...new Set(evidence.filter((span) => selected.has(span.category)).map((span) => span.id))]
+    .slice(0, MAX_CRITERION_CITATIONS);
 }
 
 function relatedCommand(evidence: readonly EvidenceSpan[], profile: ScoringProfile): EvidenceSpan[] {
@@ -384,7 +545,7 @@ function deriveSignals(
     || categories.has("code") || categories.has("diff");
   const direct = evidence.length > 0;
   const contrast = evidence.some((span) => /\b(?:expected|actual|known-good|known-bad|before|after)\b/i.test(span.content));
-  const decisive = inlineCauseChain(sources) || (categories.has("path") && categories.has("line-number"))
+  const decisive = (categories.has("path") && categories.has("line-number"))
     || (categories.has("diff") && categories.has("code"));
   const commandFlags = commands.some((command) => /(?:\s--?\w|\bseed\b)/i.test(command.content));
   const repeated = snapshot.validation.resultEvidenceIds.length > 0 && snapshot.validation.status !== "not-run";
@@ -418,7 +579,7 @@ function deriveSignals(
       snapshot.target.revision !== null || snapshot.target.runId !== null,
       snapshot.integrity === "validated",
     ],
-    R: [commands.length > 0, commandFlags, contrast, repeated],
+    R: [null, commandFlags, contrast, repeated],
     C: [structural, sourceOrDiff, null, identity],
     E: [snapshot.target.subject !== null || versionOrEnvironment, null, timestamp, null],
     V: [
@@ -459,25 +620,33 @@ function deriveSignals(
     I: [],
     D: evidenceIds(evidence, ["error-message", "exception-type", "failing-test", "diff", "code"]),
     P: evidenceIds(evidence, ["path", "identifier", "version", "timestamp"]),
-    R: commands.map((command) => command.id),
+    R: commands.slice(0, MAX_CRITERION_CITATIONS).map((command) => command.id),
     C: evidenceIds(evidence, ["path", "line-number", "stack-frame", "code", "diff"]),
     E: evidenceIds(evidence, ["timestamp", "version"]),
-    V: [...snapshot.validation.resultEvidenceIds],
-    N: [...new Set(evidence.map((span) => span.id))],
-    T: [...new Set(snapshot.security.findings.flatMap((finding) => finding.evidenceIds))],
+    V: [...snapshot.validation.resultEvidenceIds].slice(0, MAX_CRITERION_CITATIONS),
+    N: [...new Set(evidence.map((span) => span.id))].slice(0, MAX_CRITERION_CITATIONS),
+    T: [...new Set(snapshot.security.findings.flatMap((finding) => finding.evidenceIds))].slice(0, MAX_CRITERION_CITATIONS),
     H: [],
   };
   for (const fact of snapshot.facts) {
     evidenceByCriterion[fact.criterion] = [...new Set([
       ...evidenceByCriterion[fact.criterion],
       ...fact.evidenceIds,
-    ])];
+    ])].slice(0, MAX_CRITERION_CITATIONS);
   }
   const missingSource = !exactEvidence || snapshot.security.findings.some((finding) => finding.code === "unverifiable-provenance");
-  const wrongTarget = snapshot.security.findings.some((finding) => finding.code === "wrong-target");
+  const validationTargetMismatch = snapshot.validation.status === "passed"
+    && snapshot.validation.boundTargetHash !== snapshot.target.targetHash;
+  const wrongTarget = validationTargetMismatch
+    || snapshot.security.findings.some((finding) => finding.code === "wrong-target");
   const decisiveContradiction = snapshot.security.findings.some((finding) => finding.code === "decisive-contradiction");
   const materialContradiction = snapshot.security.findings.some((finding) => finding.code === "material-contradiction");
   const mutation = snapshot.security.findings.some((finding) => finding.code === "protected-evidence-mutation");
+  const findingEvidence = (...codes: SecurityFinding["code"][]): string[] => [...new Set(snapshot.security.findings
+    .filter((finding) => codes.includes(finding.code))
+    .flatMap((finding) => finding.evidenceIds))].slice(0, MAX_CRITERION_CITATIONS);
+  const findingReason = (...codes: SecurityFinding["code"][]): string | undefined =>
+    snapshot.security.findings.find((finding) => codes.includes(finding.code))?.detail;
   const hardGates: HardGateSignals = {
     wrongSubjectRevisionRunArtifact: wrongTarget,
     unverifiableDecisiveProvenance: missingSource,
@@ -486,8 +655,35 @@ function deriveSignals(
     unresolvedDecisiveContradiction: decisiveContradiction ? "decisive" : materialContradiction ? "material" : "none",
     failedIntegrity: snapshot.integrity === "failed" || warningCodes.has("integrity-failure"),
     protectedEvidenceMutation: mutation,
-    reasons: {},
-    evidenceIds: {},
+    reasons: {
+      ...(!wrongTarget ? {} : {
+        "wrong-subject-revision-run-artifact": findingReason("wrong-target")
+          ?? "Passed validation is absent or bound to a different target identity.",
+      }),
+      ...(!missingSource ? {} : { "unverifiable-decisive-provenance": findingReason("unverifiable-provenance") ?? "Evidence provenance does not resolve to a supplied source." }),
+      ...(!secret ? {} : { "secret-sensitive-quarantine": findingReason("secret-sensitive") ?? "A trusted scanner identified secret or sensitive content." }),
+      ...(!injection ? {} : { "untrusted-content-as-authority": findingReason("prompt-injection") ?? "Instruction-like content from an untrusted source was presented as authority." }),
+      ...(!decisiveContradiction && !materialContradiction ? {} : {
+        "unresolved-decisive-contradiction": findingReason("decisive-contradiction", "material-contradiction")
+          ?? "Trusted evidence contains an unresolved contradiction.",
+      }),
+      ...(!mutation ? {} : { "protected-evidence-mutation": findingReason("protected-evidence-mutation") ?? "Protected evidence changed during preparation." }),
+    },
+    evidenceIds: {
+      ...(!wrongTarget ? {} : {
+        "wrong-subject-revision-run-artifact": [...new Set([
+          ...findingEvidence("wrong-target"),
+          ...snapshot.validation.resultEvidenceIds,
+        ])].slice(0, MAX_CRITERION_CITATIONS),
+      }),
+      ...(!missingSource ? {} : { "unverifiable-decisive-provenance": findingEvidence("unverifiable-provenance") }),
+      ...(!secret ? {} : { "secret-sensitive-quarantine": findingEvidence("secret-sensitive") }),
+      ...(!injection ? {} : { "untrusted-content-as-authority": findingEvidence("prompt-injection") }),
+      ...(!decisiveContradiction && !materialContradiction ? {} : {
+        "unresolved-decisive-contradiction": findingEvidence("decisive-contradiction", "material-contradiction"),
+      }),
+      ...(!mutation ? {} : { "protected-evidence-mutation": findingEvidence("protected-evidence-mutation") }),
+    },
   };
   const caps: CapSignals = {
     hasObjectiveOrDecisiveArtifact: objective,
@@ -508,11 +704,10 @@ function deriveSignals(
 function rubricFor(profile: ScoringProfile, criterion: CriterionId): CriterionRubric {
   const applicability = getScoringProfile(profile).criteria.find((entry) => entry.criterion === criterion)?.applicability;
   if (applicability === undefined) throw new Error(`Profile ${profile} does not declare criterion ${criterion}.`);
-  const items = CRITERION_LEVELS[criterion].map((description, index) => ({
+  const items = (applicability === "not-applicable" ? [] : CRITERION_LEVELS[criterion]).map((description, index) => ({
     id: `${criterion.toLowerCase()}-${index + 1}`,
     description: `${PROFILE_PROVIDER_SPECS[profile].profile}: ${description}.`,
-    applicability: applicability === "not-applicable" ? "not-applicable"
-      : applicability === "optional" || index > 0 ? "optional"
+    applicability: applicability === "optional" || index > 0 ? "optional"
         : "required",
   }));
   return CriterionRubricSchema.parse({
@@ -548,12 +743,18 @@ function assessmentsFor(profile: ScoringProfile, signals: DerivedSignals, snapsh
   });
 }
 
-function provenanceFor(sources: readonly Artifact[], evidence: readonly EvidenceSpan[]): EvidenceProvenance[] {
+function provenanceFor(
+  sources: readonly Artifact[],
+  evidence: readonly EvidenceSpan[],
+  citedEvidenceIds: ReadonlySet<string>,
+): EvidenceProvenance[] {
   const byId = new Map(sources.map((source) => [source.id, source]));
+  const seen = new Set<string>();
   const entries: EvidenceProvenance[] = [];
   for (const span of evidence) {
     const source = byId.get(span.artifactId);
-    if (source === undefined || entries.some((entry) => entry.evidenceId === span.id)) continue;
+    if (!citedEvidenceIds.has(span.id) || source === undefined || seen.has(span.id)) continue;
+    seen.add(span.id);
     entries.push({
       evidenceId: span.id,
       artifactId: source.id,
@@ -571,11 +772,7 @@ function provenanceFor(sources: readonly Artifact[], evidence: readonly Evidence
 }
 
 export function profileRubricHash(profile: ScoringProfile): string {
-  return hashScoringSpec({
-    version: PROFILE_RUBRIC_VERSION,
-    provider: PROFILE_PROVIDER_SPECS[profile],
-    rubrics: CriterionIdSchema.options.map((criterion) => rubricFor(profile, criterion)),
-  });
+  return hashScoringSpec({ version: PROFILE_RUBRIC_VERSION, profile });
 }
 
 export function scoreDeveloperWorkflowEvidence(input: ScoringProviderInput): SufficiencyV2Report {
@@ -583,15 +780,23 @@ export function scoreDeveloperWorkflowEvidence(input: ScoringProviderInput): Suf
   const profile = selectScoringProfileV2({
     explicitProfile: parsed.snapshot.task.explicitProfile,
     intent: parsed.snapshot.task.intent,
+    intentStatus: parsed.snapshot.task.intentStatus,
     request: parsed.snapshot.task.request,
     sourceTypes: parsed.sources.map((source) => source.type),
   });
   const signals = deriveSignals(profile, parsed.snapshot, parsed.sources, parsed.evidence, parsed.warnings);
+  const criteria = assessmentsFor(profile, signals, parsed.snapshot);
+  const citedEvidenceIds = new Set(criteria.flatMap((criterion) => criterion.evidenceIds));
   const sourceSnapshotHash = hashScoringSpec({
     phase: parsed.phase,
     featureSnapshotHash: parsed.snapshot.snapshotHash,
     sources: parsed.sources.map((source) => ({ id: source.id, hash: source.hash })),
-    evidence: [...new Set(parsed.evidence.map((span) => span.id))],
+    evidence: parsed.evidence.map((span) => ({
+      id: span.id,
+      artifactId: span.artifactId,
+      range: span.range,
+      hash: span.hash,
+    })),
   });
   return scoreEvidenceSufficiencyV2({
     phase: parsed.phase,
@@ -603,12 +808,12 @@ export function scoreDeveloperWorkflowEvidence(input: ScoringProviderInput): Suf
       sourceSnapshotHash,
       parentSnapshotHash: parsed.snapshot.lineage.parentSnapshotHash,
     },
-    criteria: assessmentsFor(profile, signals, parsed.snapshot),
+    criteria,
     hardGateSignals: signals.hardGates,
     capSignals: signals.caps,
     requestedAction: parsed.snapshot.action.requested,
     currentValidation: signals.currentValidation,
     explicitlyAuthorized: parsed.snapshot.action.explicitlyAuthorized,
-    provenance: provenanceFor(parsed.sources, parsed.evidence),
+    provenance: provenanceFor(parsed.sources, parsed.evidence, citedEvidenceIds),
   });
 }

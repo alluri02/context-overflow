@@ -3,10 +3,15 @@ import { DescriptionSchema, HashSchema } from "../source.js";
 import {
   CriterionAssessmentSchema,
   CriterionIdSchema,
+  CapSignalsSchema,
   EvidenceProvenanceSchema,
+  HardGateSignalsSchema,
+  PROFILE_SPEC_VERSION,
   RequestedActionV2Schema,
   SCORING_V2_METHOD,
   SCORING_V2_SCHEMA_VERSION,
+  SCORING_SPEC_DEFINITION,
+  SCORING_SPEC_VERSION,
   ScoringPhaseSchema,
   ScoringProfileSchema,
   ScoringV2Error,
@@ -22,58 +27,13 @@ import type {
   SufficiencyVerdictV2,
 } from "./contracts.js";
 import {
-  CapSignalsSchema,
-  HardGateSignalsSchema,
   evaluateHardGates,
   evaluateScoreCaps,
 } from "./gates.js";
-import { PROFILE_SPEC_VERSION, getScoringProfile, scoringProfileHash, weightFor } from "./profiles.js";
+import { getScoringProfile, scoringProfileHash, weightFor } from "./profiles.js";
 
-export const SCORING_SPEC_VERSION = "developer-workflow-evidence-sufficiency-v2.0.0";
-
-export const SCORING_SPEC = Object.freeze({
-  version: SCORING_SPEC_VERSION,
-  arithmetic: {
-    criterionValuesPermille: [0, 250, 500, 750, 1000],
-    profileWeightBasisPoints: 10_000,
-    rounding: "round-half-up after weighted integer accumulation; displayed percent derives from conservative lower permille",
-    unknownLowerPermille: 0,
-    unknownUpperPermille: 1000,
-    renormalizeKnownWeights: false,
-  },
-  verdicts: [
-    { minimum: 0, maximum: 29, verdict: "insufficient" },
-    { minimum: 30, maximum: 49, verdict: "triage-only" },
-    { minimum: 50, maximum: 69, verdict: "conditional" },
-    { minimum: 70, maximum: 84, verdict: "actionable" },
-    { minimum: 85, maximum: 100, verdict: "strong" },
-  ],
-  autonomousDurableAction: {
-    minimumPercent: 80,
-    minimumProvenancePermille: 750,
-    minimumTrustPermille: 750,
-    requiresCurrentValidation: true,
-    requiresExplicitAuthorization: true,
-    disallowedGateEffects: ["block", "quarantine"],
-  },
-  groups: {
-    "task-definition": ["I", "N", "H"],
-    "evidence-closure": ["D", "R", "C", "E"],
-    assurance: ["P", "V", "T"],
-  },
-  caps: {
-    noObjectiveArtifact: 29,
-    missingTargetIdentity: 49,
-    noReproductionOrImmutableOccurrence: 49,
-    materialTruncation: 59,
-    missingCurrentValidation: 69,
-    permissionExpansionWithoutAnalysis: 49,
-    incompleteHandoff: 49,
-    unresolvedDecisiveContradiction: 39,
-  },
-});
-
-export const SCORING_SPEC_HASH = hashScoringSpec(SCORING_SPEC);
+export const SCORING_SPEC = SCORING_SPEC_DEFINITION;
+export const SCORING_SPEC_HASH = hashScoringSpec(SCORING_SPEC_DEFINITION);
 
 export const SufficiencyV2InputSchema = z.strictObject({
   phase: ScoringPhaseSchema,
@@ -88,6 +48,11 @@ export const SufficiencyV2InputSchema = z.strictObject({
   currentValidation: z.boolean(),
   explicitlyAuthorized: z.boolean(),
   provenance: z.array(EvidenceProvenanceSchema),
+}).superRefine((input, context) => {
+  const expected = hashScoringSpec({ version: input.rubricVersion, profile: input.profile });
+  if (input.rubricHash !== expected) {
+    context.addIssue({ code: "custom", path: ["rubricHash"], message: "Rubric hash must bind its version and selected profile." });
+  }
 });
 export type SufficiencyV2Input = z.input<typeof SufficiencyV2InputSchema>;
 
@@ -212,6 +177,8 @@ export function scoreEvidenceSufficiencyV2(input: SufficiencyV2Input): Sufficien
     composite: { lowerPermille, upperPermille, percent, assessedWeightBps },
     caps,
     hardGates,
+    hardGateSignals: parsed.hardGateSignals,
+    capSignals: parsed.capSignals,
     verdict: verdictFor(percent),
     effectivePercent: blocked ? null : percent,
     effectiveVerdict: quarantined ? "quarantined" : blocked ? "blocked" : verdictFor(percent),

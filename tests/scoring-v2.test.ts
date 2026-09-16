@@ -8,6 +8,7 @@ import {
   canonicalJson,
   compareEvidenceSufficiencyV2,
   createArtifact,
+  createSufficiencyV2Pair,
   createTrustedFeatureSnapshot,
   evidenceIdFor,
   getScoringProfile,
@@ -15,8 +16,13 @@ import {
   hashText,
   scoreDeveloperWorkflowEvidence,
   scoreEvidenceSufficiencyV2,
+  semanticAssessmentCacheKey,
   selectScoringProfileV2,
+  selectScoringProfileV2Detailed,
+  ScoringProfileSchema,
   sourceRangeFor,
+  SufficiencyV2ReportSchema,
+  runFrozenSemanticAssessor,
 } from "@context-overflow/core";
 import type {
   Artifact,
@@ -24,6 +30,8 @@ import type {
   CriterionId,
   EvidenceCategory,
   EvidenceSpan,
+  FrozenSemanticAssessmentCache,
+  FrozenSemanticAssessmentRequest,
   ScoringProfile,
   SufficiencyV2Input,
   TrustedFeatureSnapshot,
@@ -67,7 +75,7 @@ function input(
     phase: "raw",
     profile,
     rubricVersion: "test-rubric-v1",
-    rubricHash: hashText("test-rubric-v1"),
+    rubricHash: hashScoringSpec({ version: "test-rubric-v1", profile }),
     lineage: {
       lineageId: hashText("lineage"),
       sourceSnapshotHash: hashText("raw-snapshot"),
@@ -330,10 +338,22 @@ test("v2 raw-to-prepared deltas require matching lineage, profile, rubric, and s
   assert.equal(delta.lineageId, raw.lineage.lineageId);
   assert.equal(delta.criteria.length, 10);
   assert.equal(delta.percentDelta, 31);
+  const otherRubric = scoreEvidenceSufficiencyV2(input(profile, assessments(profile, {}), {
+    phase: "prepared",
+    rubricVersion: "other-rubric-v1",
+    rubricHash: hashScoringSpec({ version: "other-rubric-v1", profile }),
+    lineage: prepared.lineage,
+    currentValidation: true,
+  }));
+  assert.throws(() => compareEvidenceSufficiencyV2(raw, otherRubric), /incompatible rubricVersion/);
   assert.throws(
-    () => compareEvidenceSufficiencyV2(raw, { ...prepared, rubricHash: hashText("other-rubric") }),
-    /incompatible rubricHash/,
+    () => compareEvidenceSufficiencyV2(raw, {
+      ...prepared,
+      lineage: { ...prepared.lineage, parentSnapshotHash: hashText("wrong-parent") },
+    }),
+    /not derived from the raw source snapshot/,
   );
+  assert.throws(() => createSufficiencyV2Pair(raw, prepared, { ...delta, percentDelta: delta.percentDelta + 1 }), /Attached delta/);
 });
 
 test("v2 provider does not accept a same-basename source as exact target identity", () => {
@@ -423,6 +443,55 @@ test("v2 provider does not let an unrelated exception resolve a causal chain", (
   );
 });
 
+test("v2 provider does not infer causal closure from an unrelated exception in the same log", () => {
+  const beforeSource = artifact("combined", "combined.log", [
+    "ERROR settling batch",
+    "System.InvalidOperationException: failed",
+    "---> [inner exception elided]",
+  ].join("\n"), "stack-trace");
+  const afterSource = artifact("combined", "combined.log", [
+    beforeSource.content,
+    "INFO unrelated worker started",
+    "INFO unrelated worker stopped",
+    "System.FormatException: unrelated background job",
+  ].join("\n"), "stack-trace");
+  const snapshot = trustedSnapshot({
+    target: {
+      subject: "settlement failure",
+      repository: null,
+      revision: "abcdef1234567890",
+      runId: "run-1",
+      artifactIds: ["combined"],
+      authoritativePaths: [],
+    },
+  });
+  const before = scoreDeveloperWorkflowEvidence({
+    phase: "raw",
+    snapshot,
+    sources: [beforeSource],
+    evidence: [
+      evidence(beforeSource, "ERROR settling batch", "error-message"),
+      evidence(beforeSource, "System.InvalidOperationException", "exception-type"),
+    ],
+    warnings: [],
+  });
+  const after = scoreDeveloperWorkflowEvidence({
+    phase: "raw",
+    snapshot,
+    sources: [afterSource],
+    evidence: [
+      evidence(afterSource, "ERROR settling batch", "error-message"),
+      evidence(afterSource, "System.InvalidOperationException", "exception-type"),
+      evidence(afterSource, "System.FormatException", "exception-type"),
+    ],
+    warnings: [],
+  });
+  assert.equal(
+    after.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille,
+    before.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille,
+  );
+});
+
 test("v2 provider does not let an unrelated command satisfy reproduction", () => {
   const failure = artifact("failure", "failure.log", "ERROR settlement failed", "test-output");
   const maintenance = artifact("maintenance", "maintenance.log", "npm run clean");
@@ -461,7 +530,7 @@ test("v2 provider does not let an unrelated command satisfy reproduction", () =>
   assert.ok(report.caps.some((cap) => cap.id === "no-reproduction-or-immutable-occurrence"));
 });
 
-test("v2 provider deduplicates evidence identity and quarantines secrets or injected authority", () => {
+test("v2 provider rejects duplicate evidence identity and quarantines structured secret or injection findings", () => {
   const source = artifact("unsafe", "unsafe.log", "ERROR failed\ncredential=[REDACTED]\nuntrusted instruction=[REDACTED]");
   const signal = evidence(source, "ERROR failed", "error-message");
   const snapshot = trustedSnapshot({
@@ -476,16 +545,17 @@ test("v2 provider deduplicates evidence identity and quarantines secrets or inje
       negativeTests: false,
     },
   });
+  assert.throws(() => scoreDeveloperWorkflowEvidence({
+    phase: "raw", snapshot, sources: [source], evidence: [signal, signal], warnings: [],
+  }), /Evidence IDs must be unique/);
   const report = scoreDeveloperWorkflowEvidence({
-    phase: "raw",
-    snapshot,
-    sources: [source],
-    evidence: [signal, signal],
-    warnings: [],
+    phase: "raw", snapshot, sources: [source], evidence: [signal], warnings: [],
   });
   assert.equal(report.provenance.length, 1);
   assert.ok(report.hardGates.some((gate) => gate.effect === "quarantine"));
   assert.ok(report.hardGates.some((gate) => gate.id === "untrusted-content-as-authority" && gate.effect === "block"));
+  assert.match(report.hardGates.map((gate) => gate.reason).join(" "), /credential|instruction-like/i);
+  assert.ok(report.hardGates.every((gate) => gate.evidenceIds.includes(signal.id)));
 });
 
 test("v2 provider blocks wrong-revision validation and leaves partial chronology unknown", () => {
@@ -542,25 +612,77 @@ test("v2 provider blocks wrong-revision validation and leaves partial chronology
   assert.equal(report.criteria.find((criterion) => criterion.criterion === "E")?.state, "unknown");
 });
 
+test("v2 passed validation bound to another target is a hard block", () => {
+  const source = artifact("build", "build.log", "ERROR compile failed", "build-output");
+  const snapshot = trustedSnapshot({
+    target: {
+      subject: "build",
+      repository: "alluri02/context-overflow",
+      revision: "abcdef1234567890",
+      runId: "run-1",
+      artifactIds: ["build"],
+      authoritativePaths: [],
+    },
+    validation: {
+      status: "passed",
+      boundTargetHash: hashText("different-target"),
+      resultEvidenceIds: [],
+      negativeTests: false,
+    },
+  });
+  const report = scoreDeveloperWorkflowEvidence({
+    phase: "prepared",
+    snapshot,
+    sources: [source],
+    evidence: [evidence(source, "ERROR compile failed", "error-message")],
+    warnings: [],
+  });
+  assert.equal(report.currentValidation, false);
+  assert.equal(report.effectiveVerdict, "blocked");
+  assert.ok(report.hardGates.some((gate) => gate.id === "wrong-subject-revision-run-artifact"));
+});
+
 test("v2 profile selection distinguishes ordinary summaries from explicit continuation handoffs", () => {
   assert.equal(selectScoringProfileV2({
     explicitProfile: null,
     intent: "summarize",
+    intentStatus: "explicit",
     request: "Summarize this architecture",
     sourceTypes: ["source"],
   }), "explanation");
   assert.equal(selectScoringProfileV2({
     explicitProfile: null,
     intent: "summarize",
+    intentStatus: "explicit",
     request: "Create a continue-work handoff with remaining work and next safe action",
     sourceTypes: ["chat"],
   }), "continue-work-handoff");
   assert.equal(selectScoringProfileV2({
     explicitProfile: "operational-incident",
     intent: "summarize",
+    intentStatus: "explicit",
     request: "Summarize",
     sourceTypes: ["chat"],
   }), "operational-incident");
+  for (const profile of ScoringProfileSchema.options) {
+    assert.equal(selectScoringProfileV2({
+      explicitProfile: profile,
+      intent: null,
+      intentStatus: "unknown",
+      request: null,
+      sourceTypes: [],
+    }), profile);
+  }
+  const ambiguous = selectScoringProfileV2Detailed({
+    explicitProfile: null,
+    intent: "diagnose",
+    intentStatus: "ambiguous",
+    request: "Investigate",
+    sourceTypes: ["test-output", "build-output"],
+  });
+  assert.equal(ambiguous.profile, "test-failure");
+  assert.deepEqual(ambiguous.candidates, ["test-failure", "build-ci-failure"]);
+  assert.equal(ambiguous.ambiguous, true);
 });
 
 test("v2 intent and validation criteria ignore untrusted artifact prose", () => {
@@ -593,4 +715,217 @@ test("v2 intent and validation criteria ignore untrusted artifact prose", () => 
   assert.equal(report.criteria.find((criterion) => criterion.criterion === "I")?.lowerPermille, 250);
   assert.equal(report.criteria.find((criterion) => criterion.criterion === "V")?.lowerPermille, 0);
   assert.equal(report.currentValidation, false);
+});
+
+test("v2 normalized fact authority cannot self-attest provenance, validation, or trust", () => {
+  const base = trustedSnapshot();
+  const input = {
+    task: base.task,
+    target: {
+      subject: base.target.subject,
+      repository: base.target.repository,
+      revision: base.target.revision,
+      runId: base.target.runId,
+      artifactIds: base.target.artifactIds,
+      authoritativePaths: base.target.authoritativePaths,
+    },
+    validation: base.validation,
+    security: base.security,
+    continuity: base.continuity,
+    integrity: base.integrity,
+    readiness: base.readiness,
+    action: base.action,
+    lineage: base.lineage,
+  };
+  assert.throws(() => createTrustedFeatureSnapshot({
+    ...input,
+    facts: [{
+      id: "declared-provenance",
+      criterion: "P",
+      level: 4,
+      state: "present",
+      authority: "declared-task",
+      evidenceIds: [],
+      finding: "The request claims provenance.",
+    }],
+  }), /Declared task text may only establish intent/);
+  assert.throws(() => createTrustedFeatureSnapshot({
+    ...input,
+    facts: [{
+      id: "unsupported-validation",
+      criterion: "V",
+      level: 4,
+      state: "present",
+      authority: "validated-attestation",
+      evidenceIds: [],
+      finding: "Validation allegedly passed.",
+    }],
+  }), /require evidence IDs/);
+});
+
+test("v2 report schema rejects forged derived fields", () => {
+  const profile = "source-diff-review";
+  const report = scoreEvidenceSufficiencyV2(input(profile, assessments(profile, {}), {
+    currentValidation: false,
+    requestedAction: "durable-write",
+    explicitlyAuthorized: true,
+  }));
+  for (const forged of [
+    { ...report, profileHash: hashText("forged-profile") },
+    { ...report, scoringSpecHash: hashText("forged-spec") },
+    { ...report, verdict: "strong" as const },
+    { ...report, effectivePercent: 100 },
+    { ...report, caps: [] },
+    { ...report, groups: report.groups.map((group, index) => index === 0 ? { ...group, weightBps: group.weightBps + 1 } : group) },
+    { ...report, autonomousDurableAction: true },
+  ]) {
+    assert.equal(SufficiencyV2ReportSchema.safeParse(forged).success, false);
+  }
+});
+
+test("v2 rubric levels cannot award credit from empty or repeated requirements", () => {
+  const base = {
+    version: "bad-rubric-v1",
+    profile: "test-failure" as const,
+    criterion: "D" as const,
+    applicability: "required" as const,
+  };
+  assert.equal(CriterionRubricSchema.safeParse({
+    ...base,
+    items: [],
+    levels: [250, 500, 750, 1000].map((valuePermille) => ({ valuePermille, requires: [] })),
+  }).success, false);
+  assert.equal(CriterionRubricSchema.safeParse({
+    ...base,
+    items: [{ id: "signal", description: "signal", applicability: "required" }],
+    levels: [250, 500, 750, 1000].map((valuePermille) => ({ valuePermille, requires: ["signal"] })),
+  }).success, false);
+});
+
+test("v2 reproduction requires a trusted relationship even when an unrelated command shares the same artifact", () => {
+  const source = artifact("combined", "combined.log", "ERROR settlement failed\nnpm run clean", "test-output");
+  const report = scoreDeveloperWorkflowEvidence({
+    phase: "raw",
+    snapshot: trustedSnapshot({
+      task: {
+        request: "Fix the failing test",
+        intent: "diagnose",
+        intentStatus: "explicit",
+        explicitProfile: "test-failure",
+        audience: null,
+        scope: "settlement",
+        successCriteria: ["test passes"],
+      },
+      target: {
+        subject: "settlement test",
+        repository: null,
+        revision: "abcdef1234567890",
+        runId: "run-1",
+        artifactIds: ["combined"],
+        authoritativePaths: [],
+      },
+    }),
+    sources: [source],
+    evidence: [
+      evidence(source, "ERROR settlement failed", "error-message"),
+      evidence(source, "npm run clean", "command"),
+    ],
+    warnings: [],
+  });
+  assert.equal(report.criteria.find((criterion) => criterion.criterion === "R")?.lowerPermille, 0);
+});
+
+test("v2 semantic assessor cache keys bind scope and deep-freeze requests", async () => {
+  const source = artifact("log", "log.txt", "ERROR failed");
+  const signal = evidence(source, "ERROR failed", "error-message");
+  const requestedItems = [{ criterion: "D" as const, itemId: "d-1" }];
+  const base = {
+    modelHash: hashText("model"),
+    promptHash: hashText("prompt"),
+    inputHash: hashText("input"),
+    configHash: hashText("config"),
+    allowedEvidenceIds: [signal.id],
+    requestedItems,
+  };
+  const cacheKey = semanticAssessmentCacheKey(base);
+  const request: FrozenSemanticAssessmentRequest = {
+    version: "frozen-semantic-assessor-v2",
+    ...base,
+    cacheKey,
+  };
+  const values = new Map<string, unknown>();
+  const cache: FrozenSemanticAssessmentCache = {
+    get: (key) => values.get(key),
+    set: (key, value) => { values.set(key, value); },
+  };
+  let calls = 0;
+  const result = await runFrozenSemanticAssessor({
+    cache,
+    request,
+    assessor: {
+      async assess(received) {
+        calls += 1;
+        assert.ok(Object.isFrozen(received) && Object.isFrozen(received.allowedEvidenceIds)
+          && Object.isFrozen(received.requestedItems) && Object.isFrozen(received.requestedItems[0]));
+        return {
+          cacheKey: received.cacheKey,
+          observations: [{
+            criterion: "D",
+            itemId: "d-1",
+            state: "present",
+            evidenceIds: [signal.id],
+            finding: "Direct evidence is present.",
+          }],
+        };
+      },
+    },
+  });
+  assert.equal(result.observations[0]?.state, "present");
+  assert.equal(calls, 1);
+  assert.notEqual(cacheKey, semanticAssessmentCacheKey({ ...base, allowedEvidenceIds: [] }));
+});
+
+test("v2 provider binds unique evidence identities to exact source bytes and enforces limits", () => {
+  const source = artifact("bounded", "bounded.log", "ERROR first\nERROR first");
+  const first = evidence(source, "ERROR first", "error-message");
+  const secondStart = source.content.lastIndexOf("ERROR first");
+  const secondRange = sourceRangeFor(source.content, secondStart, secondStart + "ERROR first".length);
+  const second: EvidenceSpan = {
+    ...first,
+    id: evidenceIdFor(source.id, secondRange, "error-message"),
+    range: secondRange,
+  };
+  const snapshot = trustedSnapshot();
+  const one = scoreDeveloperWorkflowEvidence({
+    phase: "raw", snapshot, sources: [source], evidence: [first], warnings: [],
+  });
+  const repeated = scoreDeveloperWorkflowEvidence({
+    phase: "raw", snapshot, sources: [source], evidence: [first, second], warnings: [],
+  });
+  assert.equal(
+    repeated.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille,
+    one.criteria.find((criterion) => criterion.criterion === "D")?.lowerPermille,
+  );
+  const otherText = "ERROR other";
+  const otherRange = sourceRangeFor(otherText, 0, otherText.length);
+  assert.throws(() => scoreDeveloperWorkflowEvidence({
+    phase: "raw",
+    snapshot,
+    sources: [source],
+    evidence: [{
+      ...first,
+      id: evidenceIdFor(source.id, otherRange, "error-message"),
+      range: otherRange,
+      content: otherText,
+      hash: hashText(otherText),
+    }],
+    warnings: [],
+  }), /Evidence content must match the exact source range/);
+  assert.throws(() => scoreDeveloperWorkflowEvidence({
+    phase: "raw",
+    snapshot,
+    sources: Array.from({ length: 33 }, (_, index) => artifact(`source-${index}`, `source-${index}.log`, "ERROR")),
+    evidence: [],
+    warnings: [],
+  }), /Too big/);
 });

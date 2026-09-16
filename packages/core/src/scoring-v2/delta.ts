@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { DescriptionSchema, HashSchema } from "../source.js";
 import {
   CriterionIdSchema,
   CriterionStateSchema,
+  ScoringProfileSchema,
   ScoringV2Error,
   SufficiencyV2ReportSchema,
 } from "./contracts.js";
@@ -23,14 +25,14 @@ export type CriterionDelta = z.infer<typeof CriterionDeltaSchema>;
 export const SufficiencyV2DeltaSchema = z.strictObject({
   method: z.literal("developer-workflow-evidence-sufficiency-delta-v2"),
   schemaVersion: z.literal(2),
-  lineageId: z.string(),
-  profile: z.string(),
-  profileVersion: z.string(),
-  profileHash: z.string(),
-  rubricVersion: z.string(),
-  rubricHash: z.string(),
-  scoringSpecVersion: z.string(),
-  scoringSpecHash: z.string(),
+  lineageId: HashSchema,
+  profile: ScoringProfileSchema,
+  profileVersion: DescriptionSchema,
+  profileHash: HashSchema,
+  rubricVersion: DescriptionSchema,
+  rubricHash: HashSchema,
+  scoringSpecVersion: DescriptionSchema,
+  scoringSpecHash: HashSchema,
   rawPercent: z.number().int().min(0).max(100),
   preparedPercent: z.number().int().min(0).max(100),
   percentDelta: z.number().int().min(-100).max(100),
@@ -58,6 +60,9 @@ export function compareEvidenceSufficiencyV2(
   }
   if (raw.lineage.lineageId !== prepared.lineage.lineageId) {
     throw new ScoringV2Error("Raw and prepared reports do not share source lineage.");
+  }
+  if (prepared.lineage.parentSnapshotHash !== raw.lineage.sourceSnapshotHash) {
+    throw new ScoringV2Error("Prepared report is not derived from the raw source snapshot.");
   }
   for (const field of [
     "profile",

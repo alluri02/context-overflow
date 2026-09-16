@@ -1,35 +1,17 @@
-import { z } from "zod";
-import { DescriptionSchema } from "../source.js";
 import {
   AppliedCapSchema,
+  CapSignalsSchema,
   HardGateFindingSchema,
-  ScoreCapIdSchema,
+  HardGateSignalsSchema,
 } from "./contracts.js";
-import type { AppliedCap, HardGateFinding, ScoringProfile } from "./contracts.js";
-
-export const HardGateSignalsSchema = z.strictObject({
-  wrongSubjectRevisionRunArtifact: z.boolean().default(false),
-  unverifiableDecisiveProvenance: z.boolean().default(false),
-  secretSensitiveContent: z.boolean().default(false),
-  untrustedContentUsedAsAuthority: z.boolean().default(false),
-  unresolvedDecisiveContradiction: z.enum(["none", "material", "decisive"]).default("none"),
-  failedIntegrity: z.boolean().default(false),
-  protectedEvidenceMutation: z.boolean().default(false),
-  reasons: z.partialRecord(z.string(), DescriptionSchema).default({}),
-  evidenceIds: z.partialRecord(z.string(), z.array(DescriptionSchema)).default({}),
-});
-export type HardGateSignals = z.infer<typeof HardGateSignalsSchema>;
-
-export const CapSignalsSchema = z.strictObject({
-  hasObjectiveOrDecisiveArtifact: z.boolean().default(true),
-  hasExpectedTargetIdentity: z.boolean().default(true),
-  hasReproductionOrImmutableOccurrence: z.boolean().default(true),
-  materiallyTruncated: z.boolean().default(false),
-  permissionOrDataExpansion: z.boolean().default(false),
-  hasPermissionAnalysisAndNegativeTests: z.boolean().default(true),
-  handoffHasRepoRefValidationAndWorkState: z.boolean().default(true),
-});
-export type CapSignals = z.infer<typeof CapSignalsSchema>;
+import type {
+  AppliedCap,
+  CapSignals,
+  HardGateFinding,
+  HardGateSignals,
+  ScoreCapId,
+  ScoringProfile,
+} from "./contracts.js";
 
 function finding(
   signals: HardGateSignals,
@@ -76,7 +58,7 @@ export function evaluateHardGates(input: HardGateSignals): HardGateFinding[] {
   return findings;
 }
 
-function cap(id: z.infer<typeof ScoreCapIdSchema>, maxPercent: number, reason: string): AppliedCap {
+function cap(id: ScoreCapId, maxPercent: number, reason: string): AppliedCap {
   return AppliedCapSchema.parse({ id, maxPercent, reason });
 }
 

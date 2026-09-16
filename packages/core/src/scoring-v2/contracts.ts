@@ -4,6 +4,14 @@ import { DescriptionSchema, HashSchema, IdentifierSchema, SourceRangeSchema, has
 
 export const SCORING_V2_METHOD = "developer-workflow-evidence-sufficiency-v2" as const;
 export const SCORING_V2_SCHEMA_VERSION = 2 as const;
+export const SCORING_V2_LIMITS = Object.freeze({
+  maxSources: 32,
+  maxEvidence: 65_536,
+  maxWarnings: 2048,
+  maxFacts: 40,
+  maxCriterionCitations: 8,
+  maxProvenance: 88,
+});
 
 export const ScoringProfileSchema = z.enum([
   "test-failure",
@@ -17,8 +25,24 @@ export const ScoringProfileSchema = z.enum([
 ]);
 export type ScoringProfile = z.infer<typeof ScoringProfileSchema>;
 
+export const PROFILE_SPEC_VERSION = "developer-workflow-profile-priors-v2.0.0";
+
 export const CriterionIdSchema = z.enum(["I", "D", "P", "R", "C", "E", "V", "N", "T", "H"]);
 export type CriterionId = z.infer<typeof CriterionIdSchema>;
+
+export const SCORING_PROFILE_CONFIG = Object.freeze({
+  "test-failure": { weights: [10, 18, 10, 18, 14, 10, 10, 5, 5, 0], optional: ["N", "T"] },
+  "runtime-exception": { weights: [8, 22, 12, 15, 14, 14, 5, 4, 6, 0], optional: ["V", "N", "T"] },
+  "build-ci-failure": { weights: [8, 20, 14, 14, 12, 14, 10, 3, 5, 0], optional: ["N", "T"] },
+  "operational-incident": { weights: [8, 18, 10, 8, 10, 20, 8, 5, 8, 5], optional: ["V", "N", "T", "H"] },
+  "source-diff-review": { weights: [14, 18, 14, 2, 18, 2, 14, 4, 12, 2], optional: ["R", "E", "N", "H"] },
+  "implementation-request": { weights: [20, 8, 10, 4, 18, 6, 16, 5, 10, 3], optional: ["D", "R", "E", "N", "H"] },
+  explanation: { weights: [16, 22, 16, 2, 12, 4, 4, 10, 12, 2], optional: ["R", "E", "V", "N", "H"] },
+  "continue-work-handoff": { weights: [12, 8, 14, 8, 10, 6, 12, 5, 7, 18], optional: ["D", "R", "C", "E", "N", "T"] },
+} as const satisfies Readonly<Record<ScoringProfile, {
+  readonly weights: readonly number[];
+  readonly optional: readonly CriterionId[];
+}>>);
 
 export const CriterionApplicabilitySchema = z.enum(["required", "optional", "not-applicable"]);
 export type CriterionApplicability = z.infer<typeof CriterionApplicabilitySchema>;
@@ -79,7 +103,7 @@ export const CriterionAssessmentSchema = z.strictObject({
   upperPermille: CriterionValuePermilleSchema,
   assessedItems: z.number().int().nonnegative(),
   totalItems: z.number().int().nonnegative(),
-  evidenceIds: z.array(EvidenceIdSchema),
+  evidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations),
   finding: DescriptionSchema,
 }).superRefine((assessment, context) => {
   if (assessment.lowerPermille > assessment.upperPermille) {
@@ -150,9 +174,22 @@ export const HardGateFindingSchema = z.strictObject({
   effect: GateEffectSchema,
   capPercent: PercentSchema.nullable(),
   reason: DescriptionSchema,
-  evidenceIds: z.array(EvidenceIdSchema),
+  evidenceIds: z.array(EvidenceIdSchema).max(SCORING_V2_LIMITS.maxCriterionCitations),
 });
 export type HardGateFinding = z.infer<typeof HardGateFindingSchema>;
+
+export const HardGateSignalsSchema = z.strictObject({
+  wrongSubjectRevisionRunArtifact: z.boolean().default(false),
+  unverifiableDecisiveProvenance: z.boolean().default(false),
+  secretSensitiveContent: z.boolean().default(false),
+  untrustedContentUsedAsAuthority: z.boolean().default(false),
+  unresolvedDecisiveContradiction: z.enum(["none", "material", "decisive"]).default("none"),
+  failedIntegrity: z.boolean().default(false),
+  protectedEvidenceMutation: z.boolean().default(false),
+  reasons: z.partialRecord(z.string(), DescriptionSchema).default({}),
+  evidenceIds: z.partialRecord(z.string(), z.array(EvidenceIdSchema)).default({}),
+});
+export type HardGateSignals = z.infer<typeof HardGateSignalsSchema>;
 
 export const ScoreCapIdSchema = z.enum([
   "no-objective-artifact",
@@ -172,6 +209,17 @@ export const AppliedCapSchema = z.strictObject({
   reason: DescriptionSchema,
 });
 export type AppliedCap = z.infer<typeof AppliedCapSchema>;
+
+export const CapSignalsSchema = z.strictObject({
+  hasObjectiveOrDecisiveArtifact: z.boolean().default(true),
+  hasExpectedTargetIdentity: z.boolean().default(true),
+  hasReproductionOrImmutableOccurrence: z.boolean().default(true),
+  materiallyTruncated: z.boolean().default(false),
+  permissionOrDataExpansion: z.boolean().default(false),
+  hasPermissionAnalysisAndNegativeTests: z.boolean().default(true),
+  handoffHasRepoRefValidationAndWorkState: z.boolean().default(true),
+});
+export type CapSignals = z.infer<typeof CapSignalsSchema>;
 
 export const SufficiencyVerdictV2Schema = z.enum([
   "insufficient",
@@ -209,6 +257,137 @@ export const ScoringCompositeSchema = z.strictObject({
 });
 export type ScoringComposite = z.infer<typeof ScoringCompositeSchema>;
 
+export const SCORING_SPEC_VERSION = "developer-workflow-evidence-sufficiency-v2.0.0";
+export const SCORING_SPEC_DEFINITION = Object.freeze({
+  version: SCORING_SPEC_VERSION,
+  arithmetic: {
+    criterionValuesPermille: [0, 250, 500, 750, 1000],
+    profileWeightBasisPoints: 10_000,
+    rounding: "round-half-up after weighted integer accumulation; displayed percent derives from conservative lower permille",
+    unknownLowerPermille: 0,
+    unknownUpperPermille: 1000,
+    renormalizeKnownWeights: false,
+  },
+  verdicts: [
+    { minimum: 0, maximum: 29, verdict: "insufficient" },
+    { minimum: 30, maximum: 49, verdict: "triage-only" },
+    { minimum: 50, maximum: 69, verdict: "conditional" },
+    { minimum: 70, maximum: 84, verdict: "actionable" },
+    { minimum: 85, maximum: 100, verdict: "strong" },
+  ],
+  autonomousDurableAction: {
+    minimumPercent: 80,
+    minimumProvenancePermille: 750,
+    minimumTrustPermille: 750,
+    requiresCurrentValidation: true,
+    requiresExplicitAuthorization: true,
+    disallowedGateEffects: ["block", "quarantine"],
+  },
+  groups: {
+    "task-definition": ["I", "N", "H"],
+    "evidence-closure": ["D", "R", "C", "E"],
+    assurance: ["P", "V", "T"],
+  },
+  caps: {
+    noObjectiveArtifact: 29,
+    missingTargetIdentity: 49,
+    noReproductionOrImmutableOccurrence: 49,
+    materialTruncation: 59,
+    missingCurrentValidation: 69,
+    permissionExpansionWithoutAnalysis: 49,
+    incompleteHandoff: 49,
+    unresolvedDecisiveContradiction: 39,
+  },
+});
+
+const REPORT_GROUPS: readonly { id: ScoreGroupId; criteria: readonly CriterionId[] }[] = [
+  { id: "task-definition", criteria: ["I", "N", "H"] },
+  { id: "evidence-closure", criteria: ["D", "R", "C", "E"] },
+  { id: "assurance", criteria: ["P", "V", "T"] },
+];
+
+function roundHalfUp(numerator: number, denominator: number): number {
+  return Math.floor((numerator + Math.floor(denominator / 2)) / denominator);
+}
+
+function profileMaterial(profile: ScoringProfile): {
+  version: typeof PROFILE_SPEC_VERSION;
+  profile: ScoringProfile;
+  criteria: { criterion: CriterionId; weightBps: number; applicability: CriterionApplicability }[];
+} {
+  const config = SCORING_PROFILE_CONFIG[profile];
+  const optional = new Set<CriterionId>(config.optional);
+  return {
+    version: PROFILE_SPEC_VERSION,
+    profile,
+    criteria: CriterionIdSchema.options.map((criterion, index) => {
+      const weightBps = (config.weights[index] ?? -1) * 100;
+      return {
+        criterion,
+        weightBps,
+        applicability: weightBps === 0 ? "not-applicable"
+          : optional.has(criterion) ? "optional"
+            : "required",
+      };
+    }),
+  };
+}
+
+function expectedVerdict(percent: number): SufficiencyVerdictV2 {
+  if (percent < 30) return "insufficient";
+  if (percent < 50) return "triage-only";
+  if (percent < 70) return "conditional";
+  if (percent < 85) return "actionable";
+  return "strong";
+}
+
+function expectedGateShape(signals: HardGateSignals): readonly {
+  id: HardGateId;
+  effect: GateEffect;
+  capPercent: number | null;
+}[] {
+  const expected: { id: HardGateId; effect: GateEffect; capPercent: number | null }[] = [];
+  if (signals.wrongSubjectRevisionRunArtifact) expected.push({ id: "wrong-subject-revision-run-artifact", effect: "block", capPercent: null });
+  if (signals.unverifiableDecisiveProvenance) expected.push({ id: "unverifiable-decisive-provenance", effect: "block", capPercent: null });
+  if (signals.secretSensitiveContent) expected.push({ id: "secret-sensitive-quarantine", effect: "quarantine", capPercent: null });
+  if (signals.untrustedContentUsedAsAuthority) expected.push({ id: "untrusted-content-as-authority", effect: "block", capPercent: null });
+  if (signals.unresolvedDecisiveContradiction === "material") {
+    expected.push({ id: "unresolved-decisive-contradiction", effect: "cap", capPercent: 39 });
+  } else if (signals.unresolvedDecisiveContradiction === "decisive") {
+    expected.push({ id: "unresolved-decisive-contradiction", effect: "block", capPercent: null });
+  }
+  if (signals.failedIntegrity) expected.push({ id: "failed-integrity", effect: "block", capPercent: null });
+  if (signals.protectedEvidenceMutation) expected.push({ id: "protected-evidence-mutation", effect: "block", capPercent: null });
+  return expected;
+}
+
+function expectedCaps(report: {
+  profile: ScoringProfile;
+  currentValidation: boolean;
+  capSignals: CapSignals;
+  hardGateSignals: HardGateSignals;
+}): readonly { id: ScoreCapId; maxPercent: number }[] {
+  const caps: { id: ScoreCapId; maxPercent: number }[] = [];
+  if (!report.capSignals.hasObjectiveOrDecisiveArtifact) caps.push({ id: "no-objective-artifact", maxPercent: 29 });
+  if (!report.capSignals.hasExpectedTargetIdentity) caps.push({ id: "missing-target-identity", maxPercent: 49 });
+  if (!report.capSignals.hasReproductionOrImmutableOccurrence) caps.push({ id: "no-reproduction-or-immutable-occurrence", maxPercent: 49 });
+  if (report.capSignals.materiallyTruncated) caps.push({ id: "material-truncation", maxPercent: 59 });
+  if ((report.profile === "source-diff-review" || report.profile === "implementation-request") && !report.currentValidation) {
+    caps.push({ id: "missing-current-validation", maxPercent: 69 });
+  }
+  if (report.capSignals.permissionOrDataExpansion && !report.capSignals.hasPermissionAnalysisAndNegativeTests) {
+    caps.push({ id: "permission-expansion-without-analysis", maxPercent: 49 });
+  }
+  if (report.profile === "continue-work-handoff" && !report.capSignals.handoffHasRepoRefValidationAndWorkState) {
+    caps.push({ id: "incomplete-handoff", maxPercent: 49 });
+  }
+  if (report.hardGateSignals.unresolvedDecisiveContradiction === "material") {
+    caps.push({ id: "unresolved-decisive-contradiction", maxPercent: 39 });
+  }
+  return caps.sort((left, right) => left.maxPercent - right.maxPercent
+    || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+}
+
 export const SufficiencyV2ReportSchema = z.strictObject({
   method: z.literal(SCORING_V2_METHOD),
   schemaVersion: z.literal(SCORING_V2_SCHEMA_VERSION),
@@ -227,6 +406,8 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   composite: ScoringCompositeSchema,
   caps: z.array(AppliedCapSchema),
   hardGates: z.array(HardGateFindingSchema),
+  hardGateSignals: HardGateSignalsSchema,
+  capSignals: CapSignalsSchema,
   verdict: SufficiencyVerdictV2Schema,
   effectivePercent: PercentSchema.nullable(),
   effectiveVerdict: EffectiveVerdictV2Schema,
@@ -234,7 +415,7 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   currentValidation: z.boolean(),
   explicitlyAuthorized: z.boolean(),
   autonomousDurableAction: z.boolean(),
-  provenance: z.array(EvidenceProvenanceSchema),
+  provenance: z.array(EvidenceProvenanceSchema).max(SCORING_V2_LIMITS.maxProvenance),
   uncertainty: z.literal(
     "A deterministic evidence-sufficiency score, not probability, correctness, model confidence, model quality, or approval.",
   ),
@@ -243,6 +424,77 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   if (new Set(criterionIds).size !== CriterionIdSchema.options.length
     || CriterionIdSchema.options.some((criterion) => !criterionIds.includes(criterion))) {
     context.addIssue({ code: "custom", path: ["criteria"], message: "Every criterion must appear exactly once." });
+  }
+  const profile = profileMaterial(report.profile);
+  const weights = new Map(profile.criteria.map((criterion) => [criterion.criterion, criterion.weightBps]));
+  report.criteria.forEach((criterion, index) => {
+    if (profile.criteria.find((entry) => entry.criterion === criterion.criterion)?.applicability !== criterion.applicability) {
+      context.addIssue({ code: "custom", path: ["criteria", index, "applicability"], message: "Criterion applicability must match the selected profile." });
+    }
+  });
+  if (report.profileVersion !== PROFILE_SPEC_VERSION || report.profileHash !== hashScoringSpec(profile)) {
+    context.addIssue({ code: "custom", path: ["profileHash"], message: "Profile version and hash must identify the selected built-in profile." });
+  }
+  if (report.rubricHash !== hashScoringSpec({ version: report.rubricVersion, profile: report.profile })) {
+    context.addIssue({ code: "custom", path: ["rubricHash"], message: "Rubric hash must bind its version and profile." });
+  }
+  if (report.scoringSpecVersion !== SCORING_SPEC_VERSION || report.scoringSpecHash !== hashScoringSpec(SCORING_SPEC_DEFINITION)) {
+    context.addIssue({ code: "custom", path: ["scoringSpecHash"], message: "Scoring specification version and hash must match v2." });
+  }
+  const assessedWeightBps = report.criteria.reduce((sum, criterion) =>
+    sum + (criterion.state === "unknown" || criterion.state === "not-applicable"
+      ? 0
+      : weights.get(criterion.criterion) ?? 0), 0);
+  const weighted = (bound: "lowerPermille" | "upperPermille", selected = report.criteria, denominator = 10_000): number =>
+    denominator === 0 ? 0 : roundHalfUp(selected.reduce((sum, criterion) =>
+      sum + (weights.get(criterion.criterion) ?? 0) * criterion[bound], 0), denominator);
+  const rawLower = weighted("lowerPermille");
+  const rawUpper = weighted("upperPermille");
+  if (report.uncappedComposite.lowerPermille !== rawLower
+    || report.uncappedComposite.upperPermille !== rawUpper
+    || report.uncappedComposite.percent !== roundHalfUp(rawLower, 10)
+    || report.uncappedComposite.assessedWeightBps !== assessedWeightBps) {
+    context.addIssue({ code: "custom", path: ["uncappedComposite"], message: "Uncapped composite must be recomputed from criterion values and profile weights." });
+  }
+  const expectedGroups = REPORT_GROUPS.map((group) => {
+    const selected = report.criteria.filter((criterion) => group.criteria.includes(criterion.criterion));
+    const weightBps = group.criteria.reduce((sum, criterion) => sum + (weights.get(criterion) ?? 0), 0);
+    return {
+      id: group.id,
+      criteria: group.criteria,
+      weightBps,
+      assessedWeightBps: selected.reduce((sum, criterion) =>
+        sum + (criterion.state === "unknown" || criterion.state === "not-applicable"
+          ? 0
+          : weights.get(criterion.criterion) ?? 0), 0),
+      lowerPermille: weighted("lowerPermille", selected, weightBps),
+      upperPermille: weighted("upperPermille", selected, weightBps),
+    };
+  });
+  if (canonicalJson(report.groups) !== canonicalJson(expectedGroups)) {
+    context.addIssue({ code: "custom", path: ["groups"], message: "Grouped subscores must be derived from their declared criteria and weights." });
+  }
+  const expectedGates = expectedGateShape(report.hardGateSignals);
+  if (report.hardGates.length !== expectedGates.length || report.hardGates.some((gate, index) => {
+    const expected = expectedGates[index];
+    return expected === undefined || gate.id !== expected.id || gate.effect !== expected.effect || gate.capPercent !== expected.capPercent;
+  })) {
+    context.addIssue({ code: "custom", path: ["hardGates"], message: "Hard-gate findings must be derived from the recorded gate signals." });
+  }
+  const expectedCapValues = expectedCaps(report);
+  if (report.caps.length !== expectedCapValues.length || report.caps.some((cap, index) => {
+    const expected = expectedCapValues[index];
+    return expected === undefined || cap.id !== expected.id || cap.maxPercent !== expected.maxPercent;
+  })) {
+    context.addIssue({ code: "custom", path: ["caps"], message: "Caps must be derived from the recorded cap and gate signals." });
+  }
+  const maximumPermille = (expectedCapValues[0]?.maxPercent ?? 100) * 10;
+  const expectedLower = Math.min(rawLower, maximumPermille);
+  const expectedUpper = Math.min(rawUpper, maximumPermille);
+  if (report.composite.lowerPermille !== expectedLower
+    || report.composite.upperPermille !== expectedUpper
+    || report.composite.assessedWeightBps !== assessedWeightBps) {
+    context.addIssue({ code: "custom", path: ["composite"], message: "Composite bounds and assessed weight must apply the declared caps to the uncapped score." });
   }
   const provenanceIds = report.provenance.map((entry) => entry.evidenceId);
   if (new Set(provenanceIds).size !== provenanceIds.length) {
@@ -265,6 +517,9 @@ export const SufficiencyV2ReportSchema = z.strictObject({
   if (report.composite.percent !== Math.floor((report.composite.lowerPermille + 5) / 10)) {
     context.addIssue({ code: "custom", path: ["composite", "percent"], message: "Percent must use round-half-up from the conservative lower permille bound." });
   }
+  if (report.verdict !== expectedVerdict(report.composite.percent)) {
+    context.addIssue({ code: "custom", path: ["verdict"], message: "Verdict must match the configured score thresholds." });
+  }
   const blocked = report.hardGates.some((gate) => gate.effect === "block" || gate.effect === "quarantine");
   const quarantined = report.hardGates.some((gate) => gate.effect === "quarantine");
   if (quarantined && (report.effectivePercent !== null || report.effectiveVerdict !== "quarantined")) {
@@ -280,6 +535,18 @@ export const SufficiencyV2ReportSchema = z.strictObject({
     || !report.currentValidation
     || !report.explicitlyAuthorized)) {
     context.addIssue({ code: "custom", path: ["autonomousDurableAction"], message: "Autonomous durable action prerequisites are not met." });
+  }
+  const provenance = report.criteria.find((criterion) => criterion.criterion === "P");
+  const trust = report.criteria.find((criterion) => criterion.criterion === "T");
+  const expectedAutonomous = report.requestedAction === "durable-write"
+    && report.composite.percent >= 80
+    && !blocked
+    && (provenance?.lowerPermille ?? 0) >= 750
+    && (trust?.lowerPermille ?? 0) >= 750
+    && report.currentValidation
+    && report.explicitlyAuthorized;
+  if (report.autonomousDurableAction !== expectedAutonomous) {
+    context.addIssue({ code: "custom", path: ["autonomousDurableAction"], message: "Autonomous durable action must be derived from score, gates, provenance, trust, validation, and authorization." });
   }
 });
 export type SufficiencyV2Report = z.infer<typeof SufficiencyV2ReportSchema>;

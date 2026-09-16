@@ -2,13 +2,15 @@ import { z } from "zod";
 import { EvidenceGateSchema } from "../gate.js";
 import { SufficiencyReportSchema } from "../sufficiency.js";
 import { SufficiencyV2ReportSchema } from "./contracts.js";
-import { SufficiencyV2DeltaSchema } from "./delta.js";
+import { SufficiencyV2DeltaSchema, compareEvidenceSufficiencyV2 } from "./delta.js";
 import type { SufficiencyV2Delta } from "./delta.js";
 import type { EvidenceGate } from "../gate.js";
 import type { SufficiencyReport } from "../sufficiency.js";
 import type { SufficiencyV2Report } from "./contracts.js";
 
 export const SufficiencyV2PairSchema = z.strictObject({
+  mode: z.literal("shadow"),
+  enforcementAuthority: z.literal("v1"),
   raw: SufficiencyV2ReportSchema,
   prepared: SufficiencyV2ReportSchema.nullable(),
   delta: SufficiencyV2DeltaSchema.nullable(),
@@ -21,6 +23,20 @@ export const SufficiencyV2PairSchema = z.strictObject({
   }
   if (pair.prepared !== null && pair.prepared.phase !== "prepared") {
     context.addIssue({ code: "custom", path: ["prepared", "phase"], message: "The second report must score prepared evidence." });
+  }
+  if (pair.prepared !== null && pair.delta !== null) {
+    try {
+      const expected = compareEvidenceSufficiencyV2(pair.raw, pair.prepared);
+      if (JSON.stringify(expected) !== JSON.stringify(pair.delta)) {
+        context.addIssue({ code: "custom", path: ["delta"], message: "Attached delta must exactly match the raw and prepared reports." });
+      }
+    } catch (error) {
+      context.addIssue({
+        code: "custom",
+        path: ["delta"],
+        message: error instanceof Error ? error.message : "Raw and prepared reports are incompatible.",
+      });
+    }
   }
 });
 export type SufficiencyV2Pair = z.infer<typeof SufficiencyV2PairSchema>;
@@ -39,7 +55,13 @@ export function createSufficiencyV2Pair(
   prepared: SufficiencyV2Report | null,
   delta: SufficiencyV2Delta | null,
 ): SufficiencyV2Pair {
-  return SufficiencyV2PairSchema.parse({ raw, prepared, delta });
+  return SufficiencyV2PairSchema.parse({
+    mode: "shadow",
+    enforcementAuthority: "v1",
+    raw,
+    prepared,
+    delta,
+  });
 }
 
 export function createSufficiencyShadowRecord(input: {

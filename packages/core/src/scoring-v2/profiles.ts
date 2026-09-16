@@ -2,13 +2,13 @@ import { z } from "zod";
 import {
   CriterionApplicabilitySchema,
   CriterionIdSchema,
+  PROFILE_SPEC_VERSION,
+  SCORING_PROFILE_CONFIG,
   ScoringProfileSchema,
   WeightBasisPointsSchema,
   hashScoringSpec,
 } from "./contracts.js";
 import type { CriterionId, ScoringProfile } from "./contracts.js";
-
-export const PROFILE_SPEC_VERSION = "developer-workflow-profile-priors-v2.0.0";
 
 const ProfileCriterionWeightSchema = z.strictObject({
   criterion: CriterionIdSchema,
@@ -64,14 +64,14 @@ function profile(
 }
 
 const PROFILES: Readonly<Record<ScoringProfile, ScoringProfileSpec>> = Object.freeze({
-  "test-failure": profile("test-failure", [10, 18, 10, 18, 14, 10, 10, 5, 5, 0], ["N", "T"]),
-  "runtime-exception": profile("runtime-exception", [8, 22, 12, 15, 14, 14, 5, 4, 6, 0], ["V", "N", "T"]),
-  "build-ci-failure": profile("build-ci-failure", [8, 20, 14, 14, 12, 14, 10, 3, 5, 0], ["N", "T"]),
-  "operational-incident": profile("operational-incident", [8, 18, 10, 8, 10, 20, 8, 5, 8, 5], ["V", "N", "T", "H"]),
-  "source-diff-review": profile("source-diff-review", [14, 18, 14, 2, 18, 2, 14, 4, 12, 2], ["R", "E", "N", "H"]),
-  "implementation-request": profile("implementation-request", [20, 8, 10, 4, 18, 6, 16, 5, 10, 3], ["D", "R", "E", "N", "H"]),
-  explanation: profile("explanation", [16, 22, 16, 2, 12, 4, 4, 10, 12, 2], ["R", "E", "V", "N", "H"]),
-  "continue-work-handoff": profile("continue-work-handoff", [12, 8, 14, 8, 10, 6, 12, 5, 7, 18], ["D", "R", "C", "E", "N", "T"]),
+  "test-failure": profile("test-failure", SCORING_PROFILE_CONFIG["test-failure"].weights, SCORING_PROFILE_CONFIG["test-failure"].optional),
+  "runtime-exception": profile("runtime-exception", SCORING_PROFILE_CONFIG["runtime-exception"].weights, SCORING_PROFILE_CONFIG["runtime-exception"].optional),
+  "build-ci-failure": profile("build-ci-failure", SCORING_PROFILE_CONFIG["build-ci-failure"].weights, SCORING_PROFILE_CONFIG["build-ci-failure"].optional),
+  "operational-incident": profile("operational-incident", SCORING_PROFILE_CONFIG["operational-incident"].weights, SCORING_PROFILE_CONFIG["operational-incident"].optional),
+  "source-diff-review": profile("source-diff-review", SCORING_PROFILE_CONFIG["source-diff-review"].weights, SCORING_PROFILE_CONFIG["source-diff-review"].optional),
+  "implementation-request": profile("implementation-request", SCORING_PROFILE_CONFIG["implementation-request"].weights, SCORING_PROFILE_CONFIG["implementation-request"].optional),
+  explanation: profile("explanation", SCORING_PROFILE_CONFIG.explanation.weights, SCORING_PROFILE_CONFIG.explanation.optional),
+  "continue-work-handoff": profile("continue-work-handoff", SCORING_PROFILE_CONFIG["continue-work-handoff"].weights, SCORING_PROFILE_CONFIG["continue-work-handoff"].optional),
 });
 
 export function getScoringProfile(profileName: ScoringProfile): ScoringProfileSpec {
