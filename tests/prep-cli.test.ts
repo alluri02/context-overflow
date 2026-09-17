@@ -57,7 +57,7 @@ test("prep reuses ordered file/stdin/paste intake and exposes sufficiency withou
   const payload = runCli(["prep", ...args], directory, input);
   assert.equal(payload.status, 0, payload.stderr);
   const payloadLines = payload.stdout.split("\n");
-  assert.match(payloadLines.shift() ?? "", /^Evidence sufficiency: \d+% \((?:insufficient|partial|sufficient)\); signals CQ-01=/);
+  assert.match(payloadLines.shift() ?? "", /^Evidence Coverage v2: \d+(?:\.\d+)?% \((?:invalid|insufficient|partial|sufficient)\); integrity (?:validated|failed); signals CQ-01=/);
   const preparedPayload = payloadLines.join("\n");
   assert.equal(preparedPayload, document.context.preparedText);
   assert.equal(payload.stderr, "");

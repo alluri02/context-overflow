@@ -1,11 +1,9 @@
 import type {
-  LedgerRow, PageRequest, ReceiptPage, ReceiptSummary, ReviewBinding,
+  EvidenceCoverageDelta, LedgerRow, PageRequest, ReceiptPage, ReceiptSummary, ReviewBinding,
   ReviewRetrievalTarget, TextPage, TextRequest,
 } from "@context-overflow/review";
 import { PipelineFactsSummarySchema } from "@context-overflow/review";
 import { EvidenceGateSchema } from "@context-overflow/core/gate";
-import { SufficiencyDeltaSchema } from "@context-overflow/core/sufficiency";
-import type { SufficiencyDelta } from "@context-overflow/core/sufficiency";
 
 type JsonRecord = Record<string, unknown>;
 type JsonRoute = "/api/receipt" | "/api/page" | "/api/text" | "/api/retrieve"
@@ -235,6 +233,14 @@ function assertSummaryShape(value: unknown): asserts value is ReceiptSummary {
     const pipeline = value.pipeline as NonNullable<ReceiptSummary["pipeline"]>;
     assert(pipeline.legacySufficiency.report.percent === gate.sufficiency.percent
       && pipeline.legacySufficiency.report.verdict === gate.sufficiency.verdict);
+    if (pipeline.evidenceCoverageV2?.status === "available") {
+      assert(pipeline.evidenceCoverageV2.identity.caseHandle === value.binding.caseHandle
+        && pipeline.evidenceCoverageV2.identity.packageId === value.packageId
+        && pipeline.evidenceCoverageV2.identity.packageDigest === value.binding.packageDigest
+        && pipeline.evidenceCoverageV2.identity.payloadDigest === value.binding.payloadDigest
+        && pipeline.evidenceCoverageV2.identity.preparationRevision === value.binding.casePreparation.revision
+        && pipeline.evidenceCoverageV2.identity.preparationDigest === value.binding.casePreparation.digest);
+    }
   }
   assert(["pending", "approved", "rejected"].includes(String(value.status)));
   assert(record(value.readiness));
@@ -493,14 +499,28 @@ export async function retrieve(binding: ReviewBinding, target: ReviewRetrievalTa
 
 export interface EvidenceAddition {
   receipt: ReceiptSummary;
-  delta: SufficiencyDelta;
+  delta: EvidenceCoverageDelta;
+}
+
+export function receiptCoveragePercent(receipt: ReceiptSummary): number {
+  const coverage = receipt.pipeline?.evidenceCoverageV2;
+  return coverage?.status === "available"
+    ? coverage.coverage : receipt.gate.sufficiency.percent;
 }
 
 export function parseEvidenceAddition(value: unknown): EvidenceAddition {
   assert(record(value));
   const receipt = parseSummary(value.receipt);
-  const delta = SufficiencyDeltaSchema.parse(value.delta);
-  assert(delta.after === receipt.gate.sufficiency.percent);
+  assert(record(value.delta)
+    && typeof value.delta.before === "number"
+    && typeof value.delta.after === "number"
+    && typeof value.delta.delta === "number"
+    && arrayOf(value.delta.resolved, text)
+    && arrayOf(value.delta.regressed, text)
+    && arrayOf(value.delta.suppliedReferences, text));
+  const delta = value.delta as unknown as EvidenceCoverageDelta;
+  assert(delta.after === receiptCoveragePercent(receipt)
+    && Math.abs(delta.after - delta.before - delta.delta) < 0.01);
   return { receipt, delta };
 }
 

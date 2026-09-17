@@ -289,7 +289,14 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
         return {
           url: opened.url,
           receipt,
-          label: sufficiencyLabel(receipt.gate.sufficiency.percent, receipt.gate.sufficiency.verdict, "Open local review"),
+          label: receipt.pipeline?.evidenceCoverageV2?.status === "available"
+            ? sufficiencyLabel(
+              Math.round(receipt.pipeline.evidenceCoverageV2.coverage),
+              receipt.pipeline.evidenceCoverageV2.verdict === "invalid"
+                ? "insufficient" : receipt.pipeline.evidenceCoverageV2.verdict,
+              "Open local review",
+            )
+            : sufficiencyLabel(receipt.gate.sufficiency.percent, receipt.gate.sufficiency.verdict, "Open local review"),
         };
       }),
     defineTool("context_receipt",

@@ -12,7 +12,7 @@ export interface ContentStore {
 }
 
 export const JOURNAL_LIMITS = Object.freeze({ maxEntries: 16_384, maxRecordBytes: 8_192 });
-export type JournalKind = "review" | "preparation" | "evidence-coverage-v2";
+export type JournalKind = "review" | "preparation";
 export interface JournalVersion {
   revision: number;
   digest: string | null;
@@ -316,7 +316,7 @@ export class FileSystemStore implements ReviewStore {
   }
 
   async #journalDirectory(kind: JournalKind, caseHandle: string, create: boolean): Promise<string | null> {
-    if (kind !== "review" && kind !== "preparation" && kind !== "evidence-coverage-v2") {
+    if (kind !== "review" && kind !== "preparation") {
       throw new StoreError("invalid-handle", "Unknown journal namespace.");
     }
     const digest = digestOf(caseHandle);

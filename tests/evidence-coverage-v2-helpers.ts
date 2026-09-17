@@ -6,15 +6,6 @@ import type {
   EvidenceCoverageV2Workflow,
   NormalizedEvidenceCoverageV2Assessment,
 } from "@context-overflow/core/evidence-coverage-v2";
-import type { ValidatedReview } from "@context-overflow/review";
-import { evidenceCoverageV2ContextFor } from "@context-overflow/review";
-
-export function coverageAssessmentForReview(
-  review: ValidatedReview,
-  workflow?: EvidenceCoverageV2Workflow,
-): NormalizedEvidenceCoverageV2Assessment {
-  return coverageAssessmentForContext(evidenceCoverageV2ContextFor(review), workflow);
-}
 
 export function coverageAssessmentForContext(
   context: EvidenceCoverageV2BindingContext,

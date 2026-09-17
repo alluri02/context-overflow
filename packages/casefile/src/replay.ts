@@ -100,7 +100,10 @@ export function replayPrompt(input: ReplayInput): string {
       `Classification: ${binary.label} · ${binary.classifierVersion} · ${pipeline.classificationEnvelope.routing.kind} (${pipeline.classificationEnvelope.routing.policyVersion}) · confidence ${binary.confidence} · ${binary.ambiguous ? "ambiguous" : "unambiguous"}.`,
       `Classification reason: ${binary.reason}`,
       `Projection: ${pipeline.projection.kind} · ${pipeline.projection.policyVersion} · ${pipeline.projection.textHash}.`,
-      `Legacy score: ${pipeline.legacyScore.percent}% (${pipeline.legacyScore.verdict}), source ${pipeline.legacyScore.method}.`,
+      pipeline.evidenceCoverageV2?.status === "available"
+        ? `Evidence Coverage v2: ${pipeline.evidenceCoverageV2.coverage}% (${pipeline.evidenceCoverageV2.verdict}); integrity ${pipeline.evidenceCoverageV2.integrity.status}.`
+        : "Evidence Coverage v2: unavailable.",
+      `Legacy v1 compatibility score: ${pipeline.legacyScore.percent}% (${pipeline.legacyScore.verdict}), source ${pipeline.legacyScore.method}.`,
       `Protect: ${pipeline.protection.implementation} (${pipeline.protection.status}).`,
       `Verify: ${pipeline.verification.implementation} (${pipeline.verification.status}, ${pipeline.verification.decision}).`,
       `CQ evaluations: ${pipeline.cq.evaluations.map((evaluation) => `${evaluation.detectorId}=${evaluation.outcome}`).join(", ")}.`,

@@ -73,7 +73,7 @@ function EvidenceUploadPanel({ summary, session }: { summary: ReceiptSummary; se
     {file && <p className="evidence-file">Selected: <strong>{display(file.name)}</strong> · {number(file.size)} bytes. No filesystem path is available to this page.</p>}
     {validation && <p className="evidence-validation" role="alert">{validation}</p>}
     {session.evidenceDelta && <div className="evidence-delta" role="status">
-      <strong>Evidence sufficiency: {number(session.evidenceDelta.before)}% → {number(session.evidenceDelta.after)}%
+      <strong>Evidence Coverage: {number(session.evidenceDelta.before)}% → {number(session.evidenceDelta.after)}%
         {" "}({session.evidenceDelta.delta >= 0 ? "+" : ""}{number(session.evidenceDelta.delta)})</strong>
       {session.evidenceDelta.resolved.length > 0 && <span>Improved: {session.evidenceDelta.resolved.map(humanize).join(", ")}.</span>}
       {session.evidenceDelta.suppliedReferences.length > 0 && <span>Now supplied: {session.evidenceDelta.suppliedReferences.map(display).join(", ")}.</span>}
@@ -87,7 +87,9 @@ function SufficiencyPanel({ summary, session }: { summary: ReceiptSummary; sessi
   const tone = sufficiency.verdict === "sufficient" ? "success" : sufficiency.verdict === "partial" ? "warning" : "danger";
   return <section className={`sufficiency-card is-${sufficiency.verdict}`} aria-labelledby="sufficiency-title">
     <div className="card-title-row">
-      <h3 id="sufficiency-title">Evidence sufficiency</h3>
+      <h3 id="sufficiency-title">
+        {summary.pipeline === undefined ? "Evidence sufficiency" : "Legacy evidence sufficiency v1"}
+      </h3>
       <span className={`badge ${tone}`}>{decision === "proceed" ? "Proceed" : "Gather more evidence"}</span>
     </div>
     <div className="sufficiency-gauge">
@@ -115,7 +117,7 @@ function SufficiencyPanel({ summary, session }: { summary: ReceiptSummary; sessi
     </div>}
     {summary.pipeline && <div className="token-note">
       <span className="badge neutral">Legacy score</span>
-      <p>The score above is the persisted <strong>legacy-sufficiency-v1</strong> score. Pipeline verification is pending: the verification stage is not implemented, so no verification score or passed result is claimed.</p>
+      <p>The score above is retained only for historical compatibility. The pipeline’s authoritative decision is <strong>Evidence Coverage v2</strong>, shown in the pipeline assessment below.</p>
     </div>}
     <EvidenceUploadPanel summary={summary} session={session} />
     <details className="token-limitations">
@@ -175,6 +177,7 @@ function PipelineOverview({ summary }: { summary: ReceiptSummary }) {
   const conflicts = pipeline.cq.findings.filter(({ category, detectorId }) =>
     category === "conflict" && detectorId !== "legacy-conflict");
   const legacyConflicts = pipeline.cq.findings.filter(({ detectorId }) => detectorId === "legacy-conflict");
+  const coverage = pipeline.evidenceCoverageV2;
   return <section className="warning-card" aria-labelledby="pipeline-title">
     <div className="card-title-row">
       <h3 id="pipeline-title">Pipeline assessment</h3>
@@ -193,7 +196,37 @@ function PipelineOverview({ summary }: { summary: ReceiptSummary }) {
       </div>
     </div>
     <p>{display(pipeline.classification.reason)}</p>
-    <p><span className="badge warning">Verification pending</span>{" "}Verification is not implemented; its decision is not evaluated and no verification score is available.</p>
+    <p><span className={`badge ${pipeline.verification.source === "evidence-integrity-v1"
+      && pipeline.verification.decision === "passed" ? "success" : "danger"}`}>
+      {pipeline.verification.source === "evidence-integrity-v1"
+        ? `Integrity ${pipeline.verification.decision}` : "Integrity not verified"}
+    </span>{" "}Protected evidence integrity is authoritative for approval and handoff.</p>
+    <h4>Evidence Coverage v2 · authoritative</h4>
+    {coverage === undefined || coverage.status === "unavailable"
+      ? <p className="coverage-integrity">Evidence Coverage v2 is unavailable. Reprepare this pipeline assessment before approval or durable work.</p>
+      : <>
+        <div className="sufficiency-gauge">
+          <strong className="sufficiency-percent">{number(coverage.coverage)}%</strong>
+          <div className="sufficiency-track" role="img"
+            aria-label={`Evidence Coverage v2 ${coverage.coverage} percent, ${coverage.verdict}`}>
+            <span className={`sufficiency-fill is-${coverage.verdict}`} style={{ width: `${coverage.coverage}%` }} />
+          </div>
+        </div>
+        <p>Verdict: <strong>{humanize(coverage.verdict)}</strong>. Action: {humanize(coverage.action)}.</p>
+        <ul className="sufficiency-requirements">
+          {coverage.parameters.map((parameter) => <li key={parameter.id} className={`is-${parameter.status}`}>
+            <span className="requirement-mark" aria-hidden="true">
+              {parameter.status === "satisfied" ? "✓" : parameter.status === "partial" ? "~" : "✕"}
+            </span>
+            <span className="requirement-label">{display(parameter.label)}</span>
+            <span className="requirement-weight">
+              {number(parameter.baseWeight)} base · {number(parameter.normalizedWeight)} normalized · {number(parameter.earnedPoints)} earned
+            </span>
+            <span className="requirement-finding">{display(parameter.finding)}</span>
+            {parameter.nextAction && <span className="requirement-action">{display(parameter.nextAction)}</span>}
+          </li>)}
+        </ul>
+      </>}
     <h4>Canonical CQ evaluations</h4>
     <div className="warning-counts">
       {canonical.map((evaluation) => <EvaluationRow key={evaluation.detectorId} evaluation={evaluation} />)}
@@ -295,7 +328,16 @@ function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSum
 function DecisionPanel({ summary, session }: { summary: ReceiptSummary; session: ReceiptSession }) {
   const acknowledgeId = useId();
   const digestsId = useId();
-  const disabled = session.busy || summary.readiness.status !== "ready" || summary.status !== "pending";
+  const pipelineCoverage = summary.pipeline?.evidenceCoverageV2;
+  const pipelineBlocked = summary.pipeline !== undefined && (
+    summary.pipeline.verification.source !== "evidence-integrity-v1"
+    || summary.pipeline.verification.decision !== "passed"
+    || pipelineCoverage === undefined
+    || pipelineCoverage.status === "unavailable"
+    || pipelineCoverage.verdict === "invalid"
+  );
+  const disabled = session.busy || summary.status !== "pending" || pipelineBlocked
+    || (summary.pipeline === undefined && summary.readiness.status !== "ready");
   return <section className="decision-section" id="local-decision" aria-labelledby="decision-title">
     <div className="decision-header">
       <div><span className="eyebrow">03 / Your decision</span><h2 id="decision-title">

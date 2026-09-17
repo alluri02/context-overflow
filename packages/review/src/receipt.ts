@@ -1,11 +1,14 @@
 import { z } from "zod";
 import {
-  createSourceIndex, hashText, evaluateEvidenceGate, formatSufficiency, deriveDeveloperSignals, deriveMissingFacts,
+  compareSufficiency, createSourceIndex, hashText, evaluateEvidenceGate, formatSufficiency, deriveDeveloperSignals, deriveMissingFacts,
   deriveModelFitFacts, deriveReductionFacts, deriveRepetitionCandidates, deriveRepetitionFacts, deriveSourceMatches,
   gateFor, SourceMatchesReportSchema, withExactContentMatches,
   CqEvaluationSchema, CompressionMetadataSchema, FindingSchema, MissingFactsReportSchema,
+  EvidenceCoverageV2IdentitySchema, EvidenceCoverageV2IntegritySchema,
+  EvidenceCoverageV2ProjectionSchema, EvidenceCoverageV2UnavailableSchema,
+  EvidenceCoverageV2WorkflowSchema, unavailableEvidenceCoverageV2,
   HashSchema, IdentifierSchema, PipelineClassificationEnvelopeSchema, PipelinePolicyIdentitySchema, ProjectionBindingSchema,
-  ProtectionResultSchema, RepetitionCandidatesSchema, SufficiencyReportSchema,
+  RepetitionCandidatesSchema, SufficiencyReportSchema,
 } from "@context-overflow/core";
 import type {
   ArtifactType, ContextWarning, EvidenceCoverage, EvidencePriority, EvidenceSpan,
@@ -73,13 +76,23 @@ export const PipelineFactsSummarySchema = z.strictObject({
     source: z.literal("legacy-sufficiency-v1"),
     report: SufficiencyReportSchema,
   }),
-  verification: z.strictObject({
-    source: z.literal("verification-placeholder-v1"),
-    implementation: z.literal("passthrough-v1"),
-    status: z.literal("not-implemented"),
-    decision: z.literal("not-evaluated"),
-    verificationScore: z.null(),
-  }),
+  evidenceCoverageV2: EvidenceCoverageV2ProjectionSchema.optional(),
+  verification: z.discriminatedUnion("source", [
+    z.strictObject({
+      source: z.literal("verification-placeholder-v1"),
+      implementation: z.literal("passthrough-v1"),
+      status: z.literal("not-implemented"),
+      decision: z.literal("not-evaluated"),
+      verificationScore: z.null(),
+    }),
+    z.strictObject({
+      source: z.literal("evidence-integrity-v1"),
+      implementation: z.literal("evidence-integrity-v1"),
+      status: z.literal("verified"),
+      decision: z.enum(["passed", "failed"]),
+      verificationScore: z.union([z.literal(0), z.literal(1)]),
+    }),
+  ]),
   cq: z.strictObject({
     evaluations: z.array(CqEvaluationSchema).length(8),
     findings: z.array(FindingSchema).max(256),
@@ -107,7 +120,17 @@ export const PipelineCaseFileProjectionSchema = z.strictObject({
   classificationEnvelope: PipelineClassificationEnvelopeSchema,
   policy: PipelinePolicyIdentitySchema,
   legacyScore: SufficiencyReportSchema,
-  protection: ProtectionResultSchema.pick({ implementation: true, status: true }),
+  evidenceCoverageV2: EvidenceCoverageV2ProjectionSchema.optional(),
+  protection: z.discriminatedUnion("implementation", [
+    z.strictObject({
+      implementation: z.literal("passthrough-v1"),
+      status: z.literal("not-implemented"),
+    }),
+    z.strictObject({
+      implementation: z.literal("evidence-protection-v1"),
+      status: z.literal("protected"),
+    }),
+  ]),
   verification: PipelineFactsSummarySchema.shape.verification,
   cq: PipelineFactsSummarySchema.shape.cq,
 }).superRefine((pipeline, context) => {
@@ -174,13 +197,33 @@ export const PipelineReceiptProjectionSchema = z.strictObject({
     percent: z.number().int().min(0).max(100),
     verdict: z.enum(["insufficient", "partial", "sufficient"]),
   }),
-  verification: z.strictObject({
-    source: z.literal("verification-placeholder-v1"),
-    implementation: z.literal("passthrough-v1"),
-    status: z.literal("not-implemented"),
-    decision: z.literal("not-evaluated"),
-    verificationScore: z.null(),
-  }),
+  evidenceCoverageV2: z.union([
+    EvidenceCoverageV2UnavailableSchema,
+    z.strictObject({
+      method: z.literal("evidence-coverage-v2"),
+      schemaVersion: z.literal(2),
+      status: z.literal("available"),
+      workflow: EvidenceCoverageV2WorkflowSchema,
+      identity: EvidenceCoverageV2IdentitySchema,
+      integrity: EvidenceCoverageV2IntegritySchema,
+      coverage: z.number().min(0).max(100),
+      verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
+      action: z.enum(["block", "caution", "proceed"]),
+      proposedExitCode: z.union([z.literal(0), z.literal(2), z.literal(3)]),
+      parameters: z.array(z.strictObject({
+        id: IdentifierSchema,
+        status: z.enum(["satisfied", "partial", "absent", "conflicting", "not-applicable"]),
+        baseWeight: z.number().int().positive().max(100),
+        normalizedWeight: z.number().min(0).max(100),
+        earnedPoints: z.number().min(0).max(100),
+        conflict: z.boolean(),
+      })).max(10),
+      failedGateIds: z.array(IdentifierSchema).max(32),
+      hasConflicts: z.boolean(),
+      reportDigest: HashSchema,
+    }),
+  ]).optional(),
+  verification: PipelineFactsSummarySchema.shape.verification,
   cq: z.strictObject({
     evaluations: z.array(z.strictObject({
       detectorId: z.string(), category: z.string(), outcome: z.string(),
@@ -238,6 +281,55 @@ export interface ReceiptSummary {
   repetition: RepetitionReceipt;
   sources: SourceSummary[];
   pipeline?: PipelineReceiptSummary;
+}
+
+export interface EvidenceCoverageDelta {
+  before: number;
+  after: number;
+  delta: number;
+  resolved: string[];
+  regressed: string[];
+  suppliedReferences: string[];
+}
+
+function roundCoverage(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function compareReceiptEvidenceCoverage(
+  before: ReceiptSummary,
+  after: ReceiptSummary,
+): EvidenceCoverageDelta {
+  const previous = before.pipeline?.evidenceCoverageV2;
+  const current = after.pipeline?.evidenceCoverageV2;
+  if (previous?.status !== "available" || current?.status !== "available") {
+    const legacy = compareSufficiency(before.gate.sufficiency, after.gate.sufficiency);
+    return legacy;
+  }
+  const rank = {
+    "not-applicable": 0,
+    absent: 1,
+    conflicting: 1,
+    partial: 2,
+    satisfied: 3,
+  } as const;
+  const previousStatuses = new Map(
+    previous.parameters.map(({ id, status }) => [id, status]),
+  );
+  return {
+    before: previous.coverage,
+    after: current.coverage,
+    delta: roundCoverage(current.coverage - previous.coverage),
+    resolved: current.parameters
+      .filter(({ id, status }) =>
+        rank[status] > rank[previousStatuses.get(id) ?? "absent"])
+      .map(({ id }) => id),
+    regressed: current.parameters
+      .filter(({ id, status }) =>
+        rank[status] < rank[previousStatuses.get(id) ?? "absent"])
+      .map(({ id }) => id),
+    suppliedReferences: [],
+  };
 }
 
 export interface FactsSummary {
@@ -392,6 +484,19 @@ function pipelineProjectionSummary(
   }
   const classification = pipelineClassification(assessment);
   const evaluations = canonicalEvaluations(assessment.body.optimization);
+  const verification = assessment.body.verification.implementation === "passthrough-v1" ? {
+    source: "verification-placeholder-v1" as const,
+    implementation: assessment.body.verification.implementation,
+    status: assessment.body.verification.status,
+    decision: assessment.body.verification.decision,
+    verificationScore: assessment.body.verification.verificationScore,
+  } : {
+    source: "evidence-integrity-v1" as const,
+    implementation: assessment.body.verification.implementation,
+    status: assessment.body.verification.status,
+    decision: assessment.body.verification.decision,
+    verificationScore: assessment.body.verification.verificationScore,
+  };
   return {
     assessment: {
       handle: assessmentHandle,
@@ -413,13 +518,9 @@ function pipelineProjectionSummary(
     },
     policy: assessment.body.policy,
     legacySufficiency: { source: "legacy-sufficiency-v1", report: assessment.body.legacyScore },
-    verification: {
-      source: "verification-placeholder-v1",
-      implementation: assessment.body.verification.implementation,
-      status: assessment.body.verification.status,
-      decision: assessment.body.verification.decision,
-      verificationScore: assessment.body.verification.verificationScore,
-    },
+    evidenceCoverageV2: assessment.body.evidenceCoverageV2
+      ?? unavailableEvidenceCoverageV2("optimizer-assessment-missing"),
+    verification,
     cq: {
       evaluations: [...evaluations],
       findings: [...assessment.body.optimization.gapFindings, ...assessment.body.optimization.conflictFindings],
@@ -454,6 +555,7 @@ export function projectPipelineCaseFile(
     classificationEnvelope,
     policy: summary.policy,
     legacyScore: summary.legacySufficiency.report,
+    evidenceCoverageV2: summary.evidenceCoverageV2,
     protection: {
       implementation: assessment.body.protection.implementation,
       status: assessment.body.protection.status,
@@ -464,6 +566,32 @@ export function projectPipelineCaseFile(
 }
 
 export function projectPipelineSummary(summary: PipelineReceiptSummary): PipelineReceiptProjection {
+  const coverage = summary.evidenceCoverageV2;
+  const compactCoverage = coverage === undefined || coverage.status === "unavailable"
+    ? coverage
+    : {
+      method: coverage.method,
+      schemaVersion: coverage.schemaVersion,
+      status: coverage.status,
+      workflow: coverage.workflow,
+      identity: coverage.identity,
+      integrity: coverage.integrity,
+      coverage: coverage.coverage,
+      verdict: coverage.verdict,
+      action: coverage.action,
+      proposedExitCode: coverage.proposedExitCode,
+      parameters: coverage.parameters.map((parameter) => ({
+        id: parameter.id,
+        status: parameter.status,
+        baseWeight: parameter.baseWeight,
+        normalizedWeight: parameter.normalizedWeight,
+        earnedPoints: parameter.earnedPoints,
+        conflict: parameter.conflict,
+      })),
+      failedGateIds: coverage.failedGates.map(({ id }) => id),
+      hasConflicts: coverage.hasConflicts,
+      reportDigest: coverage.reportDigest,
+    };
   return PipelineReceiptProjectionSchema.parse({
     assessment: summary.assessment,
     classification: summary.classification,
@@ -478,6 +606,7 @@ export function projectPipelineSummary(summary: PipelineReceiptSummary): Pipelin
       percent: summary.legacySufficiency.report.percent,
       verdict: summary.legacySufficiency.report.verdict,
     },
+    evidenceCoverageV2: compactCoverage,
     verification: summary.verification,
     projection: {
       digest: summary.projection.textHash,
@@ -945,13 +1074,33 @@ export async function reviewText(store: ReviewStore, expectedAnchor: string, bin
 export function formatReceipt(summary: ReceiptSummary): string {
   const count = summary.tokenChange;
   const sufficiency = summary.gate.sufficiency;
+  const coverage = summary.pipeline?.evidenceCoverageV2;
+  const coverageLines = coverage === undefined
+    ? []
+    : coverage.status === "unavailable"
+      ? [
+        `Evidence Coverage v2: unavailable (${coverage.reason}).`,
+        "This pipeline assessment must be recomputed before approval or durable work.",
+      ]
+      : [
+        `Evidence Coverage v2: ${coverage.coverage}% (${coverage.verdict}); action ${coverage.action}; integrity ${coverage.integrity.status}.`,
+        ...coverage.parameters.map((parameter) =>
+          `${parameter.label}: ${parameter.status}; normalized weight ${parameter.normalizedWeight}, earned ${parameter.earnedPoints}. ${parameter.finding}${parameter.nextAction === null ? "" : ` Next: ${parameter.nextAction}`}`),
+        ...coverage.failedGates.map((gate) =>
+          `Mandatory gate - ${gate.label}: ${gate.finding} Next: ${gate.nextAction}`),
+      ];
   return safeDisplay([
     "Context Overflow - local context receipt",
     summary.summary,
     "",
-    sufficiency.statement,
-    ...formatSufficiency(sufficiency).split("\n").slice(1),
-    `Gate: ${summary.gate.decision}. ${summary.gate.reasons.join(" ")}`,
+    ...coverageLines,
+    ...(summary.pipeline === undefined ? [
+      sufficiency.statement,
+      ...formatSufficiency(sufficiency).split("\n").slice(1),
+      `Gate: ${summary.gate.decision}. ${summary.gate.reasons.join(" ")}`,
+    ] : [
+      `Legacy v1 compatibility score: ${sufficiency.percent}% (${sufficiency.verdict}); not authoritative.`,
+    ]),
     "",
     `Review: ${summary.status}; readiness: ${summary.readiness.status}`,
     `Anchor: ${summary.binding.anchorCaseHandle}`,

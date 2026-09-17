@@ -10,7 +10,11 @@ import {
   type OptimizationResult,
   type VerificationInput,
 } from "@context-overflow/core";
-import { passThroughVerify } from "@context-overflow/review";
+import {
+  passThroughVerify,
+  protectEvidence,
+  verifyEvidenceIntegrity,
+} from "@context-overflow/review";
 import { intakeOf } from "./evidence-helpers.ts";
 
 function cancellation() {
@@ -194,4 +198,50 @@ test("a future verifier can inspect complete readonly inputs without internals",
     input.currentPolicy.verificationVersion,
   ];
   assert.ok(seen.every((value) => value !== undefined));
+});
+
+test("real integrity verification binds the exact reduced prompt, sources, and policy", async () => {
+  const base = fixture();
+  const protection = await protectEvidence(
+    { optimization: base.optimization },
+    cancellation(),
+  );
+  const input: VerificationInput = {
+    ...base,
+    protection,
+    currentPolicy: {
+      ...base.currentPolicy,
+      protectionVersion: "evidence-protection-v1",
+      verificationVersion: "evidence-integrity-v1",
+    },
+  };
+  const passed = await verifyEvidenceIntegrity(input, cancellation());
+  assert.equal(passed.implementation, "evidence-integrity-v1");
+  assert.equal(passed.decision, "passed");
+  assert.equal(passed.verificationScore, 1);
+  if (passed.implementation !== "evidence-integrity-v1") {
+    throw new Error("Expected real verification.");
+  }
+  assert.deepEqual(passed.failures, []);
+  assert.equal(passed.measurements.protectedEvidenceRecall, 1);
+  assert.equal(passed.measurements.protectedEvidenceExactness, 1);
+  assert.equal(passed.measurements.sourceProvenanceRetention, 1);
+
+  const wrongReview = await verifyEvidenceIntegrity({
+    ...input,
+    currentReview: {
+      ...input.currentReview,
+      preparation: {
+        ...input.currentReview.preparation,
+        preparedTextHash: `sha256:${"9".repeat(64)}`,
+      },
+    },
+  }, cancellation());
+  assert.equal(wrongReview.implementation, "evidence-integrity-v1");
+  assert.equal(wrongReview.decision, "failed");
+  assert.equal(wrongReview.verificationScore, 0);
+  if (wrongReview.implementation !== "evidence-integrity-v1") {
+    throw new Error("Expected real verification.");
+  }
+  assert.ok(wrongReview.failures.some((failure) => /current review/.test(failure)));
 });

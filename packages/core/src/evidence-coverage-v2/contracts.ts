@@ -410,7 +410,7 @@ export const EvidenceCoverageV2GateFailureSchema = z.strictObject({
 export type EvidenceCoverageV2GateFailure = z.infer<typeof EvidenceCoverageV2GateFailureSchema>;
 
 export const EVIDENCE_COVERAGE_V2_AUTHORITY_NOTICE =
-  "Shadow recommendation only. Evidence sufficiency v1 remains authoritative for enforcement, approval, and handoff." as const;
+  "Evidence Coverage v2 is authoritative for pipeline evidence gating. Protected-evidence integrity remains a separate non-overridable requirement." as const;
 
 export const EvidenceCoverageV2UnavailableReasonSchema = z.enum([
   "optimizer-assessment-missing",

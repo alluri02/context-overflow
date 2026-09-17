@@ -1,6 +1,18 @@
 import { evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
+import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
+
+export function deriveTaskIntentFact(context: EvidenceCoverageV2PipelineParameterContext) {
+  return {
+    targetFailureIdentified: context.optimization.originalAnalysis.failures.length > 0,
+    desiredOutcomeIdentified: context.envelope.binary.confidence >= 0.5,
+    scopeIdentified: !context.envelope.binary.ambiguous,
+    rootCauseRequested: /\b(?:why|cause|root cause|diagnos)/i.test(context.intake.request ?? ""),
+    conflict: context.envelope.binary.ambiguous,
+    provenanceIds: ["request-classification"],
+  };
+}
 
 export const taskIntentParameter = Object.freeze({
   id: "task_intent",

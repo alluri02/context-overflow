@@ -2,6 +2,7 @@ import { z } from "zod";
 import { IntakeOutputSchema } from "./intake.js";
 import { PreparedContextSchema } from "./preparation.js";
 import { SufficiencyReportSchema } from "./sufficiency.js";
+import { EvidenceCoverageV2ProjectionSchema } from "./evidence-coverage-v2/index.js";
 import { TokenChangeSchema, TokenCountSchema } from "./tokenizer.js";
 import {
   EvidenceContractSchema,
@@ -12,7 +13,7 @@ import {
   WorkflowClassificationSchema,
   WorkflowSourceBindingSchema,
 } from "./workflow-contracts.js";
-import { DescriptionSchema, HashSchema, IdentifierSchema, TextSchema } from "./source.js";
+import { DescriptionSchema, HashSchema, IdentifierSchema, TextSchema, hashText } from "./source.js";
 import { EvidenceIdSchema, SourceReferenceSchema } from "./contracts.js";
 import {
   OriginalAnalysisProjectionSchema,
@@ -28,8 +29,8 @@ export const PipelinePolicyIdentitySchema = z.strictObject({
   classifierVersion: ClassifierVersionSchema,
   analysisVersion: z.literal("analysis-v1"),
   reductionPolicy: z.strictObject({ id: z.literal("reversible"), version: z.literal("v1") }),
-  protectionVersion: z.literal("passthrough-v1"),
-  verificationVersion: z.literal("passthrough-v1"),
+  protectionVersion: z.enum(["passthrough-v1", "evidence-protection-v1"]),
+  verificationVersion: z.enum(["passthrough-v1", "evidence-integrity-v1"]),
 });
 export type PipelinePolicyIdentity = z.infer<typeof PipelinePolicyIdentitySchema>;
 
@@ -41,12 +42,13 @@ export const PipelineStageSchema = z.enum([
   "optimize-conflict",
   "protect",
   "verify",
+  "evidence-coverage-v2",
   "legacy-score",
 ]);
 export type PipelineStage = z.infer<typeof PipelineStageSchema>;
 export const PIPELINE_STAGE_ORDER: readonly PipelineStage[] = [
   "classify", "analyze", "optimize-noise", "optimize-gap", "optimize-conflict",
-  "protect", "verify", "legacy-score",
+  "protect", "verify", "evidence-coverage-v2", "legacy-score",
 ];
 
 export const EvaluationOutcomeSchema = z.enum([
@@ -379,20 +381,83 @@ export interface LegacyScoreInput {
   readonly optimization?: OptimizationResult;
 }
 
-export const ProtectionResultSchema = z.strictObject({
+const PassthroughProtectionResultSchema = z.strictObject({
   implementation: z.literal("passthrough-v1"),
   status: z.literal("not-implemented"),
   input: OptimizationResultSchema,
 });
+
+const EvidenceProtectionResultSchema = z.strictObject({
+  implementation: z.literal("evidence-protection-v1"),
+  status: z.literal("protected"),
+  requiredEvidenceIds: z.array(EvidenceIdSchema).max(4096)
+    .refine((ids) => new Set(ids).size === ids.length, "Required evidence IDs must be unique."),
+  input: OptimizationResultSchema,
+}).superRefine((result, context) => {
+  const expected = result.input.noise.compression.protectedEvidenceIds;
+  const manifest = result.input.noise.preparedContext.context.evidenceManifest
+    .map(({ id }) => id);
+  if (JSON.stringify(result.requiredEvidenceIds) !== JSON.stringify(expected)
+    || JSON.stringify(result.requiredEvidenceIds) !== JSON.stringify(manifest)) {
+    context.addIssue({
+      code: "custom",
+      path: ["requiredEvidenceIds"],
+      message: "Protection must bind the optimizer's exact complete canonical evidence manifest.",
+    });
+  }
+});
+
+export const ProtectionResultSchema = z.discriminatedUnion("implementation", [
+  PassthroughProtectionResultSchema,
+  EvidenceProtectionResultSchema,
+]);
 export type ProtectionResult = z.infer<typeof ProtectionResultSchema>;
 
-export const VerificationResultSchema = z.strictObject({
+const PassthroughVerificationResultSchema = z.strictObject({
   implementation: z.literal("passthrough-v1"),
   status: z.literal("not-implemented"),
   decision: z.literal("not-evaluated"),
   verificationScore: z.null(),
-  input: ProtectionResultSchema,
+  input: PassthroughProtectionResultSchema,
 });
+
+const IntegrityMeasurementsSchema = z.strictObject({
+  requiredEvidence: z.number().int().nonnegative().max(4096),
+  preservedEvidence: z.number().int().nonnegative().max(4096),
+  exactEvidence: z.number().int().nonnegative().max(4096),
+  provenanceEvidence: z.number().int().nonnegative().max(4096),
+  protectedEvidenceRecall: z.number().min(0).max(1),
+  protectedEvidenceExactness: z.number().min(0).max(1),
+  sourceProvenanceRetention: z.number().min(0).max(1),
+});
+
+const EvidenceIntegrityVerificationResultSchema = z.strictObject({
+  implementation: z.literal("evidence-integrity-v1"),
+  status: z.literal("verified"),
+  decision: z.enum(["passed", "failed"]),
+  verificationScore: z.union([z.literal(0), z.literal(1)]),
+  failures: z.array(DescriptionSchema).max(64),
+  measurements: IntegrityMeasurementsSchema,
+  input: EvidenceProtectionResultSchema,
+}).superRefine((result, context) => {
+  const passed = result.failures.length === 0
+    && result.measurements.protectedEvidenceRecall === 1
+    && result.measurements.protectedEvidenceExactness === 1
+    && result.measurements.sourceProvenanceRetention === 1;
+  if (result.decision !== (passed ? "passed" : "failed")
+    || result.verificationScore !== (passed ? 1 : 0)) {
+    context.addIssue({
+      code: "custom",
+      path: ["decision"],
+      message: "Integrity decision and score must agree with exact verification measurements and failures.",
+    });
+  }
+});
+
+export const VerificationResultSchema = z.discriminatedUnion("implementation", [
+  PassthroughVerificationResultSchema,
+  EvidenceIntegrityVerificationResultSchema,
+]);
 export type VerificationResult = z.infer<typeof VerificationResultSchema>;
 
 export const ProjectionBindingSchema = z.strictObject({
@@ -417,7 +482,8 @@ export const AssessmentBodySchema = z.strictObject({
   protection: ProtectionResultSchema,
   verification: VerificationResultSchema,
   legacyScore: SufficiencyReportSchema,
-  scoreSource: z.literal("legacy-sufficiency-v1"),
+  scoreSource: z.enum(["legacy-sufficiency-v1", "evidence-coverage-v2"]),
+  evidenceCoverageV2: EvidenceCoverageV2ProjectionSchema.optional(),
   projection: ProjectionBindingSchema,
   baseReviewBinding: z.strictObject({
     generation: z.uuid(),
@@ -439,6 +505,37 @@ export const AssessmentBodySchema = z.strictObject({
       path: ["policy", "classifierVersion"],
       message: "Pipeline policy classifier identity must match the persisted classification envelope.",
     });
+  }
+  const coverage = assessment.evidenceCoverageV2;
+  if (assessment.scoreSource === "evidence-coverage-v2"
+    && coverage?.status !== "available") {
+    context.addIssue({
+      code: "custom",
+      path: ["scoreSource"],
+      message: "Evidence Coverage v2 can be authoritative only when its bound result is available.",
+    });
+  }
+  if (coverage?.status === "available") {
+    const document = assessment.optimization.noise.preparedContext;
+    if (coverage.identity.caseHandle !== assessment.preparation.caseHandle
+      || coverage.identity.packageId !== document.context.id
+      || coverage.identity.packageDigest !== hashText(JSON.stringify(document))
+      || coverage.identity.payloadDigest !== assessment.preparation.preparedTextHash) {
+      context.addIssue({
+        code: "custom",
+        path: ["evidenceCoverageV2", "identity"],
+        message: "Evidence Coverage v2 must bind to the assessment's exact prepared package and reduced prompt.",
+      });
+    }
+    const integrityPassed = assessment.verification.implementation === "evidence-integrity-v1"
+      && assessment.verification.decision === "passed";
+    if ((coverage.integrity.status === "validated") !== integrityPassed) {
+      context.addIssue({
+        code: "custom",
+        path: ["evidenceCoverageV2", "integrity"],
+        message: "Evidence Coverage v2 integrity must agree with pipeline verification.",
+      });
+    }
   }
 });
 export type AssessmentBody = z.infer<typeof AssessmentBodySchema>;

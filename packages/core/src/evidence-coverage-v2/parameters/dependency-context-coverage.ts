@@ -4,6 +4,16 @@ import {
 } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
+import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
+
+export function deriveDependencyContextFact(
+  _context: EvidenceCoverageV2PipelineParameterContext,
+) {
+  return {
+    conflict: false,
+    provenanceIds: [],
+  };
+}
 
 export const dependencyContextCoverageParameter = Object.freeze({
   id: "dependency_context_coverage",

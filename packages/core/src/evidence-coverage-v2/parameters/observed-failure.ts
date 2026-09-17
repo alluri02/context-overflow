@@ -1,6 +1,25 @@
 import { evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
+import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
+
+const OBSERVED_FAILURE_CATEGORIES = [
+  "error-message",
+  "exception-type",
+  "failing-test",
+] as const;
+
+export function deriveObservedFailureFact(context: EvidenceCoverageV2PipelineParameterContext) {
+  const evidenceIds = context.evidenceIds(OBSERVED_FAILURE_CATEGORIES);
+  const diagnosticSources = context.optimization.originalAnalysis.projection?.diagnostics.sources ?? [];
+  return {
+    completeSignal: evidenceIds.length > 0
+      && diagnosticSources.length > 0
+      && diagnosticSources.every(({ complete }) => complete),
+    conflict: false,
+    provenanceIds: context.provenanceIdsForEvidence(evidenceIds).slice(0, 16),
+  };
+}
 
 export const observedFailureParameter = Object.freeze({
   id: "observed_failure",

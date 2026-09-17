@@ -52,16 +52,19 @@ test("the review canvas reports the receipt's own sufficiency score to the host 
   });
   const opened = await openCanvasReview(receipt.binding.anchorCaseHandle);
   context.after(() => opened.close());
+  const coverage = receipt.pipeline?.evidenceCoverageV2;
+  assert.ok(coverage && coverage.status === "available");
   assert.deepEqual(opened.sufficiency, {
-    percent: receipt.gate.sufficiency.percent,
-    verdict: receipt.gate.sufficiency.verdict,
-    decision: receipt.gate.decision,
+    percent: Math.round(coverage.coverage),
+    verdict: coverage.verdict,
+    decision: coverage.verdict === "sufficient" || coverage.verdict === "partial"
+      ? "proceed" : "gather-more-evidence",
   });
   // The score the chrome shows must be the score the opened panel explains, so a judge
   // reading the chip and a reviewer reading the panel never see different numbers.
   assert.equal(
     sufficiencyStatus(opened.sufficiency.percent, opened.sufficiency.verdict, "Current receipt"),
-    `Sufficiency ${receipt.gate.sufficiency.percent}% · ${receipt.gate.sufficiency.verdict}`,
+    `Sufficiency ${Math.round(coverage.coverage)}% · ${coverage.verdict}`,
   );
   assert.match(opened.url, /^http:\/\/127\.0\.0\.1:\d+\//);
 });

@@ -12,7 +12,6 @@ import {
   decideEvidenceCoverageV2,
   evaluateEvidenceCoverageStatus,
   normalizeEvidenceCoverageV2Assessment,
-  rohitEvidenceCoverageV2OptimizerAdapter,
   scoreEvidenceCoverageParameter,
   scoreEvidenceCoverageV2,
 } from "@context-overflow/core/evidence-coverage-v2";
@@ -204,7 +203,7 @@ test("unknown or unverifiable bug-fix source revision blocks with zero primary p
     assert.equal(primary?.earnedPoints, 0);
     assert.equal(report.coverage, 82);
     assert.equal(report.verdict, "insufficient");
-    assert.equal(report.shadowAction, "block");
+    assert.equal(report.action, "block");
     assert.equal(report.proposedExitCode, 2);
     assert.ok(report.failedGates.some(({ id }) => id === "source-revision-compatible"));
   }
@@ -298,7 +297,7 @@ test("registry deep-copies and freezes nested parameter and gate policy objects"
   );
 });
 
-test("adapter binds exact provenance and Rohit mapping cannot assert final scoring fields", () => {
+test("adapter binds exact provenance and upstream mapping cannot assert final scoring fields", () => {
   const ctx = context("ci-failure");
   const raw = assessment("ci-failure");
   const normalized = normalizeEvidenceCoverageV2Assessment({ value: raw }, ctx);
@@ -316,33 +315,30 @@ test("adapter binds exact provenance and Rohit mapping cannot assert final scori
     (error) => error instanceof EvidenceCoverageV2AdapterError
       && error.code === "unknown-citation",
   );
-  const rohit = {
-    method: "rohit-evidence-coverage",
-    schema_version: 2,
-    workflow: raw.workflow,
-    binding: raw.identity,
-    integrity: raw.integrity,
-    verified_provenance: raw.provenance,
-    verified_facts: raw.facts,
+  const upstream = {
+    normalizedFacts: raw,
+    coverage: 100,
+    verdict: "sufficient",
+  };
+  const upstreamAdapter = {
+    name: "synthetic-upstream-adapter",
+    requiresBoundIdentity: true,
+    normalize: (value: unknown) => {
+      if (typeof value !== "object" || value === null || !("normalizedFacts" in value)) {
+        throw new TypeError("Missing normalized facts.");
+      }
+      return value.normalizedFacts;
+    },
   };
   assert.deepEqual(normalizeEvidenceCoverageV2Assessment({
-    value: rohit,
-    adapter: rohitEvidenceCoverageV2OptimizerAdapter,
+    value: upstream,
+    adapter: upstreamAdapter,
     assessedIdentity: identity,
   }, ctx), raw);
   assert.throws(
     () => normalizeEvidenceCoverageV2Assessment({
-      value: { ...rohit, schema_version: 99 },
-      adapter: rohitEvidenceCoverageV2OptimizerAdapter,
-      assessedIdentity: identity,
-    }, ctx),
-    (error) => error instanceof EvidenceCoverageV2AdapterError
-      && error.code === "unsupported-adapter",
-  );
-  assert.throws(
-    () => normalizeEvidenceCoverageV2Assessment({
-      value: { ...rohit, coverage: 100 },
-      adapter: rohitEvidenceCoverageV2OptimizerAdapter,
+      value: {},
+      adapter: upstreamAdapter,
       assessedIdentity: identity,
     }, ctx),
     (error) => error instanceof EvidenceCoverageV2AdapterError
@@ -355,17 +351,20 @@ test("integrity failure stays invalid and derived report fields and digests cann
   input.integrity = { status: "failed", reason: "Protected evidence changed." };
   const invalid = decideEvidenceCoverageV2(input);
   assert.equal(invalid.verdict, "invalid");
-  assert.equal(invalid.shadowAction, "block");
+  assert.equal(invalid.action, "block");
   assert.equal(invalid.proposedExitCode, 3);
+  assert.deepEqual(invalid.parameters, []);
   assert.deepEqual(EvidenceCoverageV2ProjectionSchema.parse(invalid), invalid);
+  const validParameter = decideEvidenceCoverageV2(
+    assessment("ci-failure"),
+  ).parameters[0]!;
   for (const forged of [
     { ...invalid, coverage: 99 },
     { ...invalid, verdict: "partial" },
     { ...invalid, reportDigest: `sha256:${"9".repeat(64)}` },
     {
       ...invalid,
-      parameters: invalid.parameters.map((row, index) =>
-        index === 0 ? { ...row, normalizedWeight: 99 } : row),
+      parameters: [validParameter],
     },
   ]) {
     assert.throws(() => EvidenceCoverageV2ProjectionSchema.parse(forged));

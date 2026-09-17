@@ -8,17 +8,18 @@ export type {
 export {
   startReview, restoreReview, reprepareReview, addEvidenceReview, revokeReview, consumeApprovedReview, loadReview,
   readStoredReview, publishPipelineReview, startPipelineReview, intakeWithEvidence,
+  assertPipelineIntegrity, assertStoredPipelineIntegrity,
 } from "./workflow.js";
 export type { PipelineMutationOptions, ValidatedReview } from "./workflow.js";
 export {
-  createReceiptSummary, createPipelineReceiptSummary, createFactsSummary, createPipelinePreparationSummary, projectPipelineSummary,
+  compareReceiptEvidenceCoverage, createReceiptSummary, createPipelineReceiptSummary, createFactsSummary, createPipelinePreparationSummary, projectPipelineSummary,
   projectPipelineCaseFile, pipelineDiagnostics, pipelineSourceMatches, pipelineRepetitionFacts, pipelineMissingFacts, pipelineReductionFacts,
   inspectReceipt, receiptPage, reviewText, retrieveReviewContent, formatReceipt,
 } from "./receipt.js";
 export { safeDisplay } from "./display.js";
 export type {
   SourceSummary, ReceiptSummary, PipelineReceiptSummary, PipelineClassificationReceipt, PipelineFactsSummary, PipelineProjectionSummary, PipelineReceiptProjection,
-  PipelineCaseFileProjection, FactsSummary, PipelinePreparationSummary, DiagnosticReceipt, CompletenessReceipt, RepetitionReceipt, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage,
+  PipelineCaseFileProjection, FactsSummary, PipelinePreparationSummary, DiagnosticReceipt, CompletenessReceipt, RepetitionReceipt, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage, EvidenceCoverageDelta,
 } from "./receipt.js";
 export {
   PipelineFactsSummarySchema, PipelineProjectionSummarySchema, PipelineReceiptProjectionSchema, PipelineCaseFileProjectionSchema,
@@ -38,12 +39,13 @@ export {
 export type { AssessmentBody, PipelineAssessment } from "./pipeline-assessment.js";
 export type { ProtectStageResult } from "./stages/protect.js";
 export type { VerifyStageResult } from "./stages/verify.js";
-export { passThroughProtect } from "./stages/protect.js";
-export { passThroughVerify } from "./stages/verify.js";
+export { passThroughProtect, protectEvidence } from "./stages/protect.js";
+export { passThroughVerify, verifyEvidenceIntegrity } from "./stages/verify.js";
 export { scoreWithLegacySufficiency } from "./legacy-score.js";
 export {
   BINARY_PIPELINE_POLICY,
   createReviewPipelineDependencies,
+  evidenceCoverageIdentityFor,
   runReviewPipeline,
   prepareReviewPipeline,
 } from "./pipeline-composition.js";

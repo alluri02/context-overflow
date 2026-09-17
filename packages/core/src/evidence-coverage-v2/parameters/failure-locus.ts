@@ -1,6 +1,30 @@
 import { evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
+import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
+
+const FAILURE_LOCUS_CATEGORIES = [
+  "stack-frame",
+  "path",
+  "line-number",
+  "failing-test",
+] as const;
+
+export function deriveFailureLocusFact(context: EvidenceCoverageV2PipelineParameterContext) {
+  const evidenceIds = context.evidenceIds(FAILURE_LOCUS_CATEGORIES);
+  const failures = context.optimization.originalAnalysis.projection?.diagnostics.sources
+    .flatMap(({ failures: values }) => values) ?? [];
+  const locations = [
+    ...failures.flatMap(({ frames }) => frames),
+    ...context.evidenceDescriptions(FAILURE_LOCUS_CATEGORIES),
+  ];
+  return {
+    locations: [...new Set(locations)].slice(0, 32),
+    unique: failures.length === 1 && evidenceIds.length > 0,
+    conflict: false,
+    provenanceIds: context.provenanceIdsForEvidence(evidenceIds).slice(0, 16),
+  };
+}
 
 export const failureLocusParameter = Object.freeze({
   id: "failure_locus",

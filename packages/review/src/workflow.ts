@@ -20,6 +20,7 @@ import type { AddedEvidence, ReviewBinding, ReviewState, ReviewSubject } from ".
 import {
   BINARY_PIPELINE_POLICY,
   createReviewPipelineDependencies,
+  evidenceCoverageIdentityFor,
 } from "./pipeline-composition.js";
 import { runContextPipeline } from "./context-pipeline.js";
 import type { ContextPipelineProjectionFactory } from "./context-pipeline.js";
@@ -374,6 +375,7 @@ async function reevaluatePipelineReview(
       currentReview: baseReviewBinding,
       baseReviewBinding,
       currentPolicy: BINARY_PIPELINE_POLICY,
+      evidenceCoverageIdentity: await evidenceCoverageIdentityFor(store, rebuilt),
       projectionFactory,
       ...(options.exactSourceBlocks === undefined ? {} : { exactSourceBlocks: options.exactSourceBlocks }),
       ...(options.authorizedSourceComparisons === undefined
@@ -541,12 +543,53 @@ export async function revokeReview(store: ReviewStore, expectedAnchor: string, b
   await beginReviewChange(store, expectedAnchor, binding, "revoked");
 }
 
+export function assertPipelineIntegrity(
+  review: ValidatedReview,
+  code: "unsafe-readiness" | "not-approved",
+): void {
+  if (review.pipeline === undefined) return;
+  const verification = review.pipeline.body.verification;
+  if (verification.implementation !== "evidence-integrity-v1"
+    || verification.decision !== "passed") {
+    throw new ReviewError(
+      code,
+      verification.implementation === "passthrough-v1"
+        ? "This pipeline assessment predates real evidence-integrity verification. Reprepare it before approval or handoff."
+        : "Protected evidence integrity verification failed. Reprepare from trusted source evidence before approval or handoff.",
+    );
+  }
+}
+
+export async function assertStoredPipelineIntegrity(
+  store: ReviewStore,
+  state: ReviewState,
+  code: "unsafe-readiness" | "not-approved",
+): Promise<void> {
+  if (state.schemaVersion !== 2 || state.pipeline === null) return;
+  const assessment = await getPipelineAssessment(store, state.pipeline.assessment.handle);
+  if (assessment.digest !== state.pipeline.assessment.digest) {
+    throw new ReviewError(code, "The persisted pipeline assessment no longer matches the review.");
+  }
+  const verification = assessment.body.verification;
+  if (verification.implementation !== "evidence-integrity-v1"
+    || verification.decision !== "passed") {
+    throw new ReviewError(
+      code,
+      verification.implementation === "passthrough-v1"
+        ? "This pipeline assessment predates real evidence-integrity verification. Reprepare it before approval or handoff."
+        : "Protected evidence integrity verification failed. Reprepare from trusted source evidence before approval or handoff.",
+    );
+  }
+}
+
 export async function consumeApprovedReview(store: ReviewStore, expectedAnchor: string, expectedBinding: ReviewBinding, decisionId: string) {
   const review = await loadReview(store, expectedAnchor, expectedBinding);
   if (review.state.status !== "approved" || review.state.decision?.id !== decisionId
-    || review.preparation.document.context.readiness.status !== "ready") {
+    || (review.pipeline === undefined
+      && review.preparation.document.context.readiness.status !== "ready")) {
     throw new ReviewError("not-approved", "There is no current user-issued approval for this exact review and payload. Nothing was handed off.");
   }
+  assertPipelineIntegrity(review, "not-approved");
   const subject = await subjectFor(store, expectedAnchor, review.preparation);
   if (!isDeepStrictEqual(subject, review.state.subject)) {
     throw stale();

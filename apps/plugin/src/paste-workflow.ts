@@ -70,8 +70,8 @@ const CanvasPipelineSummarySchema = PipelineReceiptProjectionSchema.extend({
 const SummarySchema = z.strictObject({
   lineCount: z.number().int().positive(),
   sourceCount: z.number().int().positive(),
-  percent: z.number().int().min(0).max(100),
-  verdict: z.enum(["insufficient", "partial", "sufficient"]),
+  percent: z.number().min(0).max(100),
+  verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
   decision: z.enum(["proceed", "gather-more-evidence"]),
   readiness: z.enum(["unvalidated", "ready", "needs-evidence", "blocked"]),
   statement: z.string().min(1),
@@ -348,9 +348,25 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
   const preparedTokens = countTokens(suggestedPrompt, utf8EstimateTokenizer).count;
   const savedTokens = Math.max(0, originalTokens - preparedTokens);
   const savedPercent = originalTokens === 0 ? 0 : Math.round(savedTokens / originalTokens * 100);
+  const coverage = receipt.pipeline?.evidenceCoverageV2;
+  const availableCoverage = coverage?.status === "available" ? coverage : null;
+  const verdict = availableCoverage?.verdict
+    ?? (receipt.pipeline === undefined ? receipt.gate.sufficiency.verdict : "invalid");
+  const percent = availableCoverage?.coverage
+    ?? (receipt.pipeline === undefined ? receipt.gate.sufficiency.percent : 0);
+  const decision = verdict === "sufficient" || verdict === "partial"
+    ? "proceed" as const : "gather-more-evidence" as const;
   const namedButAbsent = receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference);
+  const v2Missing = availableCoverage?.parameters
+    .filter(({ status }) => status !== "satisfied" && status !== "not-applicable")
+    .map(({ label, status, nextAction }) => {
+      const prefix = `${label} - ${status.replace(/-/g, " ")}.`;
+      const action = nextAction ?? "Add the evidence required by this parameter.";
+      const maximum = Math.max(0, 159 - prefix.length - 1);
+      return `${prefix} ${action.slice(0, maximum)}`;
+    }) ?? [];
   const suggestions = [
-    receipt.gate.decision === "gather-more-evidence"
+    decision === "gather-more-evidence"
       ? "Add missing evidence to the prompt, then rescore."
       : "Review the reduced prompt, then continue when it matches the task.",
     ...(namedButAbsent.length > 0 ? [`Attach the named files: ${namedButAbsent.join(", ")}.`] : []),
@@ -358,18 +374,22 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
   return SummarySchema.parse({
     lineCount,
     sourceCount,
-    percent: receipt.gate.sufficiency.percent,
-    verdict: receipt.gate.sufficiency.verdict,
-    decision: receipt.gate.decision,
+    percent,
+    verdict,
+    decision,
     readiness: receipt.readiness.status,
-    statement: receipt.gate.sufficiency.statement,
+    statement: availableCoverage === null
+      ? receipt.pipeline === undefined
+        ? receipt.gate.sufficiency.statement
+        : "Evidence Coverage v2 is unavailable for this pipeline assessment."
+      : `Evidence Coverage v2: ${availableCoverage.coverage}% (${availableCoverage.verdict}).`,
     originalTokens,
     preparedTokens,
     savedTokens,
     savedPercent,
-    missing: receipt.gate.sufficiency.requirements
+    missing: availableCoverage === null ? receipt.gate.sufficiency.requirements
       .filter((requirement) => requirement.status !== "present")
-      .map(compactRequirement),
+      .map(compactRequirement) : v2Missing,
     namedButAbsent,
     signals: receipt.signals.signals,
     selectedSignal: selectActedSignal(receipt),
@@ -395,7 +415,7 @@ function reviewPrompt(summary: AutomaticPasteSummary, request: string): string {
     "[CONTEXT OVERFLOW - AUTOMATIC PASTE REVIEW]",
     `The user's ${summary.lineCount}-line paste was intercepted before model processing.`,
     `Original task: ${request}`,
-    `Evidence sufficiency: ${summary.percent}% (${summary.verdict}).`,
+    `Evidence Coverage: ${summary.percent}% (${summary.verdict}).`,
     summary.statement,
     `Verdict: ${summary.verdict}; gate decision: ${summary.decision}; readiness: ${summary.readiness}.`,
     `Estimated context: ${summary.originalTokens} -> ${summary.preparedTokens} tokens; reduced by ${summary.savedTokens} (${summary.savedPercent}%).`,

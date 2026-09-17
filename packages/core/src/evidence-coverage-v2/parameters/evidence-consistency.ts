@@ -1,6 +1,31 @@
 import { evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
+import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
+
+export function deriveEvidenceConsistencyFact(
+  context: EvidenceCoverageV2PipelineParameterContext,
+) {
+  const allEvidenceIds = context.evidenceIds();
+  return {
+    conflicts: [
+      ...(allEvidenceIds.length === 0 ? [{
+        description: "Evidence consistency cannot be verified without protected diagnostic evidence.",
+        critical: false,
+        resolved: false,
+      }] : []),
+      ...context.optimization.conflictFindings.map((finding) => ({
+        description: finding.suggestedNextEvidence[0] ?? finding.findingId,
+        critical: finding.evidenceCoverage === "present",
+        resolved: false,
+      })),
+    ].slice(0, 32),
+    provenanceIds: [
+      ...context.provenanceIdsForEvidence(allEvidenceIds),
+      ...(context.runRevision === undefined ? [] : [context.runRevision.id]),
+    ].slice(0, 16),
+  };
+}
 
 export const evidenceConsistencyParameter = Object.freeze({
   id: "evidence_consistency",

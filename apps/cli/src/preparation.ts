@@ -65,6 +65,7 @@ export async function prepare(args: string[]): Promise<void> {
   if (values.json === true) {
     process.stdout.write(`${JSON.stringify({
       kind: "local-preparation-diagnostic",
+      evidenceCoverageV2: assessment.body.evidenceCoverageV2,
       sufficiency: summary.gate.sufficiency,
       signals: summary.signals,
       diagnostics: summary.diagnostics,
@@ -79,7 +80,10 @@ export async function prepare(args: string[]): Promise<void> {
       ...result,
     }, null, 2)}\n`);
   } else {
-    process.stdout.write(`Evidence sufficiency: ${summary.gate.sufficiency.percent}% (${summary.gate.sufficiency.verdict}); signals ${summary.signals.signals.map((item) => `${item.id}=${item.status}`).join(", ")}.\n`);
+    const coverage = assessment.body.evidenceCoverageV2;
+    process.stdout.write(coverage?.status === "available"
+      ? `Evidence Coverage v2: ${coverage.coverage}% (${coverage.verdict}); integrity ${coverage.integrity.status}; signals ${summary.signals.signals.map((item) => `${item.id}=${item.status}`).join(", ")}.\n`
+      : `Evidence Coverage v2: unavailable; recompute this pipeline assessment before durable work.\n`);
     process.stdout.write(result.document.context.preparedText);
   }
 }

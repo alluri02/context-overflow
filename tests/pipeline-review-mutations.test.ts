@@ -50,6 +50,21 @@ test("pipeline add-evidence publishes one new assessment and rejects the old bin
   assert.equal(updated.pipeline?.body.preparation.caseHandle, updated.preparation.caseHandle);
   assert.equal(updated.pipeline?.body.optimization.noise.canonicalPreparationBinding.caseHandle, updated.preparation.caseHandle);
   assert.equal(updated.pipeline?.body.optimization.noise.canonicalPreparationBinding.preparedTextHash, updated.binding.payloadDigest);
+  assert.equal(updated.pipeline?.body.scoreSource, "evidence-coverage-v2");
+  assert.equal(updated.pipeline?.body.evidenceCoverageV2?.status, "available");
+  if (updated.pipeline?.body.evidenceCoverageV2?.status === "available") {
+    assert.equal(updated.pipeline.body.evidenceCoverageV2.identity.caseHandle, updated.binding.caseHandle);
+    assert.equal(updated.pipeline.body.evidenceCoverageV2.identity.packageDigest, updated.binding.packageDigest);
+    assert.equal(updated.pipeline.body.evidenceCoverageV2.identity.payloadDigest, updated.binding.payloadDigest);
+    assert.equal(
+      updated.pipeline.body.evidenceCoverageV2.identity.preparationRevision,
+      updated.binding.casePreparation.revision,
+    );
+    assert.equal(
+      updated.pipeline.body.evidenceCoverageV2.identity.preparationDigest,
+      updated.binding.casePreparation.digest,
+    );
+  }
   assert.deepEqual(
     await getPipelineAssessment(store, updated.binding.pipeline.assessment.handle),
     updated.pipeline,
@@ -109,6 +124,10 @@ test("restore-then-add preserves the restored range and recomputes the new gener
   assert.equal(current.pipeline?.body.projection.textHash, current.binding.pipeline.projection.digest);
   assert.equal(current.pipeline?.body.legacyScore.percent, createPipelineReceiptSummary(current).gate.sufficiency.percent);
   assert.equal(current.pipeline?.body.legacyScore.verdict, createPipelineReceiptSummary(current).gate.sufficiency.verdict);
+  assert.equal(
+    current.pipeline?.body.evidenceCoverageV2?.status,
+    "available",
+  );
   assert.notEqual(current.binding.generation, restoredBinding.generation);
 
   const beforeReprepare = current;

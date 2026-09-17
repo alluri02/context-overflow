@@ -86,6 +86,7 @@ export const SourceStatusSchema = z.strictObject({
 
 export const ReceiptSchema = z.strictObject({
   kind: z.literal("context-overflow-receipt"),
+  packageId: IdentifierSchema,
   binding: ReviewBindingSchema,
   status: z.enum(["pending", "approved", "rejected"]),
   decision: DecisionSchema.nullable(),
@@ -108,6 +109,21 @@ export const ReceiptSchema = z.strictObject({
     evidenceCount: Count, omissionCount: Count,
   })).max(INTAKE_LIMITS.maxSources),
   pipeline: PipelineReceiptProjectionSchema.optional(),
+}).superRefine((receipt, context) => {
+  const coverage = receipt.pipeline?.evidenceCoverageV2;
+  if (coverage?.status !== "available") return;
+  if (coverage.identity.caseHandle !== receipt.binding.caseHandle
+    || coverage.identity.packageId !== receipt.packageId
+    || coverage.identity.packageDigest !== receipt.binding.packageDigest
+    || coverage.identity.payloadDigest !== receipt.binding.payloadDigest
+    || coverage.identity.preparationRevision !== receipt.binding.casePreparation.revision
+    || coverage.identity.preparationDigest !== receipt.binding.casePreparation.digest) {
+    context.addIssue({
+      code: "custom",
+      path: ["pipeline", "evidenceCoverageV2", "identity"],
+      message: "Evidence Coverage v2 must identify the exact enclosing receipt.",
+    });
+  }
 });
 
 export const FactsSchema = z.strictObject({
@@ -123,7 +139,8 @@ export const FactsSchema = z.strictObject({
 
 export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptSchema> {
   return ReceiptSchema.parse({
-    kind: "context-overflow-receipt", binding: receipt.binding, status: receipt.status, decision: receipt.decision,
+    kind: "context-overflow-receipt", packageId: receipt.packageId,
+    binding: receipt.binding, status: receipt.status, decision: receipt.decision,
     readiness: receipt.readiness.status,
     gate: { ...receipt.gate, reasons: receipt.gate.reasons.slice(0, 2) },
     tokenChange: receipt.tokenChange,

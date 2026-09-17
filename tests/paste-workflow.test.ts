@@ -49,7 +49,7 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.equal(result.kind, "review");
   if (result.kind !== "review") throw new Error("Expected an automatic review.");
   assert.match(result.modifiedPrompt, /AUTOMATIC PASTE REVIEW/);
-  assert.match(result.modifiedPrompt, /Evidence sufficiency: \d+%/);
+  assert.match(result.modifiedPrompt, /Evidence Coverage: \d+(?:\.\d+)?%/);
   assert.match(result.modifiedPrompt, /Estimated context: \d+ -> \d+ tokens; reduced by \d+/);
   assert.match(result.modifiedPrompt, /Wait for the user's decision in the review panel/);
   assert.doesNotMatch(result.modifiedPrompt, /Go ahead with original prompt|Use edited prompt and rescore|Go ahead with edited prompt/);
@@ -146,7 +146,7 @@ test("automatic paste review uses compact evidence gap copy", async (context) =>
   if (result.kind !== "review") throw new Error("Expected an automatic review.");
   assert.ok(result.summary.missing.length > 0);
   assert.ok(result.summary.missing.every((item) => item.length < 160));
-  assert.ok(result.summary.missing.some((item) => item.startsWith("Failure type - ")));
+  assert.ok(result.summary.missing.some((item) => item.startsWith("Causal evidence - ")));
   assert.ok(result.summary.suggestions.includes("Add missing evidence to the prompt, then rescore."));
   assert.doesNotMatch(result.summary.missing.join("\n"), /Next:/);
 });

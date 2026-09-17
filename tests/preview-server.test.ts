@@ -103,8 +103,14 @@ test("human-only evidence upload prepares a fresh case and returns the sufficien
     = JSON.parse(response.bytes.toString());
   assert.equal(result.receipt.status, "pending");
   assert.equal(result.receipt.counts.sources, before.counts.sources + 1);
-  assert.equal(result.delta.before, before.gate.sufficiency.percent);
-  assert.equal(result.delta.after, result.receipt.gate.sufficiency.percent);
+  const beforeCoverage = before.pipeline?.evidenceCoverageV2;
+  const afterCoverage = result.receipt.pipeline?.evidenceCoverageV2;
+  assert.equal(result.delta.before,
+    beforeCoverage?.status === "available"
+      ? beforeCoverage.coverage : before.gate.sufficiency.percent);
+  assert.equal(result.delta.after,
+    afterCoverage?.status === "available"
+      ? afterCoverage.coverage : result.receipt.gate.sufficiency.percent);
   assert.ok(result.delta.delta > 0);
   assert.ok(result.delta.suppliedReferences.some((reference) => reference.endsWith(DEMO_SCENARIO.missing.filename)));
   const stale = await http(preview.url, "/api/evidence", "POST", Buffer.from("ERROR stale\n"), {

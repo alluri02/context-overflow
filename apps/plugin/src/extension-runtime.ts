@@ -59,9 +59,15 @@ export async function openCanvasReview(anchor: string) {
   return {
     ...preview,
     sufficiency: {
-      percent: receipt.gate.sufficiency.percent,
-      verdict: receipt.gate.sufficiency.verdict,
-      decision: receipt.gate.decision,
+      percent: receipt.pipeline?.evidenceCoverageV2?.status === "available"
+        ? Math.round(receipt.pipeline.evidenceCoverageV2.coverage) : receipt.gate.sufficiency.percent,
+      verdict: receipt.pipeline?.evidenceCoverageV2?.status === "available"
+        ? receipt.pipeline.evidenceCoverageV2.verdict : receipt.gate.sufficiency.verdict,
+      decision: receipt.pipeline?.evidenceCoverageV2?.status === "available"
+        ? receipt.pipeline.evidenceCoverageV2.verdict === "sufficient"
+          || receipt.pipeline.evidenceCoverageV2.verdict === "partial"
+          ? "proceed" : "gather-more-evidence"
+        : receipt.gate.decision,
     },
   };
 }

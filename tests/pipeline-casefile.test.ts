@@ -47,8 +47,9 @@ test("pipeline case files export, import, replay and diff without recomputation"
   assert.ok(file.pipeline);
   assert.equal(file.pipeline.classification.classifierVersion, "binary-workflow-rules-v2");
   assert.equal(file.pipeline.classificationEnvelope.routing.kind, file.pipeline.classification.routing);
-  assert.equal(file.pipeline.protection.status, "not-implemented");
-  assert.equal(file.pipeline.verification.decision, "not-evaluated");
+  assert.equal(file.pipeline.protection.status, "protected");
+  assert.equal(file.pipeline.verification.decision, "passed");
+  assert.equal(file.pipeline.evidenceCoverageV2?.status, "available");
   assert.equal(file.pipeline.projectionIdentity.digest, file.pipeline.projection.textHash);
   assert.ok(file.pipeline.cq.evaluations.length === 8);
   assert.ok(file.pipeline.cq.findings.length > 0);
@@ -56,7 +57,7 @@ test("pipeline case files export, import, replay and diff without recomputation"
   assert.deepEqual(readCaseFile(Buffer.from(JSON.stringify(file), "utf8")), file);
   assert.ok(verifyCaseFile(file).checks.every((check) => check.passed));
   assert.match(caseFileReplayPrompt(file), /binary-workflow-rules-v2/);
-  assert.match(caseFileReplayPrompt(file), /not-implemented/);
+  assert.match(caseFileReplayPrompt(file), /Evidence Coverage v2/);
   assert.equal(diffCaseFiles(file, file).pipelineChanged, false);
 
   const changed = await pipelineCaseFile("configured-handoff");

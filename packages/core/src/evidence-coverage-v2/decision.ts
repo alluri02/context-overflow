@@ -46,10 +46,9 @@ const EvidenceCoverageV2AvailableShapeSchema = z.strictObject({
   thresholds: ThresholdsSchema,
   coverage: z.number().min(0).max(100),
   verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
-  shadowAction: z.enum(["block", "caution", "proceed"]),
+  action: z.enum(["block", "caution", "proceed"]),
   proposedExitCode: z.union([z.literal(0), z.literal(2), z.literal(3)]),
   parameters: z.array(EvidenceCoverageV2ParameterResultSchema)
-    .min(1)
     .max(EVIDENCE_COVERAGE_V2_LIMITS.maxParameters),
   failedGates: z.array(EvidenceCoverageV2GateFailureSchema)
     .max(EVIDENCE_COVERAGE_V2_LIMITS.maxGateFailures),
@@ -76,12 +75,38 @@ function buildEvidenceCoverageV2Report(
   registry: EvidenceCoverageV2Registry,
 ): EvidenceCoverageV2Available {
   const profile = registry.profile(assessment.workflow);
+  if (assessment.integrity.status === "failed") {
+    const assessmentDigest = hashText(JSON.stringify(assessment));
+    const withoutReportDigest = {
+      method: "evidence-coverage-v2" as const,
+      schemaVersion: 2 as const,
+      status: "available" as const,
+      workflow: assessment.workflow,
+      identity: assessment.identity,
+      integrity: assessment.integrity,
+      provenance: assessment.provenance,
+      facts: assessment.facts,
+      assessmentDigest,
+      thresholds: profile.thresholds,
+      coverage: 0,
+      verdict: "invalid" as const,
+      action: "block" as const,
+      proposedExitCode: 3 as const,
+      parameters: [],
+      failedGates: [],
+      hasConflicts: false,
+      uncertainty: EVIDENCE_COVERAGE_V2_UNCERTAINTY,
+      authority: EVIDENCE_COVERAGE_V2_AUTHORITY_NOTICE,
+    };
+    return {
+      ...withoutReportDigest,
+      reportDigest: hashText(JSON.stringify(withoutReportDigest)),
+    };
+  }
   const score = scoreEvidenceCoverageV2(assessment, registry);
   const gates = failedGates(assessment, score.parameters, registry);
   let verdict: EvidenceCoverageV2Available["verdict"];
-  if (assessment.integrity.status === "failed") {
-    verdict = "invalid";
-  } else if (gates.length > 0) {
+  if (gates.length > 0) {
     verdict = "insufficient";
   } else {
     const numerical = coverageMeetsThreshold(score, profile.thresholds.sufficient)
@@ -90,11 +115,11 @@ function buildEvidenceCoverageV2Report(
     const parameters = new Map(score.parameters.map((parameter) => [parameter.id, parameter]));
     verdict = profile.capVerdict?.(assessment, parameters, numerical) ?? numerical;
   }
-  const shadowAction: EvidenceCoverageV2Available["shadowAction"] =
+  const action: EvidenceCoverageV2Available["action"] =
     verdict === "sufficient" ? "proceed"
       : verdict === "partial" ? "caution" : "block";
   const proposedExitCode: EvidenceCoverageV2Available["proposedExitCode"] =
-    verdict === "invalid" ? 3 : verdict === "insufficient" ? 2 : 0;
+    verdict === "insufficient" ? 2 : 0;
   const assessmentDigest = hashText(JSON.stringify(assessment));
   const withoutReportDigest = {
     method: "evidence-coverage-v2" as const,
@@ -109,7 +134,7 @@ function buildEvidenceCoverageV2Report(
     thresholds: profile.thresholds,
     coverage: score.coverage,
     verdict,
-    shadowAction,
+    action,
     proposedExitCode,
     parameters: [...score.parameters],
     failedGates: gates,

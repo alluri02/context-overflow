@@ -4,6 +4,21 @@ import {
 } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
+import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
+
+export function derivePrimaryFailurePointFact(
+  context: EvidenceCoverageV2PipelineParameterContext,
+) {
+  const derivedEvidenceIds = context.sourceResolution?.diagnosticEvidenceIds ?? [];
+  return {
+    derivedEvidenceIds,
+    conflict: context.sourceResolution?.revisionStatus === "incompatible",
+    provenanceIds: [
+      ...context.provenanceIdsForEvidence(derivedEvidenceIds),
+      ...(context.sourceResolution === undefined ? [] : [context.sourceResolution.id]),
+    ].slice(0, 16),
+  };
+}
 
 export const primaryFailurePointResolutionParameter = Object.freeze({
   id: "primary_failure_point_resolution",

@@ -1,6 +1,19 @@
 import { evaluateVerifiedParameter, provenanceOfKind } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
+import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
+
+export function deriveRunRelevanceFact(context: EvidenceCoverageV2PipelineParameterContext) {
+  const runIds = context.optimization.originalAnalysis.projection?.contradictions.declarations
+    .flatMap(({ runId }) => runId === null ? [] : [runId]) ?? [];
+  return {
+    targetRunIdentified: runIds.length > 0 || context.runRevision !== undefined,
+    occurrenceMatchesTargetRun: context.runRevision !== undefined
+      && context.runRevision.compatibility !== "incompatible",
+    conflict: context.runRevision?.compatibility === "incompatible",
+    provenanceIds: context.runRevision === undefined ? [] : [context.runRevision.id],
+  };
+}
 
 export const runRelevanceParameter = Object.freeze({
   id: "run_relevance",

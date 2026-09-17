@@ -1,6 +1,47 @@
 import { evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
+import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
+
+export function deriveEvidenceCompletenessFact(
+  context: EvidenceCoverageV2PipelineParameterContext,
+) {
+  const allEvidenceIds = context.evidenceIds();
+  const rootCauseRequested = /\b(?:why|cause|root cause|diagnos)/i
+    .test(context.intake.request ?? "");
+  const relevantFindings = context.optimization.gapFindings.filter((finding) =>
+    !(context.envelope.routing.kind === "ci-failure"
+      && finding.requirementId === "implicated-source"));
+  const criticalFinding = (finding: typeof relevantFindings[number]) =>
+    finding.evidenceCoverage === "absent"
+    && (context.envelope.routing.kind === "bug-fix"
+      || finding.detectorId === "CQ-03"
+      || finding.requirementId === "failure-signal"
+      || (finding.requirementId === "causal-chain" && rootCauseRequested));
+  const criticalOmissions = [...new Set([
+    ...(allEvidenceIds.length === 0
+      ? ["No protected diagnostic evidence is available."]
+      : []),
+    ...relevantFindings
+      .filter(criticalFinding)
+      .map((finding) => finding.suggestedNextEvidence[0] ?? finding.findingId),
+  ])].slice(0, 32);
+  const noncriticalOmissions = [...new Set(
+    relevantFindings
+      .filter((finding) => !criticalFinding(finding)
+        && finding.evidenceCoverage !== "present")
+      .map((finding) => finding.suggestedNextEvidence[0] ?? finding.findingId),
+  )].slice(0, 32);
+  return {
+    criticalOmissions,
+    noncriticalOmissions,
+    conflict: false,
+    provenanceIds: [
+      ...context.provenanceIdsForEvidence(allEvidenceIds),
+      ...(context.runRevision === undefined ? [] : [context.runRevision.id]),
+    ].slice(0, 16),
+  };
+}
 
 export const evidenceCompletenessParameter = Object.freeze({
   id: "evidence_completeness",

@@ -39,7 +39,10 @@ export function renderIssueBody(file: CaseFile, options: { readonly attachmentNa
       "",
       `Classification: \`${file.pipeline.classification.label}\` via \`${file.pipeline.classification.classifierVersion}\`; routing \`${file.pipeline.classification.routing}\` (${file.pipeline.classificationEnvelope.routing.policyVersion}).`,
       `Assessment: \`${file.pipeline.assessment.digest}\` (${file.pipeline.assessment.handle}); projection \`${file.pipeline.projection.kind}\` / \`${file.pipeline.projection.policyVersion}\` / \`${file.pipeline.projection.textHash}\`.`,
-      `Legacy score: ${file.pipeline.legacyScore.percent}% (${file.pipeline.legacyScore.verdict}); Protect \`${file.pipeline.protection.status}\`; Verify \`${file.pipeline.verification.status}\` / \`${file.pipeline.verification.decision}\`.`,
+      file.pipeline.evidenceCoverageV2?.status === "available"
+        ? `Evidence Coverage v2: ${file.pipeline.evidenceCoverageV2.coverage}% (${file.pipeline.evidenceCoverageV2.verdict}); integrity \`${file.pipeline.evidenceCoverageV2.integrity.status}\`.`
+        : "Evidence Coverage v2: unavailable; reprepare before durable work.",
+      `Legacy v1 compatibility score: ${file.pipeline.legacyScore.percent}% (${file.pipeline.legacyScore.verdict}); Protect \`${file.pipeline.protection.status}\`; Verify \`${file.pipeline.verification.status}\` / \`${file.pipeline.verification.decision}\`.`,
       `CQ evaluations: ${file.pipeline.cq.evaluations.map((evaluation) => `${evaluation.detectorId}=${evaluation.outcome}`).join(", ")}.`,
       `CQ findings: ${file.pipeline.cq.findings.length}.`,
       "",

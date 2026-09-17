@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  PageRequest, ReceiptSummary, ReviewBinding, ReviewRetrievalTarget, ReviewSection, TextRequest,
+  EvidenceCoverageDelta, PageRequest, ReceiptSummary, ReviewBinding, ReviewRetrievalTarget, ReviewSection, TextRequest,
 } from "@context-overflow/review";
-import type { SufficiencyDelta } from "@context-overflow/core/sufficiency";
 import {
   asReceiptError, assertDecisionTransition, bindingKey, bootstrap, invalidResponse, parsePage, parseSummary,
-  parseEvidenceAddition, parseText, postJson, ReceiptError, retrieve, uploadEvidence,
+  parseEvidenceAddition, parseText, postJson, receiptCoveragePercent, ReceiptError, retrieve, uploadEvidence,
 } from "./api";
 
 type Change =
@@ -37,7 +36,7 @@ export function useReceipt() {
   const [acknowledgment, setAcknowledgment] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [initialSection, setInitialSection] = useState<ReviewSection>("evidence");
-  const [evidenceDelta, setEvidenceDelta] = useState<SufficiencyDelta | null>(null);
+  const [evidenceDelta, setEvidenceDelta] = useState<EvidenceCoverageDelta | null>(null);
   const [evidenceUploadEnabled, setEvidenceUploadEnabled] = useState(false);
   const alive = useRef(true);
   const live = useRef<LiveState>({
@@ -209,7 +208,8 @@ export function useReceipt() {
     const previous = live.current.summary;
     if (previous === null) return;
     if (action.kind === "decision" && action.choice === "approve"
-      && (previous.status !== "pending" || previous.readiness.status !== "ready"
+      && (previous.status !== "pending"
+        || (previous.pipeline === undefined && previous.readiness.status !== "ready")
         || live.current.acknowledgment !== bindingKey(binding))) return;
     const label = action.kind === "restore" ? "Restoring the exact omitted block and validating a new receipt…"
       : action.kind === "reprepare" ? "Preparing and validating a fresh pending revision…"
@@ -279,7 +279,7 @@ export function useReceipt() {
         || bindingKey(next.binding) === bindingKey(binding)
         || next.status !== "pending"
         || next.counts.sources !== previous.counts.sources + 1
-        || result.delta.before !== previous.gate.sufficiency.percent) {
+        || result.delta.before !== receiptCoveragePercent(previous)) {
         throw invalidResponse();
       }
       state.summary = next;

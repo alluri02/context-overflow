@@ -215,13 +215,44 @@ function assertCommonPipelineOracles(fixture: PreparedFixture): PipelineAssessme
     "optimize-conflict",
     "protect",
     "verify",
+    "evidence-coverage-v2",
     "legacy-score",
   ]);
-  assert.equal(body.protection.status, "not-implemented");
-  assert.equal(body.verification.status, "not-implemented");
-  assert.equal(body.verification.decision, "not-evaluated");
-  assert.equal(body.verification.verificationScore, null);
-  assert.equal(body.scoreSource, "legacy-sufficiency-v1");
+  assert.equal(body.protection.status, "protected");
+  assert.equal(body.verification.status, "verified");
+  assert.equal(body.verification.decision, "passed");
+  assert.equal(body.verification.verificationScore, 1);
+  assert.equal(body.scoreSource, "evidence-coverage-v2");
+  assert.equal(body.evidenceCoverageV2?.status, "available");
+  if (body.evidenceCoverageV2?.status !== "available") {
+    throw new Error("Expected authoritative Evidence Coverage v2.");
+  }
+  assert.deepEqual(
+    body.evidenceCoverageV2.parameters.map(({ id }) => id),
+    body.evidenceCoverageV2.workflow === "ci-failure"
+      ? [
+        "task_intent",
+        "observed_failure",
+        "failure_locus",
+        "causal_chain",
+        "evidence_completeness",
+        "evidence_consistency",
+        "run_relevance",
+        "event_sequence",
+      ]
+      : [
+        "task_intent",
+        "observed_failure",
+        "failure_locus",
+        "causal_chain",
+        "evidence_completeness",
+        "evidence_consistency",
+        "run_relevance",
+        "event_sequence",
+        "primary_failure_point_resolution",
+        "dependency_context_coverage",
+      ],
+  );
   assert.equal(body.task.hash, hashText(scenario.task.text));
   assert.equal(body.originalAnalysis.task.hash, hashText(scenario.task.text));
   assert.deepEqual(
@@ -596,8 +627,8 @@ test("fixture preparation remains offline and does not invoke a model or network
   try {
     const fixture = await prepareFixture(context, "runtime-gap-conflict", ["runtime-log"]);
     assert.ok(fixture.review.pipeline);
-    assert.equal(fixture.review.pipeline.body.protection.status, "not-implemented");
-    assert.equal(fixture.review.pipeline.body.verification.status, "not-implemented");
+    assert.equal(fixture.review.pipeline.body.protection.status, "protected");
+    assert.equal(fixture.review.pipeline.body.verification.status, "verified");
   } finally {
     globalThis.fetch = originalFetch;
   }

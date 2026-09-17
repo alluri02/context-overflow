@@ -56,9 +56,12 @@ test("write gate blocks unavailable and insufficient evidence, cautions on parti
   const current = await readWriteGate(fixture.configPath);
   assert.equal(current.status, "ready");
   assert.equal(isMissingReviewGate(current), false);
-  assert.equal(current.status === "ready" && current.percent, receipt.gate.sufficiency.percent);
-  assert.equal(enforceWriteGate(current).decision, receipt.gate.sufficiency.verdict === "insufficient" ? "deny"
-    : receipt.gate.sufficiency.verdict === "partial" ? "caution" : "allow");
+  const coverage = receipt.pipeline?.evidenceCoverageV2;
+  assert.ok(coverage && coverage.status === "available");
+  assert.equal(current.status === "ready" && current.percent, coverage.coverage);
+  assert.equal(enforceWriteGate(current).decision,
+    coverage.verdict === "invalid" || coverage.verdict === "insufficient" ? "deny"
+      : coverage.verdict === "partial" ? "caution" : "allow");
   assert.equal(enforceWriteGate({
     status: "ready",
     verdict: "partial",
@@ -66,6 +69,7 @@ test("write gate blocks unavailable and insufficient evidence, cautions on parti
     percent: 76,
     reviewStatus: "pending",
     readiness: "ready",
+    integrity: "validated",
   }).decision, "caution");
   assert.deepEqual(enforceWriteGate({
     status: "ready",
@@ -74,5 +78,6 @@ test("write gate blocks unavailable and insufficient evidence, cautions on parti
     percent: 100,
     reviewStatus: "pending",
     readiness: "ready",
+    integrity: "validated",
   }), { decision: "allow" });
 });

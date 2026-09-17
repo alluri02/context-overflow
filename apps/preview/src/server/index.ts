@@ -6,14 +6,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
-  ContractError, INTAKE_LIMITS, IdentifierSchema, SourceError, compareSufficiency, decodeUtf8,
+  ContractError, INTAKE_LIMITS, IdentifierSchema, SourceError, decodeUtf8,
 } from "@context-overflow/core";
 import { IntegrityError, PreparationLimitError } from "@context-overflow/reducer";
 import { StoreError } from "@context-overflow/retrieval";
 import type { ReviewStore } from "@context-overflow/retrieval";
 import {
   AddedEvidenceSchema, PageRequestSchema, REVIEW_LIMITS, ReviewBindingSchema, ReviewError,
-  ReviewRetrievalTargetSchema, TextRequestSchema, createReceiptSummary, inspectReceipt, receiptPage,
+  ReviewRetrievalTargetSchema, TextRequestSchema, compareReceiptEvidenceCoverage,
+  createReceiptSummary, inspectReceipt, receiptPage,
   reprepareReview, restoreReview, retrieveReviewContent, reviewText, startReview,
 } from "@context-overflow/review";
 import type { AddedEvidence, ReviewBinding, ValidatedReview } from "@context-overflow/review";
@@ -328,7 +329,7 @@ export async function startPreview(options: PreviewOptions): Promise<{ url: stri
           const after = createReceiptSummary(await options.addEvidence(binding, evidence));
           json(response, {
             receipt: after,
-            delta: compareSufficiency(before.gate.sufficiency, after.gate.sufficiency),
+            delta: compareReceiptEvidenceCoverage(before, after),
           }, embedded);
           return;
         }

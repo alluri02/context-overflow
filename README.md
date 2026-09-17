@@ -24,6 +24,28 @@ Everyone else compresses context. Context Overflow tells you when the answer
 **isn't in there** — before an agent answers confidently from evidence it never
 had. A stronger model cannot compensate for missing evidence.
 
+## Evidence Coverage v2
+
+Pipeline-backed preparation now records Evidence Coverage v2 as the authoritative
+coverage score in the same sealed assessment as the reduced prompt, optimizer
+findings, and evidence-integrity result. The historical six-class v1 sufficiency
+report remains in persisted assessments only for backward compatibility.
+
+The v2 score uses one strategy file per parameter. Each strategy owns its
+pipeline fact derivation, workflow weights, status decision, earned-point logic,
+and associated mandatory gates:
+
+- CI diagnosis: task intent, observed failure, failure locus, causal chain,
+  completeness, consistency, run relevance, and event sequence.
+- Bug-fix readiness: the same eight plus primary failure-point resolution and
+  dependency-context coverage.
+
+Protection and verification run before scoring. A failed integrity result makes
+the v2 verdict invalid and blocks approval, durable writes, and handoff. An
+insufficient score blocks automatic durable writes but can still be explicitly
+accepted by a human for a bounded handoff, preserving the existing reviewed-risk
+workflow.
+
 ## Why compressing is not enough
 
 An oversized paste is one of three problems, and a developer cannot tell them

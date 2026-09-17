@@ -149,11 +149,12 @@ export function classifyDurableToolCall(toolName: string, toolArgs: unknown): Du
 export type WriteGateStatus =
   | {
     status: "ready";
-    verdict: "sufficient" | "partial" | "insufficient";
+    verdict: "sufficient" | "partial" | "insufficient" | "invalid";
     decision: "proceed" | "gather-more-evidence";
     percent: number;
     reviewStatus: "pending" | "approved" | "rejected";
     readiness: "unvalidated" | "ready" | "needs-evidence" | "blocked";
+    integrity: "validated" | "failed" | "unverified";
   }
   | { status: "unavailable"; code: string };
 
@@ -170,13 +171,24 @@ export async function readWriteGate(configPath = process.env.CONTEXT_OVERFLOW_CO
       return { status: "unavailable", code: "missing-review" };
     }
     const receipt = await inspectReceipt(store, stored.state.anchorCaseHandle);
+    const coverage = receipt.pipeline?.evidenceCoverageV2;
+    const pipelineCoverage = coverage?.status === "available" ? coverage : null;
     return {
       status: "ready",
-      verdict: receipt.gate.sufficiency.verdict,
-      decision: receipt.gate.decision,
-      percent: receipt.gate.sufficiency.percent,
+      verdict: pipelineCoverage?.verdict
+        ?? (receipt.pipeline === undefined ? receipt.gate.sufficiency.verdict : "invalid"),
+      decision: pipelineCoverage === null
+        ? receipt.pipeline === undefined ? receipt.gate.decision : "gather-more-evidence"
+        : pipelineCoverage.verdict === "sufficient" || pipelineCoverage.verdict === "partial"
+          ? "proceed" : "gather-more-evidence",
+      percent: pipelineCoverage?.coverage
+        ?? (receipt.pipeline === undefined ? receipt.gate.sufficiency.percent : 0),
       reviewStatus: receipt.status,
       readiness: receipt.readiness.status,
+      integrity: receipt.pipeline === undefined ? "validated"
+        : receipt.pipeline.verification.source === "evidence-integrity-v1"
+          ? receipt.pipeline.verification.decision === "passed" ? "validated" : "failed"
+          : "unverified",
     };
   } catch (error) {
     const code = publicError(error).code;
@@ -196,16 +208,26 @@ export function enforceWriteGate(status: WriteGateStatus): WriteGateEnforcement 
       message: `Context Overflow could not validate the active evidence gate (${status.code}). Prepare and inspect a current receipt before a durable write.`,
     };
   }
-  if (status.verdict === "insufficient") {
+  if (status.integrity !== "validated") {
     return {
       decision: "deny",
-      message: `Context Overflow blocked this durable write: evidence sufficiency is ${status.percent}% and the causal evidence is insufficient. Add the named evidence and prepare again.`,
+      message: status.integrity === "failed"
+        ? "Context Overflow blocked this durable write because protected evidence integrity verification failed. Reprepare from trusted source evidence."
+        : "Context Overflow blocked this durable write because this pipeline assessment has not completed real evidence integrity verification. Reprepare it first.",
+    };
+  }
+  if (status.verdict === "invalid" || status.verdict === "insufficient") {
+    return {
+      decision: "deny",
+      message: status.verdict === "invalid"
+        ? "Context Overflow blocked this durable write because Evidence Coverage v2 is invalid."
+        : `Context Overflow blocked this durable write: Evidence Coverage v2 is ${status.percent}% and insufficient. Add the required evidence and prepare again.`,
     };
   }
   if (status.verdict === "partial") {
     return {
       decision: "caution",
-      message: `Context Overflow evidence is partial (${status.percent}%). The durable action may proceed, but the recorded evidence gaps must remain explicit.`,
+      message: `Context Overflow Evidence Coverage v2 is partial (${status.percent}%). The durable action may proceed, but the recorded evidence gaps must remain explicit.`,
     };
   }
   return { decision: "allow" };

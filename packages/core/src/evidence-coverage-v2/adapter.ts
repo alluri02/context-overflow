@@ -1,15 +1,9 @@
-import { z } from "zod";
 import type {
   EvidenceCoverageV2BindingContext,
   EvidenceCoverageV2Provenance,
   NormalizedEvidenceCoverageV2Assessment,
 } from "./contracts.js";
 import {
-  EvidenceCoverageV2IdentitySchema,
-  EvidenceCoverageV2IntegritySchema,
-  EvidenceCoverageV2ProvenanceSchema,
-  EvidenceCoverageV2VerifiedFactsSchema,
-  EvidenceCoverageV2WorkflowSchema,
   NormalizedEvidenceCoverageV2AssessmentSchema,
 } from "./contracts.js";
 import { decideEvidenceCoverageV2 } from "./decision.js";
@@ -33,45 +27,6 @@ export const canonicalEvidenceCoverageV2OptimizerAdapter: EvidenceCoverageV2Opti
   Object.freeze({
     name: "canonical-evidence-coverage-v2-facts",
     normalize: (input: unknown) => input,
-  });
-
-const RohitEvidenceCoverageV2Schema = z.strictObject({
-  method: z.literal("rohit-evidence-coverage"),
-  schema_version: z.literal(2),
-  workflow: EvidenceCoverageV2WorkflowSchema,
-  binding: EvidenceCoverageV2IdentitySchema,
-  integrity: EvidenceCoverageV2IntegritySchema,
-  verified_provenance: z.array(EvidenceCoverageV2ProvenanceSchema),
-  verified_facts: EvidenceCoverageV2VerifiedFactsSchema,
-});
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export const rohitEvidenceCoverageV2OptimizerAdapter: EvidenceCoverageV2OptimizerAdapter =
-  Object.freeze({
-    name: "rohit-evidence-coverage-v2",
-    requiresBoundIdentity: true,
-    normalize: (input: unknown) => {
-      if (record(input) && input.method === "rohit-evidence-coverage"
-        && input.schema_version !== 2) {
-        throw new EvidenceCoverageV2AdapterError(
-          "unsupported-adapter",
-          "The Rohit optimizer assessment uses an unsupported schema version.",
-        );
-      }
-      const parsed = RohitEvidenceCoverageV2Schema.parse(input);
-      return {
-        method: "evidence-coverage-facts-v2",
-        schemaVersion: 2,
-        workflow: parsed.workflow,
-        identity: parsed.binding,
-        integrity: parsed.integrity,
-        provenance: parsed.verified_provenance,
-        facts: parsed.verified_facts,
-      };
-    },
   });
 
 export class EvidenceCoverageV2AdapterError extends Error {

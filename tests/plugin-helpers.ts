@@ -26,7 +26,10 @@ export async function pluginFixture(context: TestContext, allowContentTools = fa
   await writeFile(configPath, JSON.stringify(value));
   async function prepare() {
     return ReceiptSchema.parse(await runtime.call("context_prepare", {
-      sourceIds: ["selected"], intent: "diagnose", options: { neighborLines: 0 },
+      sourceIds: ["selected"],
+      request: "Identify the CI build failure.",
+      intent: "diagnose",
+      options: { neighborLines: 0 },
     }, new AbortController().signal));
   }
   return { directory, workspace, config, configPath, errors, runtime, prepare };

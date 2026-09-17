@@ -85,9 +85,11 @@ test("portable bundle initializes/calls/restarts over real stdio outside the che
   })).structuredContent);
   assert.equal(opened.receipt.status, "pending");
   // The human clicks this link, so its text must carry the same score the panel explains.
+  const coverage = opened.receipt.pipeline?.evidenceCoverageV2;
+  assert.ok(coverage && coverage.status === "available");
   assert.equal(
     opened.label,
-    `Sufficiency ${opened.receipt.gate.sufficiency.percent}% · ${opened.receipt.gate.sufficiency.verdict}`,
+    `Sufficiency ${Math.round(coverage.coverage)}% · ${coverage.verdict}`,
   );
   const html = await (await fetch(opened.url)).text();
   assert.match(html, /<div id="root"><\/div>/);
