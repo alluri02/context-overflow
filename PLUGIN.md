@@ -172,7 +172,7 @@ return the full payload, originals, source paths, root or diagnostic document.
 | --- | --- |
 | `context_sources` | List configured IDs/capabilities without reading content or creating state |
 | `context_prepare` | Explicit shared preparation plus a new pending review |
-| `context_open_review` | Browser fallback that explicitly starts/reopens a loopback preview; returns URL and new receipt, never approval |
+| `context_open_review` | Browser fallback that explicitly starts/reopens a loopback preview; returns URL, a sufficiency `label` for the link text, and a new receipt, never approval |
 | `context_receipt` | Read-only current bounded receipt, binding and user decision |
 | `context_inspect` | Read-only paginated evidence/provenance/omission/warning metadata |
 | `context_retrieve` | Opt-in, explicitly selected bounded content page; disabled by default |
@@ -194,7 +194,10 @@ creates a fresh prepared case under the stable anchor and invalidates prior
 approval. Each embedded canvas URL also carries a fresh high-entropy local
 capability, so another origin cannot guess and frame the approval document. If
 the canvas is unavailable, use `context_open_review` and open its exact
-`http://127.0.0.1:<port>` URL yourself.
+`http://127.0.0.1:<port>` URL yourself. That tool also returns a `label` holding
+the same `Sufficiency <percent>% · <verdict>` text, so the URL can be shown as a
+single clickable link that carries the score instead of a bare port number. The
+label is link text, not a decision: clicking it still only opens a review.
 
 Inspect sources, evidence, omissions, framing, counts and warnings; restore if
 needed; click **Approve** only for the desired current payload. Existing

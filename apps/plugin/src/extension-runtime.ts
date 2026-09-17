@@ -3,6 +3,7 @@ import { startPreview } from "@context-overflow/preview";
 import { loadConfig } from "./config.js";
 import { openConfiguredStore } from "./store.js";
 
+export { sufficiencyLabel } from "./sufficiency-label.js";
 export {
   classifyDurableToolCall,
   enforceWriteGate,

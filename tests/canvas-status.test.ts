@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { openCanvasReview } from "../apps/plugin/dist/extension-runtime.js";
+import { openCanvasReview, sufficiencyLabel } from "../apps/plugin/dist/extension-runtime.js";
 import { pluginFixture } from "./plugin-helpers.ts";
 
 const { sufficiencyStatus } = (await import(
@@ -23,8 +23,26 @@ test("canvas status falls back rather than inventing a score it does not have", 
   }
 });
 
-test("the review canvas reports the receipt's own sufficiency score to the host chrome", async (context) => {
-  const fixture = await pluginFixture(context);
+test("the canvas provider's formatter agrees with the built runtime's on every input", () => {
+  // The formatter exists twice on purpose: the canvas provider is loaded before the built
+  // runtime is resolvable, so it cannot import it. If the two ever drift, the score in the
+  // panel chrome and the score in the clickable chat link would disagree, which is exactly
+  // the kind of unsourced number this project exists to refuse.
+  const cases: [unknown, unknown][] = [
+    [43, "insufficient"], [92, "partial"], [0, "insufficient"], [100, "sufficient"], [43, ""],
+    [undefined, "insufficient"], [null, "insufficient"], ["43", "insufficient"], [Number.NaN, "insufficient"],
+    [43.5, "insufficient"], [-1, "insufficient"], [101, "insufficient"], [43, undefined], [43, null], [43, 7],
+  ];
+  for (const [percent, detail] of cases) {
+    assert.equal(
+      sufficiencyStatus(percent, detail, "Open local review"),
+      sufficiencyLabel(percent, detail, "Open local review"),
+      `formatters disagree for percent=${String(percent)} detail=${String(detail)}`,
+    );
+  }
+});
+
+test("the review canvas reports the receipt's own sufficiency score to the host chrome", async (context) => {  const fixture = await pluginFixture(context);
   const receipt = await fixture.prepare();
   const previous = process.env.CONTEXT_OVERFLOW_CONFIG;
   process.env.CONTEXT_OVERFLOW_CONFIG = fixture.configPath;

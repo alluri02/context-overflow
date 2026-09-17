@@ -84,6 +84,11 @@ test("portable bundle initializes/calls/restarts over real stdio outside the che
     name: "context_open_review", arguments: { anchor },
   })).structuredContent);
   assert.equal(opened.receipt.status, "pending");
+  // The human clicks this link, so its text must carry the same score the panel explains.
+  assert.equal(
+    opened.label,
+    `Sufficiency ${opened.receipt.gate.sufficiency.percent}% · ${opened.receipt.gate.sufficiency.verdict}`,
+  );
   const html = await (await fetch(opened.url)).text();
   assert.match(html, /<div id="root"><\/div>/);
   const script = /src="([^"]+\.js)"/.exec(html)?.[1];
