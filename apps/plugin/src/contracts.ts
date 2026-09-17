@@ -8,7 +8,8 @@ import {
   RepetitionCandidatesSchema, SourceMatchesReportSchema,
 } from "@context-overflow/core";
 import {
-  DecisionSchema, PageRequestSchema, ReviewBindingSchema, REVIEW_LIMITS, TextRequestSchema,
+  DecisionSchema, PageRequestSchema, PipelineFactsSummarySchema, PipelineReceiptProjectionSchema, ReviewBindingSchema, REVIEW_LIMITS, TextRequestSchema,
+  projectPipelineSummary,
 } from "@context-overflow/review";
 import type { ReceiptSummary } from "@context-overflow/review";
 
@@ -106,6 +107,7 @@ export const ReceiptSchema = z.strictObject({
     utf8Bytes: Count.max(INTAKE_LIMITS.maxSourceBytes), utf16Units: Count.max(INTAKE_LIMITS.maxSourceBytes),
     evidenceCount: Count, omissionCount: Count,
   })).max(INTAKE_LIMITS.maxSources),
+  pipeline: PipelineReceiptProjectionSchema.optional(),
 });
 
 export const FactsSchema = z.strictObject({
@@ -116,15 +118,19 @@ export const FactsSchema = z.strictObject({
   missingFacts: MissingFactsReportSchema,
   reduction: ReductionFactsSchema,
   modelFit: ModelFitFactsSchema,
+  pipeline: PipelineFactsSummarySchema.optional(),
 });
 
 export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptSchema> {
   return ReceiptSchema.parse({
     kind: "context-overflow-receipt", binding: receipt.binding, status: receipt.status, decision: receipt.decision,
-    readiness: receipt.readiness.status, gate: receipt.gate, tokenChange: receipt.tokenChange,
+    readiness: receipt.readiness.status,
+    gate: { ...receipt.gate, reasons: receipt.gate.reasons.slice(0, 2) },
+    tokenChange: receipt.tokenChange,
     original: receipt.original, prepared: receipt.prepared, counts: receipt.counts, warningCounts: receipt.warningCounts,
     sources: receipt.sources.map(({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount }) =>
       ({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount })),
+    ...(receipt.pipeline === undefined ? {} : { pipeline: projectPipelineSummary(receipt.pipeline) }),
   });
 }
 

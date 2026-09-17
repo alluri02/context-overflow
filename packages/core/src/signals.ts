@@ -36,6 +36,7 @@ interface SignalInput {
   readonly sourceMatches?: SourceMatchesReport;
   readonly repetitionFacts?: RepetitionFacts;
   readonly missingFactsReport?: MissingFactsReport;
+  readonly freshnessStatus?: "match" | "mismatch" | "unknown";
   readonly hasCurrentBinding?: boolean;
 }
 
@@ -66,6 +67,7 @@ export function deriveDeveloperSignals(input: SignalInput): DeveloperSignalMatri
   const incomplete = input.warnings.some((warning) => warning.code === "truncated-input")
     || input.readiness.status === "needs-evidence";
   const missingFacts = input.missingFactsReport?.facts ?? input.sufficiency.requirements.filter((requirement) => requirement.status !== "present");
+  const freshnessStatus = input.freshnessStatus;
 
   return {
     method: "developer-signals-v1",
@@ -82,8 +84,19 @@ export function deriveDeveloperSignals(input: SignalInput): DeveloperSignalMatri
         scoped.length > 0 ? `${scoped.length} scoped omission${scoped.length === 1 ? "" : "s"} is recorded with exact ranges.` : "No scoped reduction was requested."),
       signal("CQ-06", missingFacts.length > 0 ? "present" : "not-applicable",
         missingFacts.length > 0 ? `${missingFacts.length} missing evidence requirement${missingFacts.length === 1 ? "" : "s"} is named in the sufficiency report.` : "No specific missing fact is currently identified."),
-      signal("CQ-07", input.hasCurrentBinding === undefined ? "not-applicable" : input.hasCurrentBinding ? "present" : "absent",
-        input.hasCurrentBinding === undefined ? "No review binding was supplied for this standalone preparation." : input.hasCurrentBinding ? "The receipt binding was checked against exact package and payload digests." : "The receipt binding is stale and must be refreshed."),
+      signal("CQ-07",
+        freshnessStatus === "mismatch" ? "absent"
+          : freshnessStatus === "unknown" ? "partial"
+            : input.hasCurrentBinding === undefined ? "not-applicable" : input.hasCurrentBinding ? "present" : "absent",
+        freshnessStatus === "mismatch"
+          ? "An authorized source comparison found that the captured source is not current."
+          : freshnessStatus === "unknown"
+            ? "No authorized current-source comparison is recorded for this review."
+            : input.hasCurrentBinding === undefined
+              ? "No review binding was supplied for this standalone preparation."
+              : input.hasCurrentBinding
+                ? "The receipt binding was checked against exact package and payload digests."
+                : "The receipt binding is stale and must be refreshed."),
     ],
   };
 }

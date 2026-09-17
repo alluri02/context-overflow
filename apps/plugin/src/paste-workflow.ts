@@ -27,6 +27,8 @@ import {
   createReceiptSummary,
   intakeWithEvidence,
   loadReview,
+  PipelineReceiptProjectionSchema,
+  projectPipelineSummary,
 } from "@context-overflow/review";
 import type { DeveloperSignal, IntakeOutput, SufficiencyReport } from "@context-overflow/core";
 import type { ContextPipelineProjectionContext, ReceiptSummary, ReviewBinding, ValidatedReview } from "@context-overflow/review";
@@ -50,6 +52,19 @@ const AUTOMATIC_ARTIFACT_TYPES: ReadonlySet<string> = new Set([
   "issue",
 ]);
 const EVIDENCE_LINE_PREFIX = /^(?:error|fatal|warn(?:ing)?|info|debug|trace|fail(?:ed|ure)?|exception|traceback|expected|actual|assert(?:ion)?)(?:\b|:)/i;
+
+const CanvasPipelineFindingSchema = z.strictObject({
+  findingId: z.string().min(1),
+  detectorId: z.string().min(1),
+  category: z.enum(["gap", "conflict"]),
+  requirementId: z.string().nullable(),
+  factKind: z.string().nullable(),
+});
+const CanvasPipelineSummarySchema = PipelineReceiptProjectionSchema.extend({
+  cq: PipelineReceiptProjectionSchema.shape.cq.extend({
+    findings: z.array(CanvasPipelineFindingSchema).max(256),
+  }),
+});
 
 const SummarySchema = z.strictObject({
   lineCount: z.number().int().positive(),
@@ -79,6 +94,7 @@ const SummarySchema = z.strictObject({
     ambiguous: z.boolean(),
     reason: z.string().min(1),
   }).optional(),
+  pipeline: CanvasPipelineSummarySchema.optional(),
 });
 
 const LegacyAutomaticPasteStateSchema = z.strictObject({
@@ -287,6 +303,19 @@ function splitRequestAndContent(prompt: string): { request: string; content: str
     : { request: DEFAULT_REQUEST, content: prompt };
 }
 
+function projectCanvasPipelineSummary(summary: NonNullable<ReceiptSummary["pipeline"]>): z.infer<typeof CanvasPipelineSummarySchema> {
+  const projected = projectPipelineSummary(summary);
+  return CanvasPipelineSummarySchema.parse({
+    ...projected,
+    cq: {
+     ...projected.cq,
+     findings: summary.cq.findings.map(({ findingId, detectorId, category, requirementId, factKind }) => ({
+       findingId, detectorId, category, requirementId, factKind,
+     })),
+    },
+  });
+}
+
 function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, lineCount: number, sourceCount: number): AutomaticPasteSummary {
   const suggestedPrompt = suggestedPromptFor(preparation, receipt);
   const originalPrompt = [
@@ -328,6 +357,7 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
     tokenizer: `${receipt.tokenChange.after.tokenizer.name} v${receipt.tokenChange.after.tokenizer.version}`,
     tokenMethod: receipt.tokenChange.after.tokenizer.method,
     workflow: receipt.workflow,
+    ...(receipt.pipeline === undefined ? {} : { pipeline: projectCanvasPipelineSummary(receipt.pipeline) }),
   });
 }
 
@@ -524,8 +554,13 @@ export class AutomaticPasteWorkflow {
         && "stage" in stored && stored.stage === "awaiting-decision"
         && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
         && !("workflow" in stored.summary);
+      const needsPipeline = typeof stored === "object" && stored !== null
+        && "schemaVersion" in stored && stored.schemaVersion === 2
+        && "stage" in stored && stored.stage === "awaiting-decision"
+        && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
+        && !("pipeline" in stored.summary);
       this.#state = StateSchema.parse(stored);
-      if (needsSuggestedPrompt || needsWorkflow) {
+      if (needsSuggestedPrompt || needsWorkflow || needsPipeline) {
         const review = await loadReview(await this.#store(), this.#state.anchor, this.#state.binding);
         const receipt = createReceiptSummary(review);
         await this.#save(viewFor({

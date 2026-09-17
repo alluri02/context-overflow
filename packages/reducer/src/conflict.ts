@@ -43,6 +43,7 @@ export interface DeterministicConflictResult {
 function citationsFor(analysis: OriginalAnalysis, sourceId: string) {
   return analysis.citations
     .filter((citation) => citation.artifactId === sourceId)
+    .slice(0, 64)
     .map((citation) => SourceReferenceSchema.parse(citation));
 }
 
@@ -118,8 +119,8 @@ export function evaluateConflict(input: ConflictInput): ConflictResult {
       category: "conflict",
       outcome,
       reasonCodes,
-      findingIds: findings.map(({ findingId }) => findingId),
-      observedFactReferences: [...new Set(evaluated.flatMap(({ references }) => references))],
+      findingIds: findings.slice(0, 64).map(({ findingId }) => findingId),
+      observedFactReferences: [...new Set(evaluated.flatMap(({ references }) => references))].slice(0, 128),
       appliedTransformationIds: [],
     })],
     conflictFindings: findings,

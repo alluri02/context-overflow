@@ -184,8 +184,9 @@ export async function publishPipelineReview(
   store: ReviewStore,
   assessment: PipelineAssessment,
   signal?: AbortSignal,
+  anchorCaseHandle?: string,
 ): Promise<ValidatedReview> {
-  const anchor = assessment.body.preparation.caseHandle;
+  const anchor = anchorCaseHandle ?? assessment.body.preparation.caseHandle;
   const previous = await readStoredReview(store);
   signal?.throwIfAborted();
 
@@ -271,8 +272,9 @@ export async function startPipelineReview(
   store: ReviewStore,
   assessment: PipelineAssessment,
   signal?: AbortSignal,
+  anchorCaseHandle?: string,
 ): Promise<ValidatedReview> {
-  return publishPipelineReview(store, assessment, signal);
+  return publishPipelineReview(store, assessment, signal, anchorCaseHandle);
 }
 
 export async function beginReviewChange(store: ReviewStore, expectedAnchor: string, binding: ReviewBinding, reason: ReviewState["reason"]) {

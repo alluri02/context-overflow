@@ -1,21 +1,40 @@
 import { hashText } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
 import type { ReviewStore } from "@context-overflow/retrieval";
-import { createReceiptSummary, loadReview } from "@context-overflow/review";
-import { CASEFILE_LIMITS, CaseFileError, digestEvidence, sealCaseFile } from "./contracts.js";
+import { createReceiptSummary, loadReview, projectPipelineCaseFile } from "@context-overflow/review";
+import type { ValidatedReview } from "@context-overflow/review";
+import { CASEFILE_LIMITS, CaseFileError, digestEvidence, omissionPortability, sealCaseFile } from "./contracts.js";
 import type { CaseFile, EvidenceDigestInput } from "./contracts.js";
 import { replayPrompt, withReplayPrompt } from "./replay.js";
 import type { ReplayInput } from "./replay.js";
 
 export const PRODUCER_VERSION = "0.1.0";
 
-function sealEvidence(input: Omit<ReplayInput, "evidenceDigest">): ReplayInput {
-  return { ...input, evidenceDigest: digestEvidence(input as EvidenceDigestInput) };
+function sealEvidence<T extends Omit<ReplayInput, "evidenceDigest">>(input: T): T & { evidenceDigest: string } {
+  return { ...input, evidenceDigest: digestEvidence(input as unknown as EvidenceDigestInput) };
+}
+
+function omissionContent(
+  review: ValidatedReview,
+  sourceId: string,
+  range: { readonly utf16: { readonly start: number; readonly end: number } },
+  retrievalHandle: string,
+): string {
+  const source = review.preparation.root.intake.sources.find(({ artifact }) => artifact.id === sourceId);
+  if (source === undefined) {
+    throw new CaseFileError("evidence-mismatch", "An omission references a source that is not present in the independently validated intake.");
+  }
+  const content = source.artifact.content.slice(range.utf16.start, range.utf16.end);
+  if (`blob:${hashText(content)}` !== retrievalHandle) {
+    throw new CaseFileError("evidence-mismatch", "An omission's embedded content does not match its independently validated retrieval handle.");
+  }
+  return content;
 }
 
 export interface ExportOptions {
   readonly producedAt?: string;
   readonly includeEvidenceContent?: boolean;
+  readonly includeOmissionContent?: boolean;
 }
 
 export async function exportCaseFile(store: ReviewStore, expectedAnchor: string, options: ExportOptions = {}): Promise<CaseFile> {
@@ -30,11 +49,27 @@ export async function exportCaseFile(store: ReviewStore, expectedAnchor: string,
   if (omissions.length > CASEFILE_LIMITS.maxOmissions) {
     throw new CaseFileError("size-limit", `A case file carries at most ${CASEFILE_LIMITS.maxOmissions} omission records.`);
   }
-  const body = withReplayPrompt(sealEvidence({
-    kind: "context-overflow-case-file",
-    schemaVersion: 1,
-    method: "case-file-v1",
-    producer: { name: "context-overflow", version: PRODUCER_VERSION },
+  const includeOmissionContent = options.includeOmissionContent ?? options.includeEvidenceContent ?? false;
+  const omissionRecords = omissions.map((mapping) => {
+    if (mapping.kind !== "omitted") {
+      throw new CaseFileError("invalid-case-file", "An omission mapping changed kind during export.");
+    }
+    const entry = document.context.retrievalIndex.find((item) => item.handle === mapping.retrievalHandle);
+    const record = document.context.transformations.find((item) => item.id === mapping.transformationId);
+    if (entry === undefined || record === undefined) {
+      throw new CaseFileError("evidence-mismatch", "An omission has no retrievable blob or transformation record.");
+    }
+    return {
+      transformationId: mapping.transformationId, operation: record.operation, sourceId: mapping.source.artifactId,
+      range: mapping.source.range, retrievalHandle: mapping.retrievalHandle, utf8Bytes: entry.byteLength,
+      content: includeOmissionContent
+        ? omissionContent(review, mapping.source.artifactId, mapping.source.range, mapping.retrievalHandle)
+        : null,
+    };
+  });
+  const common = {
+    kind: "context-overflow-case-file" as const,
+    producer: { name: "context-overflow" as const, version: PRODUCER_VERSION },
     producedAt: options.producedAt ?? new Date().toISOString(),
     task: {
       request: root.intake.request,
@@ -49,7 +84,7 @@ export async function exportCaseFile(store: ReviewStore, expectedAnchor: string,
     sources: summary.sources.map((source) => ({
       id: source.id, name: source.name, type: source.type, hash: source.hash, handle: source.handle,
       utf8Bytes: source.utf8Bytes, evidenceCount: source.evidenceCount, omissionCount: source.omissionCount,
-      supplied: true,
+      supplied: true as const,
     })),
     evidence: document.context.evidenceManifest.map((span, index) => {
       const coverage = document.evidenceCoverage[index];
@@ -63,24 +98,30 @@ export async function exportCaseFile(store: ReviewStore, expectedAnchor: string,
         visible: coverage.outputRange !== null,
       };
     }),
-    omissions: omissions.map((mapping) => {
-      if (mapping.kind !== "omitted") {
-        throw new CaseFileError("invalid-case-file", "An omission mapping changed kind during export.");
-      }
-      const entry = document.context.retrievalIndex.find((item) => item.handle === mapping.retrievalHandle);
-      const record = document.context.transformations.find((item) => item.id === mapping.transformationId);
-      if (entry === undefined || record === undefined) {
-        throw new CaseFileError("evidence-mismatch", "An omission has no retrievable blob or transformation record.");
-      }
-      return {
-        transformationId: mapping.transformationId, operation: record.operation, sourceId: mapping.source.artifactId,
-        range: mapping.source.range, retrievalHandle: mapping.retrievalHandle, utf8Bytes: entry.byteLength,
-      };
-    }),
     warnings: document.context.warnings,
     preparedTextHash: hashText(document.context.preparedText),
     preparedTextUtf8Bytes: Buffer.byteLength(document.context.preparedText, "utf8"),
-  }));
+  };
+  const body = review.pipeline === undefined
+    ? withReplayPrompt(sealEvidence({
+        ...common,
+        schemaVersion: 1 as const,
+        method: "case-file-v1" as const,
+        omissions: omissionRecords.map(({ content: _content, ...omission }) => omission),
+      }))
+    : withReplayPrompt(sealEvidence({
+        ...common,
+        schemaVersion: 2 as const,
+        method: "case-file-v2" as const,
+        omissions: omissionRecords,
+        portable: {
+          omissions: omissionPortability({ schemaVersion: 2, omissions: omissionRecords }),
+        },
+        pipeline: projectPipelineCaseFile(
+          review.pipeline,
+          "pipeline" in review.binding ? review.binding.pipeline.assessment.handle : review.pipeline.digest,
+        ),
+      }));
   const file = sealCaseFile(body);
   const encoded = Buffer.byteLength(JSON.stringify(file), "utf8");
   if (encoded > CASEFILE_LIMITS.maxBytes) {

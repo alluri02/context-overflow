@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { hashText } from "@context-overflow/core";
-import { CASEFILE_LIMITS, CaseFileError, CaseFileSchema, digestBody, digestEvidence } from "./contracts.js";
+import {
+  CASEFILE_LIMITS, CaseFileError, CaseFileSchema, digestBody, digestEvidence, omissionPortability,
+} from "./contracts.js";
 import type { CaseFile } from "./contracts.js";
 import { replayPrompt } from "./replay.js";
 
@@ -22,12 +24,19 @@ const CHECKS = [
   "evidence-digest",
   "replay-digest",
 ] as const;
+const PIPELINE_CHECKS = ["pipeline-binding", "portable-omissions"] as const;
 
 function fail(code: CaseFileError["code"], check: string, detail: string): never {
   throw new CaseFileError(code, `Case file check "${check}" failed: ${detail} The case file is rejected; no partial content is returned.`);
 }
 
 export function parseCaseFile(input: unknown): CaseFile {
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+    const version = (input as { readonly schemaVersion?: unknown }).schemaVersion;
+    if (typeof version === "number" && version !== 1 && version !== 2) {
+      throw new CaseFileError("unsupported-version", `unsupported-version: context-overflow case-file schema version ${version} is not supported.`);
+    }
+  }
   const parsed = CaseFileSchema.safeParse(input);
   if (!parsed.success) {
     throw new CaseFileError("invalid-case-file", `This is not a valid context-overflow case file: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ")}`);
@@ -117,11 +126,33 @@ export function verifyCaseFile(input: unknown): VerifiedCaseFile {
   if (digestEvidence(file) !== file.evidenceDigest) {
     fail("digest-mismatch", "evidence-digest", "The recorded evidence digest does not match the exact bundled sources, occurrences and score.");
   }
+  if (file.schemaVersion === 2) {
+    const binary = file.pipeline.classificationEnvelope.binary;
+    if (file.pipeline.classification.label !== binary.label
+      || file.pipeline.classification.classifierVersion !== binary.classifierVersion
+      || file.pipeline.classification.confidence !== binary.confidence
+      || file.pipeline.classification.ambiguous !== binary.ambiguous
+      || file.pipeline.classification.reason !== binary.reason
+      || file.pipeline.classification.routing !== file.pipeline.classificationEnvelope.routing.kind) {
+      fail("evidence-mismatch", "pipeline-binding", "The compact binary classification does not match the bound classification envelope.");
+    }
+    if (file.pipeline.projectionIdentity.digest !== file.pipeline.projection.textHash
+      || file.pipeline.projectionIdentity.kind !== file.pipeline.projection.kind
+      || file.pipeline.projectionIdentity.policyVersion !== file.pipeline.projection.policyVersion) {
+      fail("evidence-mismatch", "pipeline-binding", "The recorded projection identity does not match the exact displayed projection.");
+    }
+    const portability = omissionPortability(file);
+    if (file.portable.omissions.embeddedCount !== portability.embeddedCount
+      || file.portable.omissions.handleOnlyCount !== portability.handleOnlyCount) {
+      fail("evidence-mismatch", "portable-omissions", "The portable omission counters do not match the omission content carried by this case file.");
+    }
+  }
   const { replayPromptHash: _hash, ...replayInput } = body;
   if (hashText(replayPrompt(replayInput)) !== file.replayPromptHash) {
     fail("digest-mismatch", "replay-digest", "The replay prompt this case file produces does not match its recorded digest.");
   }
-  return { file, checks: CHECKS.map((name) => ({ name, passed: true })) };
+  const checkNames = file.schemaVersion === 2 ? [...CHECKS, ...PIPELINE_CHECKS] : CHECKS;
+  return { file, checks: checkNames.map((name) => ({ name, passed: true })) };
 }
 
 // Categories travel inside the bundle, so a later reader can independently recheck the
@@ -158,6 +189,7 @@ export const CaseFileDiffSchema = z.strictObject({
   stillNamedButAbsent: z.array(z.string()),
   gateChanged: z.boolean(),
   evidenceChanged: z.boolean(),
+  pipelineChanged: z.boolean().default(false),
 });
 
 export type CaseFileDiff = z.infer<typeof CaseFileDiffSchema>;
@@ -184,5 +216,7 @@ export function diffCaseFiles(from: CaseFile, to: CaseFile): CaseFileDiff {
     stillNamedButAbsent: to.sufficiency.namedButAbsent.map((entry) => entry.reference),
     gateChanged: from.gate.decision !== to.gate.decision,
     evidenceChanged: from.evidenceDigest !== to.evidenceDigest,
+    pipelineChanged: JSON.stringify(from.schemaVersion === 2 ? from.pipeline : null)
+      !== JSON.stringify(to.schemaVersion === 2 ? to.pipeline : null),
   });
 }

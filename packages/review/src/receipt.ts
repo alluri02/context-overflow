@@ -1,21 +1,30 @@
+import { z } from "zod";
 import {
-  createSourceIndex, hashText, evaluateEvidenceGate, formatSufficiency, deriveDeveloperSignals, deriveRepetitionFacts,
-  gateFor, SourceMatchesReportSchema,
+  createSourceIndex, hashText, evaluateEvidenceGate, formatSufficiency, deriveDeveloperSignals, deriveMissingFacts,
+  deriveModelFitFacts, deriveReductionFacts, deriveRepetitionCandidates, deriveRepetitionFacts, deriveSourceMatches,
+  gateFor, SourceMatchesReportSchema, withExactContentMatches,
+  CqEvaluationSchema, CompressionMetadataSchema, FindingSchema, MissingFactsReportSchema,
+  HashSchema, PipelineClassificationEnvelopeSchema, PipelinePolicyIdentitySchema, ProjectionBindingSchema,
+  ProtectionResultSchema, RepetitionCandidatesSchema, SufficiencyReportSchema,
 } from "@context-overflow/core";
 import type {
   ArtifactType, ContextWarning, EvidenceCoverage, EvidencePriority, EvidenceSpan,
   EvidenceGate, Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord, DeveloperSignalMatrix,
-  PipelineAssessment, ProjectionBinding, RepetitionFacts, SourceMatchesReport,
+  BinaryWorkflowClassification, MissingFactsReport,
+  PipelineAssessment, ProjectionBinding, ReductionFacts, RepetitionCandidates,
+  RepetitionFacts, SourceMatchesReport,
 } from "@context-overflow/core";
 import { assessCompleteness, extractEvidence, parseDiagnosticFacts } from "@context-overflow/evidence";
 import type { DiagnosticFacts } from "@context-overflow/evidence";
 import type { CompletenessReport } from "@context-overflow/evidence";
+import { canonicalEvaluations } from "@context-overflow/reducer";
 import type { ReviewStore } from "@context-overflow/retrieval";
 import { PageRequestSchema, ReviewError, ReviewRetrievalTargetSchema, TextRequestSchema } from "./contracts.js";
 import type { PageRequest, ReviewBinding, ReviewRetrievalTarget, TextRequest, UserDecision } from "./contracts.js";
 import { safeDisplay } from "./display.js";
 import { assertCurrent, loadReview } from "./workflow.js";
 import type { ValidatedReview } from "./workflow.js";
+import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { classifyWorkflow } from "@context-overflow/classifiers";
 
 export interface SourceSummary {
@@ -36,6 +45,153 @@ export type CompletenessReceipt = Pick<CompletenessReport, "method" | "status"> 
 };
 export type RepetitionReceipt = { method: "cq04-repetition-v1"; groupCount: number; foldableCount: number; nonFoldableCount: number };
 export type WorkflowReceipt = Pick<ReturnType<typeof classifyWorkflow>, "label" | "confidence" | "ambiguous" | "reason">;
+
+export const PipelineFactsSummarySchema = z.strictObject({
+  assessment: z.strictObject({ handle: z.string(), digest: HashSchema, schemaVersion: z.literal(1) }),
+  projection: z.strictObject({
+    digest: HashSchema, schemaVersion: z.literal(1),
+    kind: z.enum(["automatic-conversation", "configured-handoff", "manual"]),
+    policyVersion: z.string().min(1),
+  }),
+  classification: z.strictObject({
+    label: z.enum(["ci_failure", "bug_fix"]),
+    routing: z.enum(["ci-failure", "bug-fix"]),
+    classifierVersion: z.literal("binary-workflow-rules-v1"),
+    confidence: z.number().min(0).max(1),
+    ambiguous: z.boolean(),
+    reason: z.string().min(1),
+  }),
+  policy: PipelinePolicyIdentitySchema,
+  legacySufficiency: z.strictObject({
+    source: z.literal("legacy-sufficiency-v1"),
+    report: SufficiencyReportSchema,
+  }),
+  verification: z.strictObject({
+    source: z.literal("verification-placeholder-v1"),
+    implementation: z.literal("passthrough-v1"),
+    status: z.literal("not-implemented"),
+    decision: z.literal("not-evaluated"),
+    verificationScore: z.null(),
+  }),
+  cq: z.strictObject({
+    evaluations: z.array(CqEvaluationSchema).length(8),
+    findings: z.array(FindingSchema).max(256),
+    compression: CompressionMetadataSchema,
+    sourceMatches: SourceMatchesReportSchema,
+    repetitionCandidates: RepetitionCandidatesSchema,
+    missingFacts: MissingFactsReportSchema,
+  }),
+});
+export type PipelineFactsSummary = z.infer<typeof PipelineFactsSummarySchema>;
+export const PipelineProjectionSummarySchema = PipelineFactsSummarySchema;
+export type PipelineProjectionSummary = PipelineFactsSummary;
+
+export const PipelineCaseFileProjectionSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  assessment: PipelineFactsSummarySchema.shape.assessment,
+  projection: ProjectionBindingSchema,
+  projectionIdentity: z.strictObject({
+    digest: HashSchema,
+    schemaVersion: z.literal(1),
+    kind: z.enum(["automatic-conversation", "configured-handoff", "manual"]),
+    policyVersion: z.string().min(1),
+  }),
+  classification: PipelineFactsSummarySchema.shape.classification,
+  classificationEnvelope: PipelineClassificationEnvelopeSchema,
+  policy: PipelinePolicyIdentitySchema,
+  legacyScore: SufficiencyReportSchema,
+  protection: ProtectionResultSchema.pick({ implementation: true, status: true }),
+  verification: PipelineFactsSummarySchema.shape.verification,
+  cq: PipelineFactsSummarySchema.shape.cq,
+}).superRefine((pipeline, context) => {
+  if (pipeline.projectionIdentity.digest !== pipeline.projection.textHash
+    || pipeline.projectionIdentity.kind !== pipeline.projection.kind
+    || pipeline.projectionIdentity.policyVersion !== pipeline.projection.policyVersion) {
+    context.addIssue({
+      code: "custom",
+      path: ["projectionIdentity"],
+      message: "The case-file projection identity must bind to the exact displayed projection.",
+    });
+  }
+  const binary = pipeline.classificationEnvelope.binary;
+  if (pipeline.classification.label !== binary.label
+    || pipeline.classification.classifierVersion !== binary.classifierVersion
+    || pipeline.classification.confidence !== binary.confidence
+    || pipeline.classification.ambiguous !== binary.ambiguous
+    || pipeline.classification.reason !== binary.reason
+    || pipeline.classification.routing !== pipeline.classificationEnvelope.routing.kind) {
+    context.addIssue({
+      code: "custom",
+      path: ["classification"],
+      message: "The compact classification projection must match the bound classification envelope.",
+    });
+  }
+});
+export type PipelineCaseFileProjection = z.infer<typeof PipelineCaseFileProjectionSchema>;
+
+export const PipelineReceiptProjectionSchema = z.strictObject({
+  assessment: z.strictObject({ handle: z.string(), digest: HashSchema, schemaVersion: z.literal(1) }),
+  projection: z.strictObject({
+    digest: HashSchema, schemaVersion: z.literal(1),
+    kind: z.enum(["automatic-conversation", "configured-handoff", "manual"]),
+    policyVersion: z.string().min(1),
+  }),
+  classification: z.strictObject({
+    label: z.enum(["ci_failure", "bug_fix"]),
+    routing: z.enum(["ci-failure", "bug-fix"]),
+    classifierVersion: z.literal("binary-workflow-rules-v1"),
+    confidence: z.number().min(0).max(1),
+    ambiguous: z.boolean(),
+    reason: z.string().min(1),
+  }),
+  policy: z.strictObject({
+    classifierVersion: z.string(),
+    analysisVersion: z.string(),
+    reductionPolicyVersion: z.string(),
+  }),
+  legacySufficiency: z.strictObject({
+    source: z.literal("legacy-sufficiency-v1"),
+    method: z.literal("evidence-sufficiency-v1"),
+    percent: z.number().int().min(0).max(100),
+    verdict: z.enum(["insufficient", "partial", "sufficient"]),
+  }),
+  verification: z.strictObject({
+    source: z.literal("verification-placeholder-v1"),
+    implementation: z.literal("passthrough-v1"),
+    status: z.literal("not-implemented"),
+    decision: z.literal("not-evaluated"),
+    verificationScore: z.null(),
+  }),
+  cq: z.strictObject({
+    evaluations: z.array(z.strictObject({
+      detectorId: z.string(), category: z.string(), outcome: z.string(),
+    })).length(8),
+    findingCount: z.number().int().nonnegative(),
+    compression: z.strictObject({
+      schemaVersion: z.literal(1),
+      bytes: z.strictObject({ before: z.number().int().nonnegative(), after: z.number().int().nonnegative() }),
+      outcome: z.enum(["reduced", "unchanged", "expanded"]),
+      operationCount: z.number().int().nonnegative(),
+      protectedEvidenceCount: z.number().int().nonnegative(),
+    }),
+  }),
+});
+export type PipelineReceiptProjection = z.infer<typeof PipelineReceiptProjectionSchema>;
+
+export interface PipelineClassificationReceipt {
+  label: BinaryWorkflowClassification["label"];
+  routing: "ci-failure" | "bug-fix";
+  classifierVersion: "binary-workflow-rules-v1";
+  confidence: number;
+  ambiguous: boolean;
+  reason: string;
+}
+
+export interface PipelineReceiptSummary extends Omit<PipelineFactsSummary, "projection" | "classification" | "legacySufficiency"> {
+  projection: ProjectionBinding;
+  classification: PipelineClassificationReceipt;
+  legacySufficiency: { source: "legacy-sufficiency-v1"; report: PipelineAssessment["body"]["legacyScore"] };
+}
 
 export interface ReceiptSummary {
   kind: "local-context-receipt";
@@ -58,14 +214,30 @@ export interface ReceiptSummary {
   completeness: CompletenessReceipt;
   repetition: RepetitionReceipt;
   sources: SourceSummary[];
-  pipeline?: {
-    assessment: { handle: string; digest: string; schemaVersion: 1 };
-    projection: ProjectionBinding;
-    classification: WorkflowReceipt;
-  };
+  pipeline?: PipelineReceiptSummary;
 }
 
-function pipelineDiagnostics(assessment: PipelineAssessment): DiagnosticReceipt {
+export interface FactsSummary {
+  kind: "context-overflow-facts";
+  signals: DeveloperSignalMatrix;
+  sourceMatches: SourceMatchesReport;
+  repetitionCandidates: RepetitionCandidates;
+  missingFacts: MissingFactsReport;
+  reduction: ReductionFacts;
+  modelFit: ReturnType<typeof deriveModelFitFacts>;
+  pipeline?: PipelineFactsSummary;
+}
+
+export interface PipelinePreparationSummary {
+  gate: EvidenceGate;
+  signals: DeveloperSignalMatrix;
+  diagnostics: DiagnosticReceipt;
+  completeness: CompletenessReceipt;
+  repetition: RepetitionFacts;
+  pipeline: PipelineFactsSummary;
+}
+
+export function pipelineDiagnostics(assessment: PipelineAssessment): DiagnosticReceipt {
   const projection = assessment.body.originalAnalysis.projection;
   if (projection === undefined) {
     throw new ReviewError("invalid-review", "The persisted pipeline assessment has no original-source projection.");
@@ -97,7 +269,7 @@ function pipelineDiagnostics(assessment: PipelineAssessment): DiagnosticReceipt 
   };
 }
 
-function pipelineSourceMatches(assessment: PipelineAssessment): SourceMatchesReport {
+export function pipelineSourceMatches(assessment: PipelineAssessment): SourceMatchesReport {
   const projection = assessment.body.originalAnalysis.projection;
   if (projection === undefined) {
     throw new ReviewError("invalid-review", "The persisted pipeline assessment has no source-match projection.");
@@ -119,7 +291,7 @@ function pipelineSourceMatches(assessment: PipelineAssessment): SourceMatchesRep
   });
 }
 
-function pipelineRepetitionFacts(assessment: PipelineAssessment): RepetitionFacts {
+export function pipelineRepetitionFacts(assessment: PipelineAssessment): RepetitionFacts {
   const projection = assessment.body.originalAnalysis.projection;
   if (projection === undefined) {
     throw new ReviewError("invalid-review", "The persisted pipeline assessment has no repetition projection.");
@@ -140,6 +312,180 @@ function pipelineRepetitionFacts(assessment: PipelineAssessment): RepetitionFact
   };
 }
 
+export function pipelineMissingFacts(assessment: PipelineAssessment): MissingFactsReport {
+  const projection = assessment.body.originalAnalysis.projection;
+  if (projection === undefined) {
+    throw new ReviewError("invalid-review", "The persisted pipeline assessment has no missing-facts projection.");
+  }
+  return projection.missingFacts.status === "available"
+    ? projection.missingFacts.report
+    : deriveMissingFacts(assessment.body.legacyScore);
+}
+
+export function pipelineReductionFacts(assessment: PipelineAssessment, originalBytes?: number): ReductionFacts {
+  const optimization = assessment.body.optimization;
+  const projection = assessment.body.originalAnalysis.projection;
+  if (projection === undefined) {
+    throw new ReviewError("invalid-review", "The persisted pipeline assessment has no reduction projection.");
+  }
+  return deriveReductionFacts(
+    originalBytes ?? optimization.noise.compression.bytes.before,
+    optimization.noise.preparedContext.context.preparedText,
+    optimization.noise.preparedContext.tokenChange,
+    optimization.noise.preparedContext.context.transformations,
+    null,
+    {
+      scopeKind: projection.scopes.some((scope) => scope.kind === "explicit-source-range")
+        ? "explicit-source-range"
+        : "whole-intake",
+      mandatoryEvidencePreserved: optimization.noise.compression.protectedEvidenceIds.length > 0,
+    },
+  );
+}
+
+function pipelineFreshnessStatus(assessment: PipelineAssessment): "match" | "mismatch" | "unknown" {
+  const comparisons = assessment.body.originalAnalysis.authorizedSourceComparisons ?? [];
+  if (comparisons.length === 0) return "unknown";
+  if (comparisons.some(({ status }) => status === "mismatch")) return "mismatch";
+  if (comparisons.every(({ status }) => status === "equal")) return "match";
+  return "unknown";
+}
+
+function pipelineClassification(assessment: PipelineAssessment): BinaryWorkflowClassification {
+  const classification = assessment.body.classificationEnvelope?.binary;
+  if (classification === undefined) {
+    throw new ReviewError("invalid-review", "The persisted pipeline assessment has no binary classification.");
+  }
+  return classification;
+}
+
+function pipelineProjectionSummary(
+  assessment: PipelineAssessment,
+  assessmentHandle: string,
+): PipelineReceiptSummary {
+  const projection = assessment.body.originalAnalysis.projection;
+  if (projection === undefined) {
+    throw new ReviewError("invalid-review", "The persisted pipeline assessment has no original-source projection.");
+  }
+  const classification = pipelineClassification(assessment);
+  const evaluations = canonicalEvaluations(assessment.body.optimization);
+  return {
+    assessment: {
+      handle: assessmentHandle,
+      digest: assessment.digest,
+      schemaVersion: 1,
+    },
+    projection: assessment.body.projection,
+    classification: {
+      label: classification.label,
+      routing: assessment.body.classificationEnvelope!.routing.kind,
+      classifierVersion: classification.classifierVersion,
+      confidence: classification.confidence,
+      ambiguous: classification.ambiguous,
+      reason: classification.reason,
+    },
+    policy: assessment.body.policy,
+    legacySufficiency: { source: "legacy-sufficiency-v1", report: assessment.body.legacyScore },
+    verification: {
+      source: "verification-placeholder-v1",
+      implementation: assessment.body.verification.implementation,
+      status: assessment.body.verification.status,
+      decision: assessment.body.verification.decision,
+      verificationScore: assessment.body.verification.verificationScore,
+    },
+    cq: {
+      evaluations: [...evaluations],
+      findings: [...assessment.body.optimization.gapFindings, ...assessment.body.optimization.conflictFindings],
+      compression: assessment.body.optimization.noise.compression,
+      sourceMatches: pipelineSourceMatches(assessment),
+      repetitionCandidates: projection.repetition,
+      missingFacts: pipelineMissingFacts(assessment),
+    },
+  };
+}
+
+export function projectPipelineCaseFile(
+  assessment: PipelineAssessment,
+  assessmentHandle: string,
+): PipelineCaseFileProjection {
+  const summary = pipelineProjectionSummary(assessment, assessmentHandle);
+  const classificationEnvelope = assessment.body.classificationEnvelope;
+  if (classificationEnvelope === undefined) {
+    throw new ReviewError("invalid-review", "The persisted pipeline assessment has no binary classification envelope.");
+  }
+  return PipelineCaseFileProjectionSchema.parse({
+    schemaVersion: 1,
+    assessment: summary.assessment,
+    projection: summary.projection,
+    projectionIdentity: {
+      digest: summary.projection.textHash,
+      schemaVersion: 1,
+      kind: summary.projection.kind,
+      policyVersion: summary.projection.policyVersion,
+    },
+    classification: summary.classification,
+    classificationEnvelope,
+    policy: summary.policy,
+    legacyScore: summary.legacySufficiency.report,
+    protection: {
+      implementation: assessment.body.protection.implementation,
+      status: assessment.body.protection.status,
+    },
+    verification: summary.verification,
+    cq: summary.cq,
+  });
+}
+
+export function projectPipelineSummary(summary: PipelineReceiptSummary): PipelineReceiptProjection {
+  return PipelineReceiptProjectionSchema.parse({
+    assessment: summary.assessment,
+    classification: summary.classification,
+    policy: {
+      classifierVersion: summary.policy.classifierVersion,
+      analysisVersion: summary.policy.analysisVersion,
+      reductionPolicyVersion: summary.policy.reductionPolicy.version,
+    },
+    legacySufficiency: {
+      source: summary.legacySufficiency.source,
+      method: summary.legacySufficiency.report.method,
+      percent: summary.legacySufficiency.report.percent,
+      verdict: summary.legacySufficiency.report.verdict,
+    },
+    verification: summary.verification,
+    projection: {
+      digest: summary.projection.textHash,
+      schemaVersion: 1,
+      kind: summary.projection.kind,
+      policyVersion: summary.projection.policyVersion,
+    },
+    cq: {
+      evaluations: summary.cq.evaluations.map(({ detectorId, category, outcome }) => ({
+        detectorId, category, outcome,
+      })),
+      findingCount: summary.cq.findings.length,
+      compression: {
+        schemaVersion: summary.cq.compression.schemaVersion,
+        bytes: summary.cq.compression.bytes,
+        outcome: summary.cq.compression.outcome,
+        operationCount: summary.cq.compression.operations.length,
+        protectedEvidenceCount: summary.cq.compression.protectedEvidenceIds.length,
+      },
+    },
+  });
+}
+
+function projectPipelineFactsSummary(summary: PipelineReceiptSummary): PipelineFactsSummary {
+  return PipelineFactsSummarySchema.parse({
+    ...summary,
+    projection: {
+      digest: summary.projection.textHash,
+      schemaVersion: 1,
+      kind: summary.projection.kind,
+      policyVersion: summary.projection.policyVersion,
+    },
+  });
+}
+
 export function createPipelineReceiptSummary(review: ValidatedReview): ReceiptSummary {
   const pipelineBinding = "pipeline" in review.binding ? review.binding : null;
   if (review.pipeline === undefined || pipelineBinding === null) {
@@ -149,7 +495,6 @@ export function createPipelineReceiptSummary(review: ValidatedReview): ReceiptSu
 }
 
 function createReceiptSummaryInternal(review: ValidatedReview, assessment?: PipelineAssessment): ReceiptSummary {
-  const pipelineBinding = "pipeline" in review.binding ? review.binding : null;
   const { document, root } = review.preparation;
   if (review.state.status === "invalidated") {
     throw new ReviewError("stale-review", "Reopen the invalidated review before inspection.");
@@ -174,10 +519,7 @@ function createReceiptSummaryInternal(review: ValidatedReview, assessment?: Pipe
         request: root.intake.request,
         sources: root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content, hash: artifact.hash })),
       })
-    : assessment.body.classificationEnvelope?.binary;
-  if (workflow === undefined) {
-    throw new ReviewError("invalid-review", "The persisted pipeline assessment has no binary classification.");
-  }
+    : pipelineClassification(assessment);
   const gate = assessment === undefined
     ? evaluateEvidenceGate({
         integrity: review.preparation.integrity, readiness: document.context.readiness,
@@ -235,7 +577,6 @@ function createReceiptSummaryInternal(review: ValidatedReview, assessment?: Pipe
     foldableCount: repetitionFacts.groups.filter((group) => group.foldable).length,
     nonFoldableCount: repetitionFacts.groups.filter((group) => !group.foldable).length,
   };
-  const persistedProjection = assessment?.body.originalAnalysis.projection;
   const signals = assessment === undefined
     ? deriveDeveloperSignals({
         sufficiency: gate.sufficiency, evidence: document.context.evidenceManifest,
@@ -251,22 +592,16 @@ function createReceiptSummaryInternal(review: ValidatedReview, assessment?: Pipe
         sourceCount: root.intake.sources.length,
         sourceMatches: pipelineSourceMatches(assessment),
         repetitionFacts,
-        ...(persistedProjection?.missingFacts.status === "available"
-          ? { missingFactsReport: persistedProjection.missingFacts.report }
-          : {}),
+        missingFactsReport: pipelineMissingFacts(assessment),
+        freshnessStatus: pipelineFreshnessStatus(assessment),
         hasCurrentBinding: true,
       });
-      const pipeline = assessment === undefined
-        ? undefined
-        : pipelineBinding === null
-          ? (() => {
-              throw new ReviewError("invalid-review", "The pipeline binding is missing its assessment reference.");
-            })()
-          : {
-        assessment: pipelineBinding.pipeline.assessment,
-        projection: assessment.body.projection,
-        classification: workflow,
-          };
+  const pipeline = assessment === undefined
+    ? undefined
+    : pipelineProjectionSummary(
+        assessment,
+        "pipeline" in review.binding ? review.binding.pipeline.assessment.handle : assessment.digest,
+      );
   return {
     kind: "local-context-receipt", schemaVersion: 1, binding: review.binding,
     status: review.state.status, decision: review.state.decision,
@@ -283,7 +618,8 @@ function createReceiptSummaryInternal(review: ValidatedReview, assessment?: Pipe
       storedEvidence: document.evidenceCoverage.length - visibleEvidence,
       transformations: document.context.transformations.length, warnings: document.context.warnings.length,
       mappings: document.mappings.length, retrieval: document.context.retrievalIndex.length,
-      restorations: root.schemaVersion === 2 || (root.schemaVersion === 3 && root.restorations !== undefined)
+      restorations: root.schemaVersion === 2
+        || ((root.schemaVersion === 3 || root.schemaVersion === 4) && root.restorations !== undefined)
         ? (root.restorations ?? []).length : 0,
     },
     warningCounts,
@@ -310,6 +646,130 @@ export function createReceiptSummary(review: ValidatedReview): ReceiptSummary {
   return review.pipeline === undefined
     ? createReceiptSummaryInternal(review)
     : createPipelineReceiptSummary(review);
+}
+
+export function createFactsSummary(review: ValidatedReview): FactsSummary {
+  const receipt = createReceiptSummary(review);
+  const { document, root } = review.preparation;
+  if (review.pipeline !== undefined && receipt.pipeline !== undefined) {
+    const pipeline = projectPipelineFactsSummary(receipt.pipeline);
+    return {
+      kind: "context-overflow-facts",
+      signals: receipt.signals,
+      sourceMatches: pipeline.cq.sourceMatches,
+      repetitionCandidates: pipeline.cq.repetitionCandidates,
+      missingFacts: pipeline.cq.missingFacts,
+      reduction: pipelineReductionFacts(
+        review.pipeline,
+        root.intake.sources.reduce((bytes, { artifact }) => bytes + artifact.byteLength, 0),
+      ),
+      modelFit: deriveModelFitFacts(root.intake.request ?? ""),
+      pipeline,
+    };
+  }
+
+  const sources = root.intake.sources.map(({ artifact }) => ({
+    id: artifact.id, name: artifact.name, content: artifact.content,
+  }));
+  const evidence = document.context.evidenceManifest;
+  const repetitionCandidates = deriveRepetitionCandidates(sources, evidence);
+  const missingFacts = deriveMissingFacts(receipt.gate.sufficiency);
+  const sourceMatches = withExactContentMatches(
+    deriveSourceMatches(evidence, sources),
+    root.intake.sources
+      .filter(({ artifact }) => ["stdin", "pasted-text", "local-review-upload"].includes(String(artifact.metadata.origin)))
+      .map(({ artifact }) => artifact.content),
+    root.intake.sources
+      .filter(({ artifact }) => artifact.metadata.origin === "local-file")
+      .map(({ artifact }) => ({ id: artifact.id, content: artifact.content })),
+  );
+  const repetitionFacts = deriveRepetitionFacts(document.context.transformations, evidence);
+  const signals = deriveDeveloperSignals({
+    sufficiency: receipt.gate.sufficiency,
+    evidence,
+    warnings: document.context.warnings,
+    transformations: document.context.transformations,
+    readiness: document.context.readiness,
+    sourceCount: sources.length,
+    sourceMatches,
+    repetitionFacts,
+    missingFactsReport: missingFacts,
+    hasCurrentBinding: true,
+  });
+  return {
+    kind: "context-overflow-facts",
+    signals,
+    sourceMatches,
+    repetitionCandidates,
+    missingFacts,
+    reduction: deriveReductionFacts(
+      root.intake.sources.reduce((bytes, { artifact }) => bytes + artifact.byteLength, 0),
+      document.context.preparedText,
+      document.tokenChange,
+      document.context.transformations,
+      null,
+      {
+        scopeKind: (root.schemaVersion === 3 || root.schemaVersion === 4) && root.scope !== undefined
+          ? root.scope.kind
+          : "whole-intake",
+        mandatoryEvidencePreserved: true,
+      },
+    ),
+    modelFit: deriveModelFitFacts(root.intake.request ?? ""),
+  };
+}
+
+export function createPipelinePreparationSummary(
+  assessment: PipelineAssessment,
+  preparation: ValidatedPreparation,
+  assessmentHandle = assessment.digest,
+): PipelinePreparationSummary {
+  const { document, root } = preparation;
+  const projection = assessment.body.originalAnalysis.projection;
+  if (projection === undefined) {
+    throw new ReviewError("invalid-review", "The persisted pipeline assessment has no original-source projection.");
+  }
+  const gate = gateFor(assessment.body.legacyScore, {
+    integrity: preparation.integrity,
+    readiness: document.context.readiness,
+    sourceTypes: root.intake.sources.map(({ artifact }) => artifact.type),
+    evidence: document.context.evidenceManifest,
+    estimatedContextTokens: document.tokenChange.after.count,
+    intent: root.intake.intent.intent,
+  });
+  const repetition = pipelineRepetitionFacts(assessment);
+  const pipeline = projectPipelineFactsSummary(pipelineProjectionSummary(assessment, assessmentHandle));
+  const signals = deriveDeveloperSignals({
+    sufficiency: assessment.body.legacyScore,
+    evidence: document.context.evidenceManifest,
+    warnings: document.context.warnings,
+    transformations: document.context.transformations,
+    readiness: document.context.readiness,
+    sourceCount: root.intake.sources.length,
+    sourceMatches: pipeline.cq.sourceMatches,
+    repetitionFacts: repetition,
+    missingFactsReport: pipeline.cq.missingFacts,
+    freshnessStatus: pipelineFreshnessStatus(assessment),
+  });
+  return {
+    gate,
+    signals,
+    diagnostics: pipelineDiagnostics(assessment),
+    completeness: {
+      method: "cq03-completeness-v1",
+      status: projection.completeness.status,
+      sources: projection.completeness.sources.map((source) => ({
+        sourceId: source.sourceId,
+        sourceHash: source.sourceHash,
+        status: source.status,
+        expectedFailureCount: source.expectedFailureCount,
+        capturedFailureCount: source.capturedFailureCount,
+        missingBlocks: source.missingBlocks,
+      })),
+    },
+    repetition,
+    pipeline,
+  };
 }
 
 export type EvidenceRow = Omit<EvidenceSpan, "content"> & { contentUtf16Length: number; coverage: EvidenceCoverage; ranking: EvidencePriority };

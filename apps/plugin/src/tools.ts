@@ -1,14 +1,16 @@
 import { z } from "zod";
 import { ToolSchema } from "@modelcontextprotocol/sdk/types.js";
-import { deriveDeveloperSignals, deriveMissingFacts, deriveModelFitFacts, deriveReductionFacts, deriveRepetitionCandidates, deriveRepetitionFacts, deriveSourceMatches, hashText, INTAKE_LIMITS, PreparationRootSchema, sourceRangeFor, utf8EstimateTokenizer, withExactContentMatches } from "@context-overflow/core";
-import type { PreparationRoot } from "@context-overflow/core";
+import { hashText, INTAKE_LIMITS, PreparationRootSchema, sourceRangeFor, utf8EstimateTokenizer } from "@context-overflow/core";
+import type { AuthorizedSourceComparison, IntakeOutput, PreparationRoot } from "@context-overflow/core";
 import { ingest, readSource } from "@context-overflow/intake";
-import { loadPreparedContext, prepareContext, prepareScopedContext } from "@context-overflow/reducer";
+import { prepareScopedContext } from "@context-overflow/reducer";
 import { startPreview } from "@context-overflow/preview";
 import {
-  addEvidenceReview, createReceiptSummary, inspectReceipt, receiptPage, reprepareReview, restoreReview, revokeReview,
-  reviewText, safeDisplay, startReview,
+  addEvidenceReview, createFactsSummary, createReceiptSummary, inspectReceipt, loadReview, receiptPage, reprepareReview,
+  restoreReview, revokeReview, reviewText, safeDisplay,
 } from "@context-overflow/review";
+import type { ContextPipelineProjectionContext } from "@context-overflow/review";
+import { preparePipelineReview } from "./pipeline-composition.js";
 import {
   AnchorSchema, BoundSchema, EmptySchema, FreshnessSchema, HandoffResultSchema, HandoffSchema, InspectSchema, OpenReviewSchema,
   FactsSchema, PageSchema, PLUGIN_LIMITS, PrepareSchema, ReceiptSchema, RestoreSchema, RetrieveSchema, ScopedPrepareSchema,
@@ -22,6 +24,30 @@ import type { FreshContextAdapter } from "./handoff.js";
 import { openConfiguredStore } from "./store.js";
 
 const ObjectResult = z.record(z.string(), z.unknown());
+
+function equalSourceComparisons(intake: IntakeOutput): AuthorizedSourceComparison[] {
+  return intake.sources.map(({ artifact }) => ({
+    status: "equal",
+    captured: { sourceId: artifact.id, hash: artifact.hash },
+    current: { sourceId: artifact.id, hash: artifact.hash },
+    capturedFacts: { revision: null, environment: null },
+    currentFacts: { revision: null, environment: null },
+  }));
+}
+
+function sourceComparisonFacts() {
+  return { revision: null, environment: null };
+}
+
+function configuredProjectionFactory(context: ContextPipelineProjectionContext) {
+  const text = context.optimization.noise.preparedContext.context.preparedText;
+  return {
+    kind: "configured-handoff" as const,
+    policyVersion: "projection-v1",
+    textHash: hashText(text),
+    text,
+  };
+}
 
 function defineTool<I extends z.ZodType, O extends z.ZodType>(
   name: string, description: string, input: I, output: O, readOnly: boolean,
@@ -75,27 +101,64 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
   async function checkFreshness(
     store: Awaited<ReturnType<typeof scopedStore>>, anchor: string, binding: z.output<typeof BoundSchema>["binding"], signal: AbortSignal,
   ) {
-    await receiptPage(store, anchor, binding, { section: "warnings", offset: 0, limit: 1 });
-    const receipt = projectReceipt(await inspectReceipt(store, anchor));
-    const sources = [];
-    for (const captured of receipt.sources) {
+    let review = await loadReview(store, anchor, binding);
+    const capturedReceipt = createReceiptSummary(review);
+    const sources: Array<{
+      id: string;
+      status: "match" | "mismatch" | "unavailable";
+      capturedHash: string;
+      currentHash: string | null;
+    }> = [];
+    const comparisons: AuthorizedSourceComparison[] = [];
+    for (const captured of capturedReceipt.sources) {
       const configured = config.value.sources.find((source) => source.id === captured.id);
       if (configured === undefined) {
         sources.push({ id: captured.id, status: "unavailable" as const, capturedHash: captured.hash, currentHash: null });
+        comparisons.push({
+          status: "unavailable",
+          captured: { sourceId: captured.id, hash: captured.hash },
+          current: { sourceId: captured.id, hash: captured.hash },
+          capturedFacts: sourceComparisonFacts(),
+          currentFacts: sourceComparisonFacts(),
+          reason: "The captured source is not present in the current local configuration.",
+        });
         continue;
       }
-      const current = await readSource(
-        { kind: "file", id: configured.id, path: configured.path },
-        INTAKE_LIMITS.maxSourceBytes,
-        undefined,
-        { signal, fileScope: config.sources },
-      );
-      const currentHash = hashText(current.content);
-      sources.push({
-        id: captured.id,
-        status: currentHash === captured.hash ? "match" as const : "mismatch" as const,
-        capturedHash: captured.hash,
-        currentHash,
+      try {
+        const current = await readSource(
+          { kind: "file", id: configured.id, path: configured.path },
+          INTAKE_LIMITS.maxSourceBytes,
+          undefined,
+          { signal, fileScope: config.sources },
+        );
+        const currentHash = hashText(current.content);
+        const status = currentHash === captured.hash ? "match" as const : "mismatch" as const;
+        sources.push({ id: captured.id, status, capturedHash: captured.hash, currentHash });
+        comparisons.push({
+          status: status === "match" ? "equal" : "mismatch",
+          captured: { sourceId: captured.id, hash: captured.hash },
+          current: { sourceId: captured.id, hash: currentHash },
+          capturedFacts: sourceComparisonFacts(),
+          currentFacts: sourceComparisonFacts(),
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        sources.push({ id: captured.id, status: "unavailable", capturedHash: captured.hash, currentHash: null });
+        comparisons.push({
+          status: "unavailable",
+          captured: { sourceId: captured.id, hash: captured.hash },
+          current: { sourceId: captured.id, hash: captured.hash },
+          capturedFacts: sourceComparisonFacts(),
+          currentFacts: sourceComparisonFacts(),
+          reason: "The configured source could not be rechecked.",
+        });
+      }
+    }
+    if (review.pipeline !== undefined
+      && JSON.stringify(review.pipeline.body.originalAnalysis.authorizedSourceComparisons ?? []) !== JSON.stringify(comparisons)) {
+      review = await reprepareReview(store, anchor, binding, {
+        authorizedSourceComparisons: comparisons,
+        signal,
       });
     }
     const status = sources.some((source) => source.status === "mismatch")
@@ -107,6 +170,7 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
       capturedValue: source.capturedHash,
       currentValue: source.currentHash,
     }));
+    const receipt = projectReceipt(createReceiptSummary(review));
     return FreshnessSchema.parse({
       kind: "context-overflow-freshness", status, receipt, sources,
       comparison: {
@@ -139,8 +203,16 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
           sources, request: input.request, ...(input.intent === undefined ? {} : { intent: input.intent }),
         }, undefined, { signal, fileScope: config.sources });
         const store = await scopedStore(signal, true);
-        const prepared = await prepareContext(intake, store, input.options);
-        return projectReceipt(createReceiptSummary(await startReview(store, prepared.caseHandle)));
+        return projectReceipt(createReceiptSummary(await preparePipelineReview({
+          store,
+          intake,
+          options: {
+            reductionOptions: input.options,
+            projectionFactory: configuredProjectionFactory,
+            authorizedSourceComparisons: equalSourceComparisons(intake),
+          },
+          signal,
+        })));
       }),
     defineTool("context_prepare_scoped",
       "Explicitly prepare configured source IDs around developer-selected UTF-16 ranges. Excluded bytes remain exactly retrievable; returns only the sufficiency-scored receipt metadata.",
@@ -178,8 +250,19 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
           scope: { kind: "explicit-source-range", ranges },
         }) as Extract<PreparationRoot, { schemaVersion: 3 }>;
         const store = await scopedStore(signal, true);
-        const prepared = await prepareScopedContext(root, store);
-        return projectReceipt(createReceiptSummary(await startReview(store, prepared.caseHandle)));
+        const anchor = (await prepareScopedContext(root, store)).caseHandle;
+        return projectReceipt(createReceiptSummary(await preparePipelineReview({
+          store,
+          intake,
+          options: {
+            reductionOptions: input.options,
+            scope: root.scope,
+            anchorCaseHandle: anchor,
+            projectionFactory: configuredProjectionFactory,
+            authorizedSourceComparisons: equalSourceComparisons(intake),
+          },
+          signal,
+        })));
       }),
     defineTool("context_open_review",
       "Explicitly start/reopen the loopback user preview for an independently saved anchor; this supersedes approval. Returns a URL for the HUMAN to inspect and click, not permission for an agent to approve. Closing the server does not revoke a decision.",
@@ -211,31 +294,8 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
       "Read bounded deterministic developer-signal facts for the exact current binding. This never reads arbitrary files, runs commands, selects a model or changes a review.",
       BoundSchema, FactsSchema, true, async ({ anchor, binding }, signal) => {
         const store = await scopedStore(signal);
-        const receipt = await inspectReceipt(store, anchor);
-        if (JSON.stringify(receipt.binding) !== JSON.stringify(binding)) throw new PluginError("stale-context", "The supplied binding is not current.");
-        const prepared = await loadPreparedContext(store, receipt.binding.caseHandle);
-        const sources = prepared.root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content }));
-        const evidence = prepared.document.context.evidenceManifest;
-        const repetition = deriveRepetitionCandidates(sources, evidence);
-        const missingFacts = deriveMissingFacts(receipt.gate.sufficiency);
-        const sourceMatches = withExactContentMatches(
-          deriveSourceMatches(evidence, sources),
-          prepared.root.intake.sources.filter(({ artifact }) => artifact.metadata.origin === "local-review-upload").map(({ artifact }) => artifact.content),
-          prepared.root.intake.sources.filter(({ artifact }) => artifact.metadata.origin === "local-file").map(({ artifact }) => ({ id: artifact.id, content: artifact.content })),
-        );
-        const signals = deriveDeveloperSignals({ sufficiency: receipt.gate.sufficiency, evidence, warnings: prepared.document.context.warnings, transformations: prepared.document.context.transformations, readiness: prepared.document.context.readiness, sourceCount: sources.length, sourceMatches, repetitionFacts: deriveRepetitionFacts(prepared.document.context.transformations, evidence), missingFactsReport: missingFacts, hasCurrentBinding: true });
-        return {
-          kind: "context-overflow-facts", signals, sourceMatches, repetitionCandidates: repetition, missingFacts,
-          reduction: deriveReductionFacts(
-            prepared.root.intake.sources.reduce((bytes, { artifact }) => bytes + artifact.byteLength, 0),
-            prepared.document.context.preparedText,
-            prepared.document.tokenChange,
-            prepared.document.context.transformations,
-            null,
-            { scopeKind: (prepared.root.schemaVersion === 3 || prepared.root.schemaVersion === 4) && prepared.root.scope !== undefined ? prepared.root.scope.kind : "whole-intake", mandatoryEvidencePreserved: true },
-          ),
-          modelFit: deriveModelFitFacts(prepared.root.intake.request ?? ""),
-        };
+        const review = await loadReview(store, anchor, binding);
+        return createFactsSummary(review);
       }),
     defineTool("context_freshness",
       "Recheck only configured local sources against their captured exact hashes. Returns the canonical sufficiency-scored receipt with match, mismatch or unavailable status; timestamps alone never imply staleness.",
@@ -279,7 +339,9 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
         const store = await scopedStore(signal);
         const freshness = await checkFreshness(store, input.anchor, input.binding, signal);
         if (freshness.status !== "match") {
-          await revokeReview(store, input.anchor, input.binding);
+          if (JSON.stringify(freshness.receipt.binding) === JSON.stringify(input.binding)) {
+            await revokeReview(store, input.anchor, input.binding);
+          }
           throw new PluginError("stale-context", "A configured source changed or could not be rechecked after capture. The approval was invalidated; prepare and review the current source before handoff.");
         }
         return approvedHandoff(store, input, options.adapter, signal);

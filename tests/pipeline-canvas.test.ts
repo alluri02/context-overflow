@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+test("pipeline canvas validates versioned binary metadata, envelope binding and separate legacy conflicts", async (context) => {
+  const module = await import(new URL("../apps/plugin/copilot-extension/context-overflow/paste-canvas.mjs", import.meta.url).href) as {
+    validateAutomaticPasteState(value: unknown): unknown;
+  };
+  const digest = `sha256:${"a".repeat(64)}`;
+  const assessmentHandle = `blob:sha256:${"b".repeat(64)}`;
+  const generation = "11111111-1111-4111-8111-111111111111";
+  const binding = {
+    schemaVersion: 2,
+    anchorCaseHandle: assessmentHandle,
+    caseHandle: `blob:sha256:${"c".repeat(64)}`,
+    generation,
+    revision: 3,
+    packageDigest: digest,
+    payloadDigest: digest,
+    anchorPreparation: { revision: 1, digest },
+    casePreparation: { revision: 1, digest },
+    pipeline: {
+      assessment: { handle: assessmentHandle, digest, schemaVersion: 1 },
+      projection: { digest, schemaVersion: 1, kind: "automatic-conversation" as const },
+      task: null,
+      sources: [{ sourceId: "source", hash: digest }],
+      classification: {
+        label: "ci_failure" as const,
+        routing: "ci-failure" as const,
+        classifierVersion: "binary-workflow-rules-v1" as const,
+      },
+      policy: {
+        classifierVersion: "binary-workflow-rules-v1",
+        analysisVersion: "analysis-v1",
+        reductionPolicyVersion: "v1",
+      },
+    },
+  };
+  const evaluations = [
+    ["CQ-01", "noise", "not-detected"],
+    ["CQ-02", "noise", "not-detected"],
+    ["CQ-04", "noise", "detected"],
+    ["CQ-05", "noise", "not-applicable"],
+    ["CQ-03", "gap", "not-evaluated"],
+    ["CQ-06", "gap", "not-evaluated"],
+    ["CQ-07", "conflict", "not-evaluated"],
+    ["legacy-conflict", "conflict", "not-evaluated"],
+  ].map(([detectorId, category, outcome]) => ({ detectorId, category, outcome }));
+  const pipeline = {
+    assessment: { handle: assessmentHandle, digest, schemaVersion: 1 },
+    projection: { digest, schemaVersion: 1, kind: "automatic-conversation" as const, policyVersion: "projection-v1" },
+    classification: {
+      label: "ci_failure" as const,
+      routing: "ci-failure" as const,
+      classifierVersion: "binary-workflow-rules-v1" as const,
+      confidence: 0.9,
+      ambiguous: false,
+      reason: "The task and source evidence identify a CI failure.",
+    },
+    policy: {
+      classifierVersion: "binary-workflow-rules-v1",
+      analysisVersion: "analysis-v1",
+      reductionPolicyVersion: "v1",
+    },
+    legacySufficiency: { source: "legacy-sufficiency-v1" as const, method: "evidence-sufficiency-v1" as const, percent: 64, verdict: "partial" as const },
+    verification: {
+      source: "verification-placeholder-v1" as const,
+      implementation: "passthrough-v1" as const,
+      status: "not-implemented" as const,
+      decision: "not-evaluated" as const,
+      verificationScore: null,
+    },
+    cq: {
+      evaluations,
+      findings: [
+        { findingId: "gap-1", detectorId: "CQ-06", category: "gap", requirementId: "missing-source", factKind: null },
+        { findingId: "legacy-1", detectorId: "legacy-conflict", category: "conflict", requirementId: null, factKind: "legacy-conflict" },
+      ],
+      findingCount: 2,
+      compression: {
+        schemaVersion: 1,
+        bytes: { before: 100, after: 40 },
+        outcome: "reduced" as const,
+        operationCount: 1,
+        protectedEvidenceCount: 1,
+      },
+    },
+  };
+  const state = {
+    schemaVersion: 2,
+    stage: "awaiting-decision" as const,
+    anchor: binding.anchorCaseHandle,
+    binding,
+    request: "Diagnose the failure.",
+    sourceCount: 1,
+    lineCount: 40,
+    summary: {
+      lineCount: 40,
+      sourceCount: 1,
+      percent: 64,
+      verdict: "partial" as const,
+      decision: "gather-more-evidence" as const,
+      readiness: "ready" as const,
+      statement: "One evidence class remains incomplete.",
+      originalTokens: 100,
+      preparedTokens: 40,
+      savedTokens: 60,
+      savedPercent: 60,
+      missing: ["The exact source is absent."],
+      namedButAbsent: [],
+      signals: Array.from({ length: 7 }, (_, index) => ({
+        id: `CQ-0${index + 1}`,
+        label: `Signal ${index + 1}`,
+        status: "not-applicable",
+        finding: "No signal.",
+      })),
+      selectedSignal: null,
+      suggestedPrompt: "Diagnose the failure.\n\nEvidence:\nERROR synthetic",
+      suggestions: ["Add the exact source."],
+      tokenizer: "utf8-bytes-div-4 v1",
+      tokenMethod: "estimate" as const,
+      workflow: {
+        label: "ci_failure" as const,
+        confidence: 0.9,
+        ambiguous: false,
+        reason: "Compatibility workflow projection.",
+      },
+      pipeline,
+    },
+    decisionAt: null,
+    pipeline: {
+      assessmentDigest: digest,
+      assessmentVersion: 1,
+      projectionDigest: digest,
+      projectionVersion: 1,
+      projectionKind: "automatic-conversation" as const,
+      taskHash: null,
+      classification: "ci_failure" as const,
+      routing: "ci-failure" as const,
+      classifierVersion: "binary-workflow-rules-v1" as const,
+      policyVersion: "v1",
+      reviewGeneration: generation,
+      reviewRevision: 3,
+    },
+  };
+
+  assert.strictEqual(module.validateAutomaticPasteState(state), state);
+  assert.throws(() => module.validateAutomaticPasteState({ ...state, schemaVersion: 3 }), /unsupported summary payload version/);
+  assert.throws(() => module.validateAutomaticPasteState({
+    ...state,
+    summary: { ...state.summary, signals: undefined },
+  }), /summary signals array is missing/);
+  assert.throws(() => module.validateAutomaticPasteState({
+    ...state,
+    summary: {
+      ...state.summary,
+      pipeline: {
+        ...state.summary.pipeline,
+        classification: { ...state.summary.pipeline.classification, routing: "bug-fix" },
+      },
+    },
+  }), /binary classifier metadata|review binding is incomplete/);
+  assert.throws(() => module.validateAutomaticPasteState({
+    ...state,
+    pipeline: { ...state.pipeline, projectionDigest: `sha256:${"d".repeat(64)}` },
+  }), /not bound to the binary classification envelope/);
+  assert.equal(state.summary.signals.length, 7);
+  assert.equal(state.summary.pipeline.cq.findings.at(-1)?.detectorId, "legacy-conflict");
+
+  const opened = await (await import(new URL("../apps/plugin/copilot-extension/context-overflow/paste-canvas.mjs", import.meta.url).href) as {
+    startAutomaticPasteCanvas(options: {
+      workflow: { current(): Promise<typeof state> };
+      onContinue(prompt: string): Promise<void>;
+    }): Promise<{ url: string; close(): Promise<void> }>;
+  }).startAutomaticPasteCanvas({
+    workflow: { async current() { return state; } },
+    async onContinue() {},
+  });
+  context.after(() => opened.close());
+  const page = await fetch(new URL(opened.url).origin);
+  const html = await page.text();
+  assert.match(html, /Pipeline observations/);
+  assert.match(html, /pipeline-verification/);
+  assert.match(html, /validateAutomaticPasteState/);
+});

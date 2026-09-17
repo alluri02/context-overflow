@@ -2,6 +2,182 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 
 const MAX_REQUEST_BYTES = 1024 * 1024 + 4096;
+const CANVAS_HASH = /^sha256:[0-9a-f]{64}$/;
+const CANVAS_HANDLE = /^blob:sha256:[0-9a-f]{64}$/;
+const CANVAS_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const CANONICAL_PIPELINE_DETECTORS = [
+    "CQ-01", "CQ-02", "CQ-04", "CQ-05", "CQ-03", "CQ-06", "CQ-07", "legacy-conflict",
+];
+
+function canvasRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function canvasText(value) {
+    return typeof value === "string" && value.length > 0;
+}
+
+function canvasHash(value) {
+    return typeof value === "string" && CANVAS_HASH.test(value);
+}
+
+function canvasHandle(value) {
+    return typeof value === "string" && CANVAS_HANDLE.test(value);
+}
+
+function canvasBinding(value) {
+    if (!canvasRecord(value) || !canvasHandle(value.anchorCaseHandle) || !canvasHandle(value.caseHandle)
+        || !CANVAS_UUID.test(value.generation) || !Number.isSafeInteger(value.revision) || value.revision < 1
+        || !canvasHash(value.packageDigest) || !canvasHash(value.payloadDigest)
+        || !canvasRecord(value.anchorPreparation) || !canvasRecord(value.casePreparation)
+        || !canvasRecord(value.pipeline) || value.schemaVersion !== 2) return false;
+    const epoch = (item) => Number.isSafeInteger(item.revision) && item.revision >= 0
+        && (item.revision === 0 ? item.digest === null : canvasHash(item.digest));
+    const pipeline = value.pipeline;
+    const classification = pipeline.classification;
+    return epoch(value.anchorPreparation) && epoch(value.casePreparation)
+        && canvasRecord(pipeline.assessment) && canvasHandle(pipeline.assessment.handle)
+        && canvasHash(pipeline.assessment.digest) && pipeline.assessment.schemaVersion === 1
+        && canvasRecord(pipeline.projection) && canvasHash(pipeline.projection.digest)
+        && pipeline.projection.schemaVersion === 1
+        && ["automatic-conversation", "configured-handoff", "manual"].includes(pipeline.projection.kind)
+        && (pipeline.task === null || canvasHash(pipeline.task))
+        && Array.isArray(pipeline.sources)
+        && pipeline.sources.every((source) => canvasRecord(source)
+            && canvasText(source.sourceId) && canvasHash(source.hash))
+        && canvasRecord(classification)
+        && (classification.label === "ci_failure" || classification.label === "bug_fix")
+        && classification.routing === (classification.label === "ci_failure" ? "ci-failure" : "bug-fix")
+        && classification.classifierVersion === "binary-workflow-rules-v1"
+        && canvasRecord(pipeline.policy)
+        && canvasText(pipeline.policy.classifierVersion)
+        && canvasText(pipeline.policy.analysisVersion)
+        && canvasText(pipeline.policy.reductionPolicyVersion);
+}
+
+function canvasPipelineSummary(summary) {
+    if (!canvasRecord(summary) || !canvasRecord(summary.assessment)
+        || !canvasRecord(summary.projection) || !canvasRecord(summary.classification)
+        || !canvasRecord(summary.policy) || !canvasRecord(summary.legacySufficiency)
+        || !canvasRecord(summary.verification) || !canvasRecord(summary.cq)) return false;
+    const assessment = summary.assessment;
+    const projection = summary.projection;
+    const classification = summary.classification;
+    const verification = summary.verification;
+    const cq = summary.cq;
+    const evaluations = cq.evaluations;
+    const compression = cq.compression;
+    return canvasHandle(assessment.handle) && canvasHash(assessment.digest) && assessment.schemaVersion === 1
+        && canvasHash(projection.digest) && projection.schemaVersion === 1
+        && ["automatic-conversation", "configured-handoff", "manual"].includes(projection.kind)
+        && canvasText(projection.policyVersion)
+        && (classification.label === "ci_failure" || classification.label === "bug_fix")
+        && classification.routing === (classification.label === "ci_failure" ? "ci-failure" : "bug-fix")
+        && classification.classifierVersion === "binary-workflow-rules-v1"
+        && Number.isFinite(classification.confidence) && classification.confidence >= 0 && classification.confidence <= 1
+        && typeof classification.ambiguous === "boolean" && canvasText(classification.reason)
+        && summary.legacySufficiency.source === "legacy-sufficiency-v1"
+        && Number.isSafeInteger(summary.legacySufficiency.percent)
+        && ["insufficient", "partial", "sufficient"].includes(summary.legacySufficiency.verdict)
+        && verification.source === "verification-placeholder-v1"
+        && verification.implementation === "passthrough-v1"
+        && verification.status === "not-implemented"
+        && verification.decision === "not-evaluated"
+        && verification.verificationScore === null
+        && Array.isArray(evaluations) && evaluations.length === CANONICAL_PIPELINE_DETECTORS.length
+        && evaluations.every((evaluation, index) => canvasRecord(evaluation)
+            && evaluation.detectorId === CANONICAL_PIPELINE_DETECTORS[index]
+            && canvasText(evaluation.category) && canvasText(evaluation.outcome))
+        && Array.isArray(cq.findings)
+        && Number.isSafeInteger(cq.findingCount) && cq.findingCount === cq.findings.length
+        && canvasRecord(compression) && compression.schemaVersion === 1
+        && canvasRecord(compression.bytes) && Number.isSafeInteger(compression.bytes.before)
+        && Number.isSafeInteger(compression.bytes.after)
+        && ["reduced", "unchanged", "expanded"].includes(compression.outcome)
+        && Number.isSafeInteger(compression.operationCount) && Number.isSafeInteger(compression.protectedEvidenceCount)
+        && cq.findings.every((finding) => canvasRecord(finding)
+            && canvasText(finding.findingId) && canvasText(finding.detectorId)
+            && (finding.category === "gap" || finding.category === "conflict"));
+}
+
+export function validateAutomaticPasteState(value) {
+    const fail = (message) => {
+        throw new Error(`Cannot display this automatic paste review: ${message} Refresh the review before continuing.`);
+    };
+    if (!canvasRecord(value)) fail("the review response is not a JSON object.");
+    if (value.stage === "missing" && value.schemaVersion === undefined && value.summary === null) return value;
+    if (![1, 2].includes(value.schemaVersion)) {
+        fail(`unsupported summary payload version ${String(value.schemaVersion)}; expected version 1 or 2.`);
+    }
+    if (!canvasRecord(value.summary)) fail("the summary object is missing.");
+    if (!Array.isArray(value.summary.signals)) fail("the summary signals array is missing.");
+    if (!["awaiting-decision", "active", "completed", "cancelled"].includes(value.stage)
+        || !canvasText(value.summary.statement)
+        || !Number.isSafeInteger(value.summary.percent) || value.summary.percent < 0 || value.summary.percent > 100
+        || !["insufficient", "partial", "sufficient"].includes(value.summary.verdict)
+        || !["proceed", "gather-more-evidence"].includes(value.summary.decision)
+        || !["unvalidated", "ready", "needs-evidence", "blocked"].includes(value.summary.readiness)
+        || !Number.isSafeInteger(value.summary.originalTokens) || value.summary.originalTokens < 0
+        || !Number.isSafeInteger(value.summary.preparedTokens) || value.summary.preparedTokens < 0
+        || !Number.isSafeInteger(value.summary.savedTokens) || value.summary.savedTokens < 0
+        || !Number.isSafeInteger(value.summary.savedPercent) || value.summary.savedPercent < 0 || value.summary.savedPercent > 100
+        || !Array.isArray(value.summary.missing) || !value.summary.missing.every(canvasText)
+        || !Array.isArray(value.summary.namedButAbsent) || !value.summary.namedButAbsent.every(canvasText)
+        || value.summary.signals.length > 7
+        || !value.summary.signals.every((signal) => canvasRecord(signal) && canvasText(signal.id)
+            && canvasText(signal.label) && canvasText(signal.status) && canvasText(signal.finding))
+        || (value.summary.selectedSignal !== null
+          && (!canvasRecord(value.summary.selectedSignal) || !canvasText(value.summary.selectedSignal.id)
+            || !canvasText(value.summary.selectedSignal.label) || !canvasText(value.summary.selectedSignal.status)
+            || !canvasText(value.summary.selectedSignal.finding)))
+        || !canvasText(value.summary.suggestedPrompt)
+        || !Array.isArray(value.summary.suggestions) || !value.summary.suggestions.every(canvasText)
+        || !canvasText(value.summary.tokenizer)
+        || !["exact", "estimate"].includes(value.summary.tokenMethod)) {
+        fail("the summary is missing a required field.");
+    }
+    if (value.schemaVersion === 1) {
+        if (value.pipeline !== undefined || value.summary.pipeline !== undefined) {
+            fail("pipeline metadata is not supported by the legacy summary version.");
+        }
+        return value;
+    }
+    if (!canvasBinding(value.binding) || !canvasRecord(value.pipeline)
+        || !canvasPipelineSummary(value.summary.pipeline)) {
+        fail("the version-2 pipeline summary, binary classifier metadata, or review binding is incomplete.");
+    }
+    const statePipeline = value.pipeline;
+    const summaryPipeline = value.summary.pipeline;
+    const bindingPipeline = value.binding.pipeline;
+    if (statePipeline.assessmentVersion !== 1 || statePipeline.projectionVersion !== 1
+        || !canvasHash(statePipeline.assessmentDigest) || !canvasHash(statePipeline.projectionDigest)
+        || !["automatic-conversation", "configured-handoff", "manual"].includes(statePipeline.projectionKind)
+        || (statePipeline.taskHash !== null && !canvasHash(statePipeline.taskHash))
+        || (statePipeline.classification !== "ci_failure" && statePipeline.classification !== "bug_fix")
+        || statePipeline.routing !== (statePipeline.classification === "ci_failure" ? "ci-failure" : "bug-fix")
+        || statePipeline.classifierVersion !== "binary-workflow-rules-v1"
+        || !canvasText(statePipeline.policyVersion)
+        || statePipeline.reviewGeneration !== value.binding.generation
+        || statePipeline.reviewRevision !== value.binding.revision
+        || summaryPipeline.assessment.digest !== statePipeline.assessmentDigest
+        || summaryPipeline.projection.digest !== statePipeline.projectionDigest
+        || summaryPipeline.projection.kind !== statePipeline.projectionKind
+        || summaryPipeline.legacySufficiency.percent !== value.summary.percent
+        || summaryPipeline.legacySufficiency.verdict !== value.summary.verdict
+        || summaryPipeline.classification.label !== statePipeline.classification
+        || summaryPipeline.classification.routing !== statePipeline.routing
+        || summaryPipeline.classification.classifierVersion !== statePipeline.classifierVersion
+        || bindingPipeline.assessment.digest !== statePipeline.assessmentDigest
+        || bindingPipeline.projection.digest !== statePipeline.projectionDigest
+        || bindingPipeline.task !== statePipeline.taskHash
+        || bindingPipeline.classification.label !== statePipeline.classification
+        || bindingPipeline.classification.routing !== statePipeline.routing
+        || bindingPipeline.classification.classifierVersion !== statePipeline.classifierVersion
+        || bindingPipeline.policy.reductionPolicyVersion !== statePipeline.policyVersion) {
+        fail("the displayed projection is not bound to the binary classification envelope and current review identity.");
+    }
+    return value;
+}
 
 function securityHeaders(response, nonce) {
     response.setHeader("Cache-Control", "no-store");
@@ -146,13 +322,14 @@ textarea {
   <p class="muted">The large paste was intercepted before it entered model context.</p>
   <section class="card" aria-live="polite">
     <div class="score-row">
-      <div><div class="muted">Evidence sufficiency</div><div id="score" class="score">--%</div></div>
+      <div><div class="muted">Evidence sufficiency</div><div id="score" class="score">--%</div><small id="score-source" class="muted"></small></div>
       <span id="verdict" class="badge">Loading</span>
     </div>
     <p id="statement"></p>
     <h2>Workflow classification</h2>
     <div><span id="workflow-label" class="badge">Loading</span></div>
     <p id="workflow-reason" class="muted"></p>
+    <p id="pipeline-verification" class="muted"></p>
     <h2>Estimated context</h2>
     <div class="token-flow">
       <span id="original" class="token-number">--</span>
@@ -164,6 +341,8 @@ textarea {
     <p id="estimator" class="muted"></p>
     <h2>Selected context action</h2>
     <ul id="signals" class="signal-list"></ul>
+    <h2>Pipeline observations</h2>
+    <ul id="pipeline-observations" class="signal-list"></ul>
     <h2>Suggested reduced prompt</h2>
     <textarea id="suggested-prompt" class="prompt-preview" readonly aria-label="Suggested reduced prompt"></textarea>
     <h2>Missing or incomplete evidence</h2>
@@ -189,10 +368,59 @@ textarea {
   </section>
 </main>
 <script nonce="${nonce}">
+const validateAutomaticPasteState = ${validateAutomaticPasteState.toString()};
 const token = ${JSON.stringify(token)};
 const byId = (id) => document.getElementById(id);
 const format = (value) => new Intl.NumberFormat().format(value);
 let displayedState = null;
+function renderPipelineObservations(pipeline) {
+  const observations = byId("pipeline-observations");
+  observations.replaceChildren();
+  if (!pipeline) {
+    const row = document.createElement("li");
+    row.className = "signal-finding";
+    row.textContent = "No pipeline observations are available for this legacy review.";
+    observations.append(row);
+    return;
+  }
+  for (const evaluation of pipeline.cq.evaluations) {
+    const row = document.createElement("li");
+    row.className = "signal-row";
+    const heading = document.createElement("div");
+    heading.className = "signal-name";
+    heading.textContent = (evaluation.detectorId === "legacy-conflict" ? "Additional conflict · " : "Canonical CQ · ")
+      + evaluation.detectorId;
+    const finding = document.createElement("div");
+    finding.className = "signal-finding";
+    finding.textContent = evaluation.category + " · " + evaluation.outcome;
+    row.append(heading, finding);
+    observations.append(row);
+  }
+  for (const finding of pipeline.cq.findings) {
+    const row = document.createElement("li");
+    row.className = "signal-row";
+    const heading = document.createElement("div");
+    heading.className = "signal-name";
+    heading.textContent = (finding.detectorId === "legacy-conflict" ? "Additional conflict · " : "")
+      + finding.category + " · " + finding.detectorId + " · " + finding.findingId;
+    const detail = document.createElement("div");
+    detail.className = "signal-finding";
+    const parts = [];
+    if (finding.requirementId !== null && finding.requirementId !== undefined) parts.push("Requirement: " + finding.requirementId);
+    if (finding.factKind !== null && finding.factKind !== undefined) parts.push("Fact: " + finding.factKind);
+    if (finding.evidenceCoverage !== null && finding.evidenceCoverage !== undefined) parts.push("Coverage: " + finding.evidenceCoverage);
+    if (finding.suggestedNextEvidence?.length) parts.push("Next: " + finding.suggestedNextEvidence.join("; "));
+    detail.textContent = parts.length ? parts.join(" · ") : "Deterministic observation recorded.";
+    row.append(heading, detail);
+    observations.append(row);
+  }
+  if (pipeline.cq.evaluations.length === 0 && pipeline.cq.findings.length === 0) {
+    const row = document.createElement("li");
+    row.className = "signal-finding";
+    row.textContent = "No pipeline observations were recorded.";
+    observations.append(row);
+  }
+}
 async function request(path, options = {}) {
   const response = await fetch(path, {
     ...options,
@@ -203,19 +431,36 @@ async function request(path, options = {}) {
   return payload;
 }
 function render(state) {
-  displayedState = state;
+  const validated = validateAutomaticPasteState(state);
+  displayedState = validated;
+  state = validated;
   const summary = state.summary;
   byId("score").textContent = summary ? summary.percent + "%" : "--%";
   byId("score").className = "score " + (summary?.verdict || "");
+  byId("score-source").textContent = summary?.pipeline
+    ? "Legacy score · legacy-sufficiency-v1"
+    : "";
   byId("verdict").textContent = summary ? summary.verdict + " · " + summary.decision : state.stage;
   byId("verdict").className = "badge " + (summary?.verdict || "");
   byId("statement").textContent = summary?.statement || "No active automatic paste review.";
-  const workflow = summary?.workflow;
+  const pipelineClassification = summary?.pipeline?.classification;
+  const workflow = pipelineClassification || summary?.workflow;
   byId("workflow-label").textContent = workflow
-    ? workflow.label + " · " + Math.round(workflow.confidence * 100) + "%" + (workflow.ambiguous ? " · ambiguous" : "")
+    ? (pipelineClassification
+      ? pipelineClassification.label + " · " + pipelineClassification.routing + " · "
+        + Math.round(pipelineClassification.confidence * 100) + "%"
+        + (pipelineClassification.ambiguous ? " · ambiguous" : "")
+        + " · " + pipelineClassification.classifierVersion
+      : workflow.label + " · " + Math.round(workflow.confidence * 100) + "%"
+        + (workflow.ambiguous ? " · ambiguous" : ""))
     : "Unavailable";
   byId("workflow-label").className = "badge " + (workflow?.ambiguous ? "partial" : workflow?.label || "");
-  byId("workflow-reason").textContent = workflow?.reason || "";
+  byId("workflow-reason").textContent = pipelineClassification
+    ? pipelineClassification.reason + " Routing: " + pipelineClassification.routing + "."
+    : workflow?.reason || "";
+  byId("pipeline-verification").textContent = summary?.pipeline
+    ? "Verification: pending / not implemented · decision not evaluated; no verification score is claimed."
+    : "";
   byId("original").textContent = summary ? format(summary.originalTokens) : "--";
   byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";
   byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";
@@ -256,6 +501,7 @@ function render(state) {
     row.textContent = "No context intervention was selected.";
     signals.append(row);
   }
+  renderPipelineObservations(summary?.pipeline);
   const suggestions = byId("suggestions");
   suggestions.replaceChildren();
   for (const suggestion of summary?.suggestions || []) {
@@ -272,10 +518,16 @@ function render(state) {
   if (state.stage === "active") byId("notice").textContent = "Reduced context was sent to the current conversation.";
   if (state.stage === "completed") byId("notice").textContent = "The approved turn completed.";
   if (state.stage === "cancelled") byId("notice").textContent = "The paste was cancelled and was not sent to the agent.";
+  if (state.stage === "missing") byId("notice").textContent = "No active automatic paste review is available.";
 }
 async function refresh() {
   try { render(await request("/api/state")); }
-  catch (error) { byId("notice").textContent = error.message; }
+  catch (error) {
+    displayedState = null;
+    byId("notice").textContent = error instanceof Error ? error.message : "The review response could not be displayed. Refresh the review before continuing.";
+    byId("update").disabled = true;
+    byId("go-ahead").disabled = true;
+  }
 }
 byId("go-ahead").addEventListener("click", async () => {
   byId("notice").textContent = "Sending reduced context…";

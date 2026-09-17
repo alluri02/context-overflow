@@ -1,4 +1,5 @@
 import { safeDisplay } from "@context-overflow/review";
+import { omissionPortability } from "./contracts.js";
 import type { CaseFile } from "./contracts.js";
 import type { CaseFileDiff } from "./verify.js";
 
@@ -33,6 +34,16 @@ export function renderIssueBody(file: CaseFile, options: { readonly attachmentNa
     "",
     `Intent: \`${file.task.intent ?? "unknown"}\` (${file.task.intentStatus}). Readiness: \`${file.readiness.status}\`.`,
     "",
+    ...(file.schemaVersion === 2 ? [
+      "### Pipeline assessment",
+      "",
+      `Classification: \`${file.pipeline.classification.label}\` via \`${file.pipeline.classification.classifierVersion}\`; routing \`${file.pipeline.classification.routing}\` (${file.pipeline.classificationEnvelope.routing.policyVersion}).`,
+      `Assessment: \`${file.pipeline.assessment.digest}\` (${file.pipeline.assessment.handle}); projection \`${file.pipeline.projection.kind}\` / \`${file.pipeline.projection.policyVersion}\` / \`${file.pipeline.projection.textHash}\`.`,
+      `Legacy score: ${file.pipeline.legacyScore.percent}% (${file.pipeline.legacyScore.verdict}); Protect \`${file.pipeline.protection.status}\`; Verify \`${file.pipeline.verification.status}\` / \`${file.pipeline.verification.decision}\`.`,
+      `CQ evaluations: ${file.pipeline.cq.evaluations.map((evaluation) => `${evaluation.detectorId}=${evaluation.outcome}`).join(", ")}.`,
+      `CQ findings: ${file.pipeline.cq.findings.length}.`,
+      "",
+    ] : []),
     "### Sources in this case",
     "",
     "| Source | Type | UTF-8 bytes | Occurrences | Omissions | Content hash |",
@@ -77,9 +88,23 @@ export function renderIssueBody(file: CaseFile, options: { readonly attachmentNa
     `| Case file body digest | \`${file.bodyDigest}\` |`,
     "",
     `Produced by ${file.producer.name} ${file.producer.version} (${file.method}) at ${file.producedAt}.`,
-    "Every omitted block stays retrievable by handle; nothing in this case was discarded.",
+    omissionMessage(file),
     "",
   ].join("\n");
+}
+
+function omissionMessage(file: CaseFile): string {
+  const portability = omissionPortability(file);
+  if (portability.status === "none") {
+    return "No omitted blocks were recorded.";
+  }
+  if (portability.status === "embedded") {
+    return `Embedded omission content: ${portability.embeddedCount}; each embedded block is bound to its retrieval handle.`;
+  }
+  if (portability.status === "partial") {
+    return `Only ${portability.embeddedCount} of ${portability.embeddedCount + portability.handleOnlyCount} omission blocks include portable content; ${portability.handleOnlyCount} are handle-only and unavailable offline.`;
+  }
+  return `Omission content is handle-only (${portability.handleOnlyCount} block(s)); a handle alone is not proof that the original bytes traveled with this export.`;
 }
 
 export function renderDiff(diff: CaseFileDiff): string {
@@ -95,6 +120,7 @@ export function renderDiff(diff: CaseFileDiff): string {
     `Still named but absent: ${diff.stillNamedButAbsent.join(", ") || "none"}.`,
     `Gate decision changed: ${diff.gateChanged ? "yes" : "no"}.`,
     `Evidence content changed: ${diff.evidenceChanged ? "yes" : "no"}.`,
+    `Pipeline metadata changed: ${diff.pipelineChanged ? "yes" : "no"}.`,
     "",
   ].join("\n");
 }
