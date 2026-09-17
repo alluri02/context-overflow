@@ -44,7 +44,7 @@ test("machine preparation only accepts configured source IDs; default receipts n
   assert.equal(receipt.status, "pending");
   assert.equal(receipt.readiness, "ready");
   assert.ok(!encoded.includes("PRIVATE_SOURCE_SENTINEL") && !encoded.includes("synthetic.log") && !encoded.includes(fixture.workspace));
-  assert.ok(Buffer.byteLength(encoded) < 8192);
+  assert.ok(Buffer.byteLength(encoded) < 8_448);
   const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
   const facts = FactsSchema.parse(await fixture.runtime.call("context_facts", bound, signal()));
   assert.equal(facts.signals.signals.length, 7);

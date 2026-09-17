@@ -316,7 +316,7 @@
         }
       ],
       "expected": {
-        "workflow": "bug_fix",
+        "workflow": "ci_failure",
         "checkpoint": "gap-conflict-completed",
         "cq": {
           "CQ-01": "not-detected",

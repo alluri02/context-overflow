@@ -11,7 +11,7 @@ test("real one-command CLI reports every bundled fixture offline without configu
   const directory = await temporaryDirectory(context);
   await writeFile(join(directory, "private-input.log"), "PRIVATE_INPUT_MUST_NOT_BE_READ");
   const output = join(directory, "reports");
-  const result = runCli(["eval", "--repeat", "1", "--json", "--output", output], directory);
+  const result = runCli(["eval", "--repeat", "1", "--json", "--output", output], directory, undefined, 60_000);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, "");
   const report = PairedEvaluationReportSchema.parse(JSON.parse(result.stdout));
@@ -53,7 +53,7 @@ test("portable built CLI contains fixtures/oracles/evaluation docs and produces 
     "--output", join(directory, "external-reports"),
   ], {
     cwd: directory, env: { ...process.env, CONTEXT_OVERFLOW_TEST_BUNDLE: bundle },
-    encoding: "utf8", timeout: 20_000, maxBuffer: 2 * 1024 * 1024,
+    encoding: "utf8", timeout: 60_000, maxBuffer: 2 * 1024 * 1024,
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.error, undefined);

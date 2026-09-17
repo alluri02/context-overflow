@@ -112,7 +112,7 @@ function validPipelineIdentity(value: unknown): boolean {
   const validClassification = "label" in classification
     ? (classification.label === "ci_failure" || classification.label === "bug_fix")
       && classification.routing === (classification.label === "ci_failure" ? "ci-failure" : "bug-fix")
-      && classification.classifierVersion === "binary-workflow-rules-v1"
+      && classification.classifierVersion === "binary-workflow-rules-v2"
     : (classification.workflow === null
       || classification.workflow === "unit-test-failure"
       || classification.workflow === "ci-failure"

@@ -41,6 +41,12 @@ test("pipeline demo lists cases and shows exact fixture paste from a path with s
   assert.ok(shown.stdout.includes(task));
   assert.ok(shown.stdout.includes(tap));
   assert.match(shown.stdout, /named files to add:\r?\n- total\.ts\r?\n- total\.test\.ts/);
+
+  const paste = runDemo(["paste", "unit-test-noise"], cwd);
+  assert.equal(paste.status, 0, paste.stderr);
+  assert.ok(paste.stdout.startsWith(task));
+  assert.ok(paste.stdout.includes(tap));
+  assert.doesNotMatch(paste.stdout, /^case:|exact synthetic paste:|named files to add:/m);
 });
 
 test("pipeline demo rejects unknown cases and unsupported commands explicitly", async (context) => {

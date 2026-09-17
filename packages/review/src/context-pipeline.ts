@@ -15,10 +15,12 @@ import {
   VerificationResultSchema,
   OptimizationResultSchema,
   adaptBinaryWorkflowClassification,
+  createContextAssessment,
   createPipelineClassificationEnvelope,
   type AssessmentBody,
   type AuthorizedSourceComparison,
   type ClassificationInput,
+  type ContextAssessment,
   type LegacyScoreInput,
   type OptimizationInput,
   type OptimizationResult,
@@ -26,7 +28,6 @@ import {
   type PipelineAssessment,
   type PipelineClassificationEnvelope,
   type PipelinePolicyIdentity,
-  type PreparedContext,
   type ProjectionBinding,
   type ProtectionResult,
   type SufficiencyReport,
@@ -81,6 +82,7 @@ export interface ContextPipelineProjectionContext {
   readonly envelope: PipelineClassificationEnvelope;
   readonly originalAnalysis: OriginalAnalysis;
   readonly optimization: OptimizationResult;
+  readonly contextAssessment: ContextAssessment;
   readonly protection: ProtectionResult;
   readonly verification: VerificationResult;
   readonly legacyScore: SufficiencyReport;
@@ -153,11 +155,12 @@ function optimizationInput(
 
 function legacyScoreInput(
   input: ContextPipelineInput,
-  preparedContext: PreparedContext,
+  optimization: OptimizationResult,
 ): LegacyScoreInput {
   return {
     intake: input.classificationInput.intake,
-    preparedContext,
+    preparedContext: optimization.noise.preparedContext,
+    optimization,
   };
 }
 
@@ -201,6 +204,7 @@ export async function runContextPipeline(
     || !isDeepStrictEqual(optimization.originalAnalysis, analysis)) {
     throw new TypeError("Optimize stage returned classification or original analysis from a different pipeline.");
   }
+  const contextAssessment = createContextAssessment(optimization);
   throwIfCancelled(cancellation);
 
   const currentReview = input.currentReview ?? input.baseReviewBinding ?? {
@@ -233,7 +237,7 @@ export async function runContextPipeline(
   throwIfCancelled(cancellation);
 
   const scored = await dependencies.score.score(
-    legacyScoreInput(input, optimization.noise.preparedContext),
+    legacyScoreInput(input, optimization),
     cancellation,
   );
   throwIfCancelled(cancellation);
@@ -245,6 +249,7 @@ export async function runContextPipeline(
         envelope,
         originalAnalysis: analysis,
         optimization,
+        contextAssessment,
         protection,
         verification,
         legacyScore: score,
@@ -263,6 +268,7 @@ export async function runContextPipeline(
     classificationEnvelope: envelope,
     originalAnalysis: analysis,
     optimization,
+    contextAssessment,
     protection,
     verification,
     legacyScore: score,

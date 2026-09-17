@@ -62,12 +62,13 @@ content by hand, and do not let the helper do anything but print:
 ```powershell
 cd C:\hack2026\context-overflow
 node .\scripts\pipeline-demo.mjs list
-node .\scripts\pipeline-demo.mjs show unit-test-noise
-node .\scripts\pipeline-demo.mjs show ci-noise-gap
-node .\scripts\pipeline-demo.mjs show runtime-gap-conflict
+node .\scripts\pipeline-demo.mjs paste unit-test-noise
+node .\scripts\pipeline-demo.mjs paste ci-noise-gap
+node .\scripts\pipeline-demo.mjs paste runtime-gap-conflict
 ```
 
-The helper only prints; it never installs, copies to the clipboard, sends,
+Use `show` when you also want the case heading and named-file guidance; do not
+paste that annotated output into Copilot. The helper only prints; it never installs, copies to the clipboard, sends,
 changes models, edits files, or starts a host process. Copy/paste manually
 from the terminal into the app.
 
@@ -79,7 +80,7 @@ terminal output into the edited prompt.
 ## 4. Example A - `unit-test-noise` (expected label: `bug-fix`)
 
 - [ ] In a new project session, paste the exact text from
-      `pipeline-demo.mjs show unit-test-noise`.
+      `pipeline-demo.mjs paste unit-test-noise`.
 - [ ] The automatic paste review canvas opens before any model response.
 - [ ] If the two files were not already supplied, the initial view honestly
       shows missing-file gaps (this is expected, not a bug).
@@ -103,7 +104,7 @@ terminal output into the edited prompt.
 
 ## 5. Example B - `ci-noise-gap` (expected label: `ci_failure`)
 
-- [ ] Paste the exact text from `pipeline-demo.mjs show ci-noise-gap`. The
+- [ ] Paste the exact text from `pipeline-demo.mjs paste ci-noise-gap`. The
       same existing canvas opens (no new UI block).
 - [ ] The workflow label is `ci-failure`, despite the log also containing
       test/compiler output.
@@ -118,10 +119,11 @@ terminal output into the edited prompt.
 - [ ] Go ahead sends exactly once, and the sent text matches what was
       displayed at the moment of the click.
 
-## 6. Example C - `runtime-gap-conflict` (expected label: `bug_fix`)
+## 6. Example C - `runtime-gap-conflict` (expected label: `ci_failure`)
 
-- [ ] Paste the exact text from `pipeline-demo.mjs show runtime-gap-conflict`.
-- [ ] The workflow label is `bug_fix` (runtime evidence subtype).
+- [ ] Paste the exact text from `pipeline-demo.mjs paste runtime-gap-conflict`.
+- [ ] The workflow label is `ci_failure` because the task explicitly requests
+      an explanation; the runtime evidence subtype does not decide the outcome.
 - [ ] The missing inner cause (`worker-inner.txt`) is named as a gap.
 - [ ] Both incompatible `overall result:` declarations (`passed` and
       `failed`) are visible as a conflict - neither is silently chosen as

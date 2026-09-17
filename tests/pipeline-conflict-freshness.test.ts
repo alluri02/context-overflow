@@ -32,7 +32,7 @@ async function fixture(observation?: ReturnType<typeof comparison>) {
   const intake = intakeOf([{ id: "log", content: "FAIL stale source\nError: captured failure\n" }], "diagnose");
   const classification = createPipelineClassificationEnvelope(BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label: "ci_failure",
     confidence: 0.9,
     decisionType: "score",
@@ -130,7 +130,7 @@ test("malformed comparison state is explicit and invalid hashes/provenance are r
       intake: intakeOf([{ id: "log", content: "FAIL\n" }]),
       classification: createPipelineClassificationEnvelope(BinaryWorkflowClassificationSchema.parse({
         schemaVersion: 1,
-        classifierVersion: "binary-workflow-rules-v1",
+        classifierVersion: "binary-workflow-rules-v2",
         label: "ci_failure",
         confidence: 0.9,
         decisionType: "score",

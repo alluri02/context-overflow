@@ -11,15 +11,15 @@ function source(id: string, content: string) {
   return { id, name: `${id}.log`, content };
 }
 
-test("explicit CI intent wins when the failure points into application code", () => {
+test("a request to fix CI selects bug-fix readiness", () => {
   const result = classifyWorkflow({
     request: "Fix the failing GitHub Actions check.",
     sources: [source("run", "Run npm test\nUserService.save() failed\nProcess completed with exit code 1")],
   });
-  assert.equal(result.label, "ci_failure");
+  assert.equal(result.label, "bug_fix");
   assert.equal(result.decisionType, "explicit-rule");
   assert.equal(result.ambiguous, false);
-  assert.ok(result.matchedFeatures.some((feature) => feature.id === "explicit_ci_outcome"));
+  assert.ok(result.matchedFeatures.some((feature) => feature.id === "explicit_change_outcome"));
 });
 
 test("a local failing test is a bug fix when no CI outcome is requested", () => {
@@ -29,27 +29,58 @@ test("a local failing test is a bug fix when no CI outcome is requested", () => 
   });
   assert.equal(result.label, "bug_fix");
   assert.equal(result.ambiguous, false);
-  assert.equal(result.decisionType, "score");
+  assert.equal(result.decisionType, "explicit-rule");
 });
 
-test("a product defect reproduced in CI remains a bug fix", () => {
+test("a requested product change remains a bug fix when reproduced in CI", () => {
   const result = classifyWorkflow({
     request: "Fix the customer-facing duplicate charge bug.",
     sources: [source("ci", "GitHub Actions failed: production integration test reports duplicate charge")],
   });
   assert.equal(result.label, "bug_fix");
   assert.equal(result.decisionType, "explicit-rule");
-  assert.ok(result.matchedFeatures.some((feature) => feature.id === "explicit_product_behavior"));
+  assert.ok(result.matchedFeatures.some((feature) => feature.id === "explicit_change_outcome"));
 });
 
-test("CI provenance can classify a terse task without changing source identity", () => {
+test("an explicit investigation selects diagnosis regardless of CI provenance", () => {
   const content = "GitHub Actions failed\nRun ID 804\nProcess completed with exit code 1";
   const result = classifyWorkflow({ request: "Please investigate this.", sources: [source("ci", content)] });
   assert.equal(result.label, "ci_failure");
-  assert.equal(result.decisionType, "score");
+  assert.equal(result.decisionType, "explicit-rule");
   assert.equal(result.inputBinding.taskHash, hashText("Please investigate this."));
   assert.equal(result.inputBinding.sourceBindings[0]?.hash, hashText(content));
   assert.deepEqual(WorkflowInputBindingSchema.parse(result.inputBinding), result.inputBinding);
+});
+
+test("a runtime diagnosis selects the diagnosis profile without CI evidence", () => {
+  const result = classifyWorkflow({
+    request: "Why is this runtime error happening?",
+    sources: [source("trace", "Error: duplicate key\n    at UserService.save (service.ts:42:15)")],
+  });
+  assert.equal(result.label, "ci_failure");
+  assert.equal(result.decisionType, "explicit-rule");
+  assert.equal(result.ambiguous, false);
+  assert.ok(result.matchedFeatures.some((feature) => feature.id === "explicit_diagnosis_outcome"));
+});
+
+test("CI provenance alone cannot select the diagnosis profile", () => {
+  const result = classifyWorkflow({
+    request: "Please help.",
+    sources: [source("ci", ".github/workflows/test.yml\nProcess completed with exit code 1")],
+  });
+  assert.equal(result.label, "bug_fix");
+  assert.equal(result.decisionType, "fallback");
+  assert.equal(result.ambiguous, true);
+});
+
+test("a requested change wins when the task asks to diagnose and fix", () => {
+  const result = classifyWorkflow({
+    request: "Diagnose why the CI check fails and fix it.",
+    sources: [source("ci", "GitHub Actions failed\nProcess completed with exit code 1")],
+  });
+  assert.equal(result.label, "bug_fix");
+  assert.equal(result.decisionType, "explicit-rule");
+  assert.equal(result.ambiguous, false);
 });
 
 test("repeated log lines do not inflate the classification", () => {
@@ -83,6 +114,7 @@ test("classification is stable across line endings and validates as a contract",
     request: "Fix the failing GitHub Actions check.",
     sources: [source("ci", "Run npm test\r\nProcess completed with exit code 1\r\n")],
   });
+  assert.equal(plain.label, "bug_fix");
   assert.equal(crlf.label, plain.label);
   assert.equal(crlf.decisionType, plain.decisionType);
   assert.deepEqual(BinaryWorkflowClassificationSchema.parse(plain), plain);

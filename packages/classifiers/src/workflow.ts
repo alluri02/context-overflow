@@ -80,15 +80,15 @@ function score(matches: readonly Match[], label: "ci_failure" | "bug_fix"): numb
 
 function explicitTaskLabel(matches: readonly Match[]): "ci_failure" | "bug_fix" | null {
   const explicit = matches.filter((match) => match.rule.explicit);
-  const labels = new Set(explicit.map((match) => match.rule.label));
-  return labels.size === 1 ? explicit[0]?.rule.label ?? null : null;
+  if (explicit.some((match) => match.rule.label === "bug_fix")) return "bug_fix";
+  return explicit.some((match) => match.rule.label === "ci_failure") ? "ci_failure" : null;
 }
 
 function reasonFor(label: "ci_failure" | "bug_fix", decisionType: BinaryWorkflowClassification["decisionType"], ambiguous: boolean, matches: readonly Match[]): string {
   const names = matches.filter((match) => match.rule.label === label).map((match) => match.rule.id).slice(0, 3);
-  if (decisionType === "explicit-rule") return `The task explicitly requests ${label === "ci_failure" ? "repairing an automated CI workflow" : "correcting product or runtime behavior"} (${names.join(", ")}).`;
-  if (ambiguous) return `Inconclusive; conservative ${label === "ci_failure" ? "CI" : "bug-fix"} fallback.`;
-  return `The strongest supported evidence favors ${label === "ci_failure" ? "an automated CI failure" : "a product or runtime bug"} (${names.join(", ") || "no decisive feature"}).`;
+  if (decisionType === "explicit-rule") return `The task explicitly requests ${label === "ci_failure" ? "failure diagnosis" : "a durable change"} (${names.join(", ")}).`;
+  if (ambiguous) return "The requested outcome is inconclusive; using the conservative bug-fix fallback.";
+  return `The strongest task evidence favors ${label === "ci_failure" ? "failure diagnosis" : "a durable change"} (${names.join(", ") || "no decisive feature"}).`;
 }
 
 export function classifyWorkflow(input: WorkflowClassificationInput): BinaryWorkflowClassification {
@@ -99,12 +99,10 @@ export function classifyWorkflow(input: WorkflowClassificationInput): BinaryWork
   const ciScore = score(matches, "ci_failure");
   const bugFixScore = score(matches, "bug_fix");
   const explicit = explicitTaskLabel(matches);
-  const ciProvenance = matches.some((match) => match.rule.label === "ci_failure" && match.source === "source"
-    && ["ci_provider_with_failure", "workflow_file_target", "ci_run_metadata", "ci_terminal_signature"].includes(match.rule.id));
   const scoreLabel = ciScore >= 7 && ciScore > bugFixScore + 2
     ? "ci_failure"
     : bugFixScore >= 6 && bugFixScore > ciScore + 1 ? "bug_fix" : null;
-  const label = explicit ?? scoreLabel ?? (ciProvenance ? "ci_failure" : "bug_fix");
+  const label = explicit ?? scoreLabel ?? "bug_fix";
   const ambiguous = explicit === null && scoreLabel === null;
   const decisionType = explicit !== null ? "explicit-rule" : scoreLabel !== null ? "score" : "fallback";
   const confidence = decisionType === "explicit-rule"
@@ -113,7 +111,7 @@ export function classifyWorkflow(input: WorkflowClassificationInput): BinaryWork
       : Math.min(0.89, Math.max(WORKFLOW_LIMITS.scoreConfidenceFloor, 0.6 + Math.min(0.29, Math.abs(ciScore - bugFixScore) / 100)));
   return BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label,
     confidence,
     decisionType,

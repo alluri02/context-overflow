@@ -48,7 +48,7 @@ function canvasBinding(value) {
         && canvasRecord(classification)
         && (classification.label === "ci_failure" || classification.label === "bug_fix")
         && classification.routing === (classification.label === "ci_failure" ? "ci-failure" : "bug-fix")
-        && classification.classifierVersion === "binary-workflow-rules-v1"
+        && classification.classifierVersion === "binary-workflow-rules-v2"
         && canvasRecord(pipeline.policy)
         && canvasText(pipeline.policy.classifierVersion)
         && canvasText(pipeline.policy.analysisVersion)
@@ -73,7 +73,7 @@ function canvasPipelineSummary(summary) {
         && canvasText(projection.policyVersion)
         && (classification.label === "ci_failure" || classification.label === "bug_fix")
         && classification.routing === (classification.label === "ci_failure" ? "ci-failure" : "bug-fix")
-        && classification.classifierVersion === "binary-workflow-rules-v1"
+        && classification.classifierVersion === "binary-workflow-rules-v2"
         && Number.isFinite(classification.confidence) && classification.confidence >= 0 && classification.confidence <= 1
         && typeof classification.ambiguous === "boolean" && canvasText(classification.reason)
         && summary.legacySufficiency.source === "legacy-sufficiency-v1"
@@ -155,7 +155,7 @@ export function validateAutomaticPasteState(value) {
         || (statePipeline.taskHash !== null && !canvasHash(statePipeline.taskHash))
         || (statePipeline.classification !== "ci_failure" && statePipeline.classification !== "bug_fix")
         || statePipeline.routing !== (statePipeline.classification === "ci_failure" ? "ci-failure" : "bug-fix")
-        || statePipeline.classifierVersion !== "binary-workflow-rules-v1"
+        || statePipeline.classifierVersion !== "binary-workflow-rules-v2"
         || !canvasText(statePipeline.policyVersion)
         || statePipeline.reviewGeneration !== value.binding.generation
         || statePipeline.reviewRevision !== value.binding.revision

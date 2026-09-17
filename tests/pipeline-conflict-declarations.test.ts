@@ -24,7 +24,7 @@ function workflowInput(content: string) {
   const artifact = intake.sources[0]!.artifact;
   const classification = createPipelineClassificationEnvelope(BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label: "bug_fix",
     confidence: 0.9,
     decisionType: "score",

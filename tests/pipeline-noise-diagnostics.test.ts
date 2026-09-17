@@ -13,7 +13,7 @@ import { MemoryStore } from "./reduction-helpers.ts";
 function classification(intake: ReturnType<typeof intakeOf>) {
   return createPipelineClassificationEnvelope(BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label: "ci_failure",
     confidence: 0.9,
     decisionType: "score",

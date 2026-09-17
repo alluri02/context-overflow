@@ -42,7 +42,7 @@ function classification(intake: ReturnType<typeof intakeOf>) {
 function analysisFor(intake: ReturnType<typeof intakeOf>) {
   const binary = BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label: "bug_fix",
     confidence: 0.8,
     decisionType: "score",

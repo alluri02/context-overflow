@@ -12,7 +12,7 @@ export const WorkflowKindSchema = z.enum(["unit-test-failure", "ci-failure", "ru
 export type WorkflowKind = z.infer<typeof WorkflowKindSchema>;
 export const CLASSIFIER_SCHEMA_VERSION = 1 as const;
 export const CLASSIFIER_VERSION = "workflow-rules-v1" as const;
-export const ClassifierVersionSchema = z.enum(["workflow-rules-v1", "binary-workflow-rules-v1"]);
+export const ClassifierVersionSchema = z.enum(["workflow-rules-v1", "binary-workflow-rules-v1", "binary-workflow-rules-v2"]);
 export type ClassifierVersion = z.infer<typeof ClassifierVersionSchema>;
 
 export const WorkflowSourceBindingSchema = z.strictObject({ sourceId: IdentifierSchema, hash: HashSchema });
@@ -118,7 +118,7 @@ export const WorkflowInputBindingSchema = z.strictObject({
 });
 export type WorkflowInputBinding = z.infer<typeof WorkflowInputBindingSchema>;
 export const BinaryWorkflowClassificationSchema = z.strictObject({
-  schemaVersion: z.literal(1), classifierVersion: z.literal("binary-workflow-rules-v1"),
+  schemaVersion: z.literal(1), classifierVersion: z.literal("binary-workflow-rules-v2"),
   label: WorkflowLabelSchema, confidence: z.number().min(0).max(1), decisionType: WorkflowDecisionTypeSchema,
   ciScore: z.number().int().min(0).max(1000), bugFixScore: z.number().int().min(0).max(1000),
   matchedFeatures: z.array(WorkflowFeatureSchema).max(64), ambiguous: z.boolean(), reason: DescriptionSchema,

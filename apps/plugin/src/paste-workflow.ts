@@ -128,7 +128,7 @@ export const PipelineAutomaticPasteStateSchema = z.strictObject({
     taskHash: HashSchema.nullable(),
     classification: z.enum(["ci_failure", "bug_fix"]).nullable(),
     routing: z.enum(["ci-failure", "bug-fix"]).nullable(),
-    classifierVersion: z.literal("binary-workflow-rules-v1"),
+    classifierVersion: z.literal("binary-workflow-rules-v2"),
     policyVersion: z.string().min(1).max(128),
     reviewGeneration: z.uuid(),
     reviewRevision: z.number().int().positive(),

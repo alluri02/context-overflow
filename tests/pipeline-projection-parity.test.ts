@@ -38,13 +38,21 @@ test("receipt, MCP facts and CLI inspect read the same persisted pipeline assess
     routing: cliReceipt.pipeline.classification.routing,
     classifierVersion: cliReceipt.pipeline.classification.classifierVersion,
     confidence: cliReceipt.pipeline.classification.confidence,
+    decisionType: cliReceipt.pipeline.classification.decisionType,
+    ciScore: cliReceipt.pipeline.classification.ciScore,
+    bugFixScore: cliReceipt.pipeline.classification.bugFixScore,
+    matchedFeatures: cliReceipt.pipeline.classification.matchedFeatures,
     ambiguous: cliReceipt.pipeline.classification.ambiguous,
     reason: cliReceipt.pipeline.classification.reason,
   });
   assert.equal(facts.pipeline.classification.label, receipt.pipeline.classification.label);
   assert.equal(facts.pipeline.classification.routing, receipt.pipeline.classification.routing);
-  assert.equal(facts.pipeline.classification.classifierVersion, "binary-workflow-rules-v1");
-  assert.equal(receipt.pipeline.policy.classifierVersion, "binary-workflow-rules-v1");
+  assert.equal(facts.pipeline.classification.classifierVersion, "binary-workflow-rules-v2");
+  assert.equal(facts.pipeline.classification.decisionType, receipt.pipeline.classification.decisionType);
+  assert.equal(facts.pipeline.classification.ciScore, receipt.pipeline.classification.ciScore);
+  assert.equal(facts.pipeline.classification.bugFixScore, receipt.pipeline.classification.bugFixScore);
+  assert.deepEqual(facts.pipeline.classification.matchedFeatures, receipt.pipeline.classification.matchedFeatures);
+  assert.equal(receipt.pipeline.policy.classifierVersion, "binary-workflow-rules-v2");
   assert.equal(receipt.pipeline.policy.analysisVersion, cliReceipt.pipeline.policy.analysisVersion);
   assert.equal(receipt.pipeline.policy.reductionPolicyVersion, cliReceipt.pipeline.policy.reductionPolicy.version);
 

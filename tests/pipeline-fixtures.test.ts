@@ -123,7 +123,7 @@ test("pipeline pivot fixtures are offline, complete, and mechanically hashed", a
 
   const runtime = manifest.scenarios.find(({ id }) => id === "runtime-gap-conflict");
   assert.ok(runtime);
-  assert.equal(runtime.expected.workflow, "bug_fix");
+  assert.equal(runtime.expected.workflow, "ci_failure");
   const runtimeLog = await readFile(resolve(fixtureRoot, "runtime-gap-conflict/runtime.log"), "utf8");
   assert.ok((runtimeLog.match(/^worker progress /gm) ?? []).length >= 40);
   assert.match(runtimeLog, /run_id=worker-17/);

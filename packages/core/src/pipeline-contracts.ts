@@ -263,6 +263,91 @@ export const OptimizationResultSchema = z.strictObject({
 });
 export type OptimizationResult = z.infer<typeof OptimizationResultSchema>;
 
+const ContextSignalIdSchema = z.enum([
+  "CQ-01", "CQ-02", "CQ-03", "CQ-04", "CQ-05", "CQ-06", "CQ-07",
+]);
+
+export const ContextAssessmentSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  classification: z.enum(["ci_failure", "bug_fix"]),
+  intentConfidence: z.number().min(0).max(1),
+  reason: DescriptionSchema,
+  tokens: z.strictObject({
+    original: NonnegativeIntegerSchema,
+    final: NonnegativeIntegerSchema,
+    reduced: NonnegativeIntegerSchema,
+    reducedPercent: z.number().int().min(0).max(100),
+  }),
+  signals: z.array(z.strictObject({
+    id: ContextSignalIdSchema,
+    hit: z.boolean(),
+  })).length(7),
+  missingOrIncompleteEvidence: z.array(z.strictObject({
+    findingId: IdentifierSchema,
+    detectorId: DetectorIdSchema,
+    requirement: IdentifierSchema,
+    status: z.enum(["absent", "partial"]),
+    description: DescriptionSchema,
+    suggestedNextEvidence: z.array(DescriptionSchema).max(8),
+  })).max(128),
+}).superRefine((assessment, context) => {
+  const signalIds = assessment.signals.map(({ id }) => id);
+  if (new Set(signalIds).size !== signalIds.length) {
+    context.addIssue({ code: "custom", path: ["signals"], message: "Context assessment signal IDs must be unique." });
+  }
+  if (assessment.tokens.reduced !== Math.max(0, assessment.tokens.original - assessment.tokens.final)) {
+    context.addIssue({ code: "custom", path: ["tokens", "reduced"], message: "Reduced tokens must equal the nonnegative original-to-final difference." });
+  }
+});
+export type ContextAssessment = z.infer<typeof ContextAssessmentSchema>;
+
+const CONTEXT_SIGNAL_IDS = ContextSignalIdSchema.options;
+
+export function createContextAssessment(optimization: OptimizationResult): ContextAssessment {
+  const parsed = OptimizationResultSchema.parse(optimization);
+  const binary = parsed.classificationEnvelope?.binary;
+  if (binary === undefined) {
+    throw new TypeError("A binary classification envelope is required to create a context assessment.");
+  }
+  const evaluations = new Map(parsed.noise.cqEvaluations.map((evaluation) => [evaluation.detectorId, evaluation]));
+  for (const evaluation of [...parsed.gapEvaluations, ...parsed.conflictEvaluations]) {
+    evaluations.set(evaluation.detectorId, evaluation);
+  }
+  const original = parsed.noise.compression.tokenChange.before.count;
+  const final = parsed.noise.compression.tokenChange.after.count;
+  const reduced = Math.max(0, original - final);
+  return ContextAssessmentSchema.parse({
+    schemaVersion: 1,
+    classification: binary.label,
+    intentConfidence: binary.confidence,
+    reason: binary.reason,
+    tokens: {
+      original,
+      final,
+      reduced,
+      reducedPercent: original === 0 ? 0 : Math.round((reduced / original) * 100),
+    },
+    signals: CONTEXT_SIGNAL_IDS.map((id) => ({
+      id,
+      hit: evaluations.get(id)?.outcome === "detected",
+    })),
+    missingOrIncompleteEvidence: parsed.gapFindings.flatMap((finding) => {
+      if (finding.evidenceCoverage !== "absent" && finding.evidenceCoverage !== "partial") return [];
+      const requirement = finding.requirementId ?? finding.factKind;
+      if (requirement === null) return [];
+      const state = finding.evidenceCoverage === "absent" ? "Missing" : "Incomplete";
+      return [{
+        findingId: finding.findingId,
+        detectorId: finding.detectorId,
+        requirement,
+        status: finding.evidenceCoverage,
+        description: `${state} evidence for ${requirement}.`,
+        suggestedNextEvidence: finding.suggestedNextEvidence,
+      }];
+    }),
+  });
+}
+
 export interface OptimizationInput {
   readonly classification: z.infer<typeof WorkflowClassificationSchema>;
   readonly evidenceContract: z.infer<typeof EvidenceContractSchema> | null;
@@ -291,6 +376,7 @@ export interface VerificationInput {
 export interface LegacyScoreInput {
   readonly intake: z.infer<typeof IntakeOutputSchema>;
   readonly preparedContext: z.infer<typeof PreparedContextSchema>;
+  readonly optimization?: OptimizationResult;
 }
 
 export const ProtectionResultSchema = z.strictObject({
@@ -327,6 +413,7 @@ export const AssessmentBodySchema = z.strictObject({
   classificationEnvelope: PipelineClassificationEnvelopeSchema.optional(),
   originalAnalysis: OriginalAnalysisSchema,
   optimization: OptimizationResultSchema,
+  contextAssessment: ContextAssessmentSchema.optional(),
   protection: ProtectionResultSchema,
   verification: VerificationResultSchema,
   legacyScore: SufficiencyReportSchema,
@@ -339,7 +426,7 @@ export const AssessmentBodySchema = z.strictObject({
   }),
 }).superRefine((assessment, context) => {
   const envelope = assessment.classificationEnvelope;
-  if (envelope === undefined && assessment.policy.classifierVersion === "binary-workflow-rules-v1") {
+  if (envelope === undefined && assessment.policy.classifierVersion.startsWith("binary-workflow-rules-")) {
     context.addIssue({
       code: "custom",
       path: ["classificationEnvelope"],

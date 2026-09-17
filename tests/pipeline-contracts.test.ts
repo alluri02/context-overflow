@@ -279,7 +279,7 @@ test("representative classified, unchanged, gap, conflict, and placeholders vali
 test("binary classifier envelope preserves the classifier and routes without duplicating it", () => {
   const binary = BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label: "ci_failure",
     confidence: 0.82,
     decisionType: "score",
@@ -294,7 +294,7 @@ test("binary classifier envelope preserves the classifier and routes without dup
   test("binary envelope assessments bind policy identity without invalidating legacy workflow policy records", () => {
     const binary = BinaryWorkflowClassificationSchema.parse({
       schemaVersion: 1,
-      classifierVersion: "binary-workflow-rules-v1",
+      classifierVersion: "binary-workflow-rules-v2",
       label: "bug_fix",
       confidence: 0.5,
       decisionType: "fallback",
@@ -309,7 +309,7 @@ test("binary classifier envelope preserves the classifier and routes without dup
     const binaryBody = {
       ...assessment.body,
       classificationEnvelope: envelope,
-      policy: { ...assessment.body.policy, classifierVersion: "binary-workflow-rules-v1" as const },
+      policy: { ...assessment.body.policy, classifierVersion: "binary-workflow-rules-v2" as const },
     };
     assert.equal(AssessmentBodySchema.safeParse(binaryBody).success, true);
     assert.equal(AssessmentBodySchema.safeParse({
@@ -318,7 +318,7 @@ test("binary classifier envelope preserves the classifier and routes without dup
     }).success, false);
     assert.equal(AssessmentBodySchema.safeParse({
       ...assessment.body,
-      policy: { ...assessment.body.policy, classifierVersion: "binary-workflow-rules-v1" as const },
+      policy: { ...assessment.body.policy, classifierVersion: "binary-workflow-rules-v2" as const },
     }).success, false);
     assert.equal(AssessmentBodySchema.safeParse(assessment.body).success, true);
   });

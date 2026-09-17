@@ -4,7 +4,7 @@ import {
   deriveModelFitFacts, deriveReductionFacts, deriveRepetitionCandidates, deriveRepetitionFacts, deriveSourceMatches,
   gateFor, SourceMatchesReportSchema, withExactContentMatches,
   CqEvaluationSchema, CompressionMetadataSchema, FindingSchema, MissingFactsReportSchema,
-  HashSchema, PipelineClassificationEnvelopeSchema, PipelinePolicyIdentitySchema, ProjectionBindingSchema,
+  HashSchema, IdentifierSchema, PipelineClassificationEnvelopeSchema, PipelinePolicyIdentitySchema, ProjectionBindingSchema,
   ProtectionResultSchema, RepetitionCandidatesSchema, SufficiencyReportSchema,
 } from "@context-overflow/core";
 import type {
@@ -56,8 +56,15 @@ export const PipelineFactsSummarySchema = z.strictObject({
   classification: z.strictObject({
     label: z.enum(["ci_failure", "bug_fix"]),
     routing: z.enum(["ci-failure", "bug-fix"]),
-    classifierVersion: z.literal("binary-workflow-rules-v1"),
+    classifierVersion: z.literal("binary-workflow-rules-v2"),
     confidence: z.number().min(0).max(1),
+    decisionType: z.enum(["explicit-rule", "score", "fallback"]),
+    ciScore: z.number().int().min(0).max(1000),
+    bugFixScore: z.number().int().min(0).max(1000),
+    matchedFeatures: z.array(z.strictObject({
+      id: IdentifierSchema,
+      contribution: z.number().int().min(-100).max(100),
+    })).max(64),
     ambiguous: z.boolean(),
     reason: z.string().min(1),
   }),
@@ -117,6 +124,11 @@ export const PipelineCaseFileProjectionSchema = z.strictObject({
   if (pipeline.classification.label !== binary.label
     || pipeline.classification.classifierVersion !== binary.classifierVersion
     || pipeline.classification.confidence !== binary.confidence
+    || pipeline.classification.decisionType !== binary.decisionType
+    || pipeline.classification.ciScore !== binary.ciScore
+    || pipeline.classification.bugFixScore !== binary.bugFixScore
+    || JSON.stringify(pipeline.classification.matchedFeatures)
+      !== JSON.stringify(binary.matchedFeatures.map(({ id, contribution }) => ({ id, contribution })))
     || pipeline.classification.ambiguous !== binary.ambiguous
     || pipeline.classification.reason !== binary.reason
     || pipeline.classification.routing !== pipeline.classificationEnvelope.routing.kind) {
@@ -139,8 +151,15 @@ export const PipelineReceiptProjectionSchema = z.strictObject({
   classification: z.strictObject({
     label: z.enum(["ci_failure", "bug_fix"]),
     routing: z.enum(["ci-failure", "bug-fix"]),
-    classifierVersion: z.literal("binary-workflow-rules-v1"),
+    classifierVersion: z.literal("binary-workflow-rules-v2"),
     confidence: z.number().min(0).max(1),
+    decisionType: z.enum(["explicit-rule", "score", "fallback"]),
+    ciScore: z.number().int().min(0).max(1000),
+    bugFixScore: z.number().int().min(0).max(1000),
+    matchedFeatures: z.array(z.strictObject({
+      id: IdentifierSchema,
+      contribution: z.number().int().min(-100).max(100),
+    })).max(64),
     ambiguous: z.boolean(),
     reason: z.string().min(1),
   }),
@@ -181,8 +200,12 @@ export type PipelineReceiptProjection = z.infer<typeof PipelineReceiptProjection
 export interface PipelineClassificationReceipt {
   label: BinaryWorkflowClassification["label"];
   routing: "ci-failure" | "bug-fix";
-  classifierVersion: "binary-workflow-rules-v1";
+  classifierVersion: "binary-workflow-rules-v2";
   confidence: number;
+  decisionType: BinaryWorkflowClassification["decisionType"];
+  ciScore: number;
+  bugFixScore: number;
+  matchedFeatures: Array<Pick<BinaryWorkflowClassification["matchedFeatures"][number], "id" | "contribution">>;
   ambiguous: boolean;
   reason: string;
 }
@@ -381,6 +404,10 @@ function pipelineProjectionSummary(
       routing: assessment.body.classificationEnvelope!.routing.kind,
       classifierVersion: classification.classifierVersion,
       confidence: classification.confidence,
+      decisionType: classification.decisionType,
+      ciScore: classification.ciScore,
+      bugFixScore: classification.bugFixScore,
+      matchedFeatures: classification.matchedFeatures.map(({ id, contribution }) => ({ id, contribution })),
       ambiguous: classification.ambiguous,
       reason: classification.reason,
     },

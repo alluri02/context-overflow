@@ -15,6 +15,7 @@ function usage() {
     "Usage:",
     "  node scripts/pipeline-demo.mjs list",
     "  node scripts/pipeline-demo.mjs show <case-id>",
+    "  node scripts/pipeline-demo.mjs paste <case-id>",
   ].join("\n");
 }
 
@@ -50,18 +51,28 @@ async function showCase(scenario) {
   for (const file of files) process.stdout.write(`- ${file}\n`);
 }
 
+async function pasteCase(scenario) {
+  const initialSources = scenario.sources.filter(isInitialSource);
+  const sourceText = await Promise.all(initialSources.map(async (source) =>
+    readFile(resolve(fixtureRoot, source.path), "utf8")));
+  const paste = [scenario.task.text, ...sourceText].join("\n");
+  process.stdout.write(paste);
+  if (!paste.endsWith("\n")) process.stdout.write("\n");
+}
+
 async function main(args) {
   const manifest = await loadManifest();
   if (args.length === 1 && args[0] === "list") {
     process.stdout.write(`${manifest.scenarios.map(({ id }) => id).join("\n")}\n`);
     return;
   }
-  if (args.length === 2 && args[0] === "show") {
+  if (args.length === 2 && (args[0] === "show" || args[0] === "paste")) {
     const scenario = manifest.scenarios.find(({ id }) => id === args[1]);
     if (scenario === undefined) {
       throw new Error(`Unknown pipeline case: ${args[1]}`);
     }
-    await showCase(scenario);
+    if (args[0] === "show") await showCase(scenario);
+    else await pasteCase(scenario);
     return;
   }
   throw new Error(usage());

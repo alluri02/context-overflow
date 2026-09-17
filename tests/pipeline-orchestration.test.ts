@@ -42,7 +42,7 @@ function fixture(): Fixture {
   const artifact = intake.sources[0]!.artifact;
   const binary = BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label: "ci_failure",
     confidence: 0.9,
     decisionType: "score",
@@ -79,7 +79,7 @@ function fixture(): Fixture {
     classificationInput,
     currentReview,
     currentPolicy: {
-      classifierVersion: "binary-workflow-rules-v1",
+      classifierVersion: "binary-workflow-rules-v2",
       analysisVersion: "analysis-v1",
       reductionPolicy: { id: "reversible", version: "v1" },
       protectionVersion: "passthrough-v1",
@@ -245,6 +245,15 @@ function dependencies(
       async score(value, token) {
         tokenForStage(token, "score");
         reject("score");
+        assert.deepEqual(value.optimization?.classificationEnvelope, envelope);
+        assert.deepEqual(value.preparedContext, value.optimization?.noise.preparedContext);
+        assert.deepEqual(value.optimization?.orderedStageOutcomes, [
+          "classify",
+          "analyze",
+          "optimize-noise",
+          "optimize-gap",
+          "optimize-conflict",
+        ]);
         return scoreWithLegacySufficiency(value, token);
       },
     },
@@ -267,9 +276,33 @@ test("runs the binary classification, original analysis, stages, score, and publ
 
   assert.deepEqual(events, ["classify", "analyze", "optimize", "protect", "verify", "score", "publish"]);
   assert.equal(result.body.classificationEnvelope?.binary.label, "ci_failure");
-  assert.equal(result.body.classification.classifierVersion, "binary-workflow-rules-v1");
+  assert.equal(result.body.classification.classifierVersion, "binary-workflow-rules-v2");
   assert.equal(result.body.optimization.gapFindings.length, 1);
   assert.equal(result.body.optimization.conflictFindings.length, 1);
+  assert.deepEqual(result.body.contextAssessment, {
+    schemaVersion: 1,
+    classification: "ci_failure",
+    intentConfidence: 0.9,
+    reason: "Fixture classification.",
+    tokens: { original: 138, final: 138, reduced: 0, reducedPercent: 0 },
+    signals: [
+      { id: "CQ-01", hit: false },
+      { id: "CQ-02", hit: false },
+      { id: "CQ-03", hit: true },
+      { id: "CQ-04", hit: false },
+      { id: "CQ-05", hit: false },
+      { id: "CQ-06", hit: true },
+      { id: "CQ-07", hit: true },
+    ],
+    missingOrIncompleteEvidence: [{
+      findingId: "CQ-03-finding",
+      detectorId: "CQ-03",
+      requirement: "original-capture",
+      status: "partial",
+      description: "Incomplete evidence for original-capture.",
+      suggestedNextEvidence: ["Capture the complete original run output."],
+    }],
+  });
   assert.equal(result.body.verification.status, "not-implemented");
   assert.equal(result.body.legacyScore.method, "evidence-sufficiency-v1");
   assert.equal(result.digest.startsWith("sha256:"), true);

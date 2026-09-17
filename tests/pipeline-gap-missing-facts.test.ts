@@ -19,7 +19,7 @@ function input(content: string, label: "ci_failure" | "bug_fix" = "ci_failure") 
   const artifact = intake.sources[0]!.artifact;
   const binary = BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label,
     confidence: 0.9,
     decisionType: "score",
