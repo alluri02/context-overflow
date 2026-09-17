@@ -135,7 +135,8 @@ attachment, the extension accepts only an ordinary UTF-8
 `pasted-text-<uuid>.txt` file from the current session's private attachment
 directory. Canvas ID `context-overflow-paste-review` opens automatically and
 displays the evidence score, readiness, missing classes, named-but-absent files,
-and the original-to-prepared token estimate.
+and the original-to-prepared token estimate. Its app-chrome status also leads
+with that score, as `Sufficiency <percent>% awaiting your decision`.
 
 Reduction is deliberately conservative and may be zero. The current reversible
 policy omits only profitable repeated physical lines, explicit success lines,
@@ -171,7 +172,7 @@ return the full payload, originals, source paths, root or diagnostic document.
 | --- | --- |
 | `context_sources` | List configured IDs/capabilities without reading content or creating state |
 | `context_prepare` | Explicit shared preparation plus a new pending review |
-| `context_open_review` | Browser fallback that explicitly starts/reopens a loopback preview; returns URL and new receipt, never approval |
+| `context_open_review` | Browser fallback that explicitly starts/reopens a loopback preview; returns URL, a sufficiency `label` for the link text, and a new receipt, never approval |
 | `context_receipt` | Read-only current bounded receipt, binding and user decision |
 | `context_inspect` | Read-only paginated evidence/provenance/omission/warning metadata |
 | `context_retrieve` | Opt-in, explicitly selected bounded content page; disabled by default |
@@ -181,14 +182,22 @@ return the full payload, originals, source paths, root or diagnostic document.
 | `context_handoff` | Verify the human decision and send only approved context to a fresh tool-denied session |
 
 The preferred app flow opens canvas ID `context-overflow-review` with only the
-`anchorCaseHandle` returned by `context_prepare`. The canvas exposes no
+`anchorCaseHandle` returned by `context_prepare`. The panel reports its evidence
+score to the app chrome beside the title, as `Sufficiency <percent>% <verdict>`,
+so the headline verdict is readable before the panel is opened and the panel
+itself carries the requirement-by-requirement detail behind that number. Adding
+evidence creates a fresh prepared case, so opening the review for the new anchor
+reports the updated score. The canvas exposes no
 agent-callable actions. Its file picker is operated by the human and sends only
 the explicitly selected bytes to the same-origin loopback server; adding evidence
 creates a fresh prepared case under the stable anchor and invalidates prior
 approval. Each embedded canvas URL also carries a fresh high-entropy local
 capability, so another origin cannot guess and frame the approval document. If
 the canvas is unavailable, use `context_open_review` and open its exact
-`http://127.0.0.1:<port>` URL yourself.
+`http://127.0.0.1:<port>` URL yourself. That tool also returns a `label` holding
+the same `Sufficiency <percent>% · <verdict>` text, so the URL can be shown as a
+single clickable link that carries the score instead of a bare port number. The
+label is link text, not a decision: clicking it still only opens a review.
 
 Inspect sources, evidence, omissions, framing, counts and warnings; restore if
 needed; click **Approve** only for the desired current payload. Existing

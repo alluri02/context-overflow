@@ -570,7 +570,10 @@ the browser uploads only the chosen bytes to the loopback server, creates a fres
 review binding, and invalidates any prior approval. Inspect the prepared context,
 approve or reject it yourself, then ask the agent to read the current receipt.
 `context_open_review` remains a browser-URL fallback when the canvas is
-unavailable, but opening that fallback starts or reopens a review.
+unavailable, but opening that fallback starts or reopens a review. It returns a
+`label` holding the same `Sufficiency <percent>% · <verdict>` text as the canvas
+chrome, so the loopback URL can be shown as one clickable link that carries the
+score. The label is link text, not a decision.
 
 After the skill, MCP server, or canvas is used, the Copilot extension guards
 recognized durable writes. Insufficient or unverifiable evidence blocks them,
@@ -679,7 +682,7 @@ A successful local smoke test should confirm that:
 1. `context_sources` returns only the configured source IDs.
 2. `context_prepare` creates a pending receipt with an evidence sufficiency score
    and gate decision, without returning the raw files.
-3. `context_open_review` returns a loopback URL.
+3. `context_open_review` returns a loopback URL and a sufficiency link label.
 4. Approval requires a real action in the review UI or interactive CLI.
 5. `context_receipt` reports the exact current decision and binding.
 

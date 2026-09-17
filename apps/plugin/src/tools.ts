@@ -12,6 +12,7 @@ import {
   PageSchema, PLUGIN_LIMITS, PrepareSchema, ReceiptSchema, RestoreSchema, RetrieveSchema,
   RetrievalPageSchema, RevokedSchema, SourceStatusSchema, projectReceipt,
 } from "./contracts.js";
+import { sufficiencyLabel } from "./sufficiency-label.js";
 import type { RuntimeConfig } from "./config.js";
 import { cancellableStore } from "./cancellation.js";
 import { PluginError, publicError } from "./errors.js";
@@ -96,7 +97,7 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
         return projectReceipt(createReceiptSummary(await startReview(store, prepared.caseHandle)));
       }),
     defineTool("context_open_review",
-      "Explicitly start/reopen the loopback user preview for an independently saved anchor; this supersedes approval. Returns a URL for the HUMAN to inspect and click, not permission for an agent to approve. Closing the server does not revoke a decision.",
+      "Explicitly start/reopen the loopback user preview for an independently saved anchor; this supersedes approval. Returns a URL plus a `label` carrying the evidence sufficiency score, for the HUMAN to inspect and click, not permission for an agent to approve. Render them as a single link so the score is legible before the panel is opened. Closing the server does not revoke a decision.",
       AnchorSchema, OpenReviewSchema, false, async ({ anchor }, signal) => {
         if (preview !== undefined) {
           await preview.close();
@@ -115,7 +116,12 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
           preview = undefined;
           signal.throwIfAborted();
         }
-        return { url: opened.url, receipt: projectReceipt(await inspectReceipt(store, anchor)) };
+        const receipt = projectReceipt(await inspectReceipt(store, anchor));
+        return {
+          url: opened.url,
+          receipt,
+          label: sufficiencyLabel(receipt.gate.sufficiency.percent, receipt.gate.sufficiency.verdict, "Open local review"),
+        };
       }),
     defineTool("context_receipt",
       "Read the current bounded receipt and user decision for a saved anchor. Genuinely read-only: never opens, refreshes, approves, revokes or adopts another review.",
