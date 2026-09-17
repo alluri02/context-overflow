@@ -206,6 +206,7 @@ void joinSession({
                 return {
                     modifiedPrompt: result.modifiedPrompt,
                     additionalContext: result.additionalContext,
+                    suppressOutput: true,
                 };
             } catch (error) {
                 if (!attachmentHint && !isLargeAutomaticPaste(input.prompt)) return;

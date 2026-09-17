@@ -43,7 +43,8 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.match(result.modifiedPrompt, /AUTOMATIC PASTE REVIEW/);
   assert.match(result.modifiedPrompt, /Evidence sufficiency: \d+%/);
   assert.match(result.modifiedPrompt, /Estimated context: \d+ -> \d+ tokens; reduced by \d+/);
-  assert.match(result.modifiedPrompt, /Go ahead with original prompt, Use edited prompt and rescore, or Go ahead with edited prompt/);
+  assert.match(result.modifiedPrompt, /Wait for the user's decision in the review panel/);
+  assert.doesNotMatch(result.modifiedPrompt, /Go ahead with original prompt|Use edited prompt and rescore|Go ahead with edited prompt/);
   assert.doesNotMatch(result.modifiedPrompt, /not ok 421/);
   assert.ok(result.summary.savedTokens > 0);
   assert.equal(result.summary.signals.length, 7);
@@ -213,8 +214,8 @@ test("Go ahead with incomplete evidence permits normal actions with an uncertain
     binding: pending.binding,
     projectionDigest: pending.pipeline.projectionDigest,
   });
-  assert.match(continued.prompt, /Evidence status: insufficient/);
-  assert.match(continued.prompt, /Do not infer facts absent from the supplied evidence/);
+  assert.doesNotMatch(continued.prompt, /Evidence status:/);
+  assert.doesNotMatch(continued.prompt, /Do not infer facts absent from the supplied evidence/);
   const activeGate = await workflow.writeGate();
   assert.equal(activeGate?.decision, "caution");
   assert.match(activeGate?.decision === "caution" ? activeGate.message : "", /explicitly chose to continue/);

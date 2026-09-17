@@ -212,7 +212,6 @@ function omissionNote(document: ValidatedPreparation["document"], transformation
 function suggestedPromptForData(
   intake: IntakeOutput,
   document: ValidatedPreparation["document"],
-  sufficiency: SufficiencyReport,
 ): string {
   const sections = intake.sources.map(({ artifact }) => {
     const content = document.mappings
@@ -226,21 +225,17 @@ function suggestedPromptForData(
       ? content
       : `${artifact.name}:\n${content}`;
   });
-  const uncertainty = sufficiency.verdict === "sufficient"
-    ? []
-    : ["", `Evidence status: ${sufficiency.verdict} (${sufficiency.percent}%). Do not infer facts absent from the supplied evidence.`];
   return [
     intake.request ?? DEFAULT_REQUEST,
     "",
     "Evidence:",
     sections.join("\n\n"),
-    ...uncertainty,
   ].join("\n").trim();
 }
 
 function suggestedPromptFor(preparation: ValidatedPreparation, receipt: ReceiptSummary): string {
   return receipt.pipeline?.projection.text
-    ?? suggestedPromptForData(preparation.root.intake, preparation.document, receipt.gate.sufficiency);
+    ?? suggestedPromptForData(preparation.root.intake, preparation.document);
 }
 
 function originalPromptFor(preparation: ValidatedPreparation): string {
@@ -260,7 +255,6 @@ function projectionFactoryFor(intake: IntakeOutput): (context: ContextPipelinePr
     const text = suggestedPromptForData(
       intake,
       context.optimization.noise.preparedContext,
-      context.legacyScore,
     );
     return {
       kind: "automatic-conversation",
@@ -409,7 +403,7 @@ function reviewPrompt(summary: AutomaticPasteSummary, request: string): string {
     ...gaps,
     ...named,
     "A Context Overflow review panel is open. Do not diagnose the original task or perform durable actions yet.",
-    "Ask exactly one question: choose Go ahead with original prompt, Use edited prompt and rescore, or Go ahead with edited prompt in that panel.",
+    "Wait for the user's decision in the review panel.",
   ].join("\n");
 }
 
@@ -417,8 +411,8 @@ function reviewContext(): string {
   return [
     "Context Overflow intercepted the large paste before it entered model context.",
     "The visible user message contains only the bounded receipt summary.",
-    "Do not infer a root cause from missing evidence and do not perform durable actions before the user chooses an option in the review panel.",
-    "Report the sufficiency score and original-to-prepared token estimate, ask only whether to go ahead with the original prompt, rescore the edited prompt, or go ahead with the edited prompt, then wait.",
+    "Do not infer a root cause from missing evidence and do not perform durable actions before the user chooses in the review panel.",
+    "Report the sufficiency score and original-to-prepared token estimate, then wait for the review panel decision.",
   ].join(" ");
 }
 

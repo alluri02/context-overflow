@@ -135,9 +135,10 @@ into the edited prompt. Rescoring opens a fresh local evidence review; going
 ahead with the edited prompt sends exactly the text currently shown in the
 editor. The local canonical receipt still retains source provenance and
 reversible omissions.
-Partial or insufficient evidence adds an uncertainty instruction. Durable tools
-remain denied while the canvas awaits a decision; closing a pending canvas
-cancels the paste without sending it.
+The reduced prompt stays focused on the supplied evidence; missing evidence is
+shown in the canvas and enforced by the local gate. Durable tools remain denied
+while the canvas awaits a decision; closing a pending canvas cancels the paste
+without sending it.
 
 Ordinary prose and unrecognized text continue normally. If a large paste is
 converted by Copilot into a `pasted-text-<uuid>.txt` attachment, Context Overflow
