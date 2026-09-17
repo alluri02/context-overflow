@@ -113,9 +113,9 @@ export async function demoCommand(args: string[]): Promise<void> {
     write(`\nGate: ${before.summary.gate.decision}.\n`);
     write(`Rendered payload: ${before.summary.tokenChange.before.count.toLocaleString("en-US")} -> ${before.summary.tokenChange.after.count.toLocaleString("en-US")} estimated tokens.\n`);
     write("The unrecognized worker log is never reduced at all; only the recognized test output is.\n");
-    write("It refuses to say the cause is here, and it names the file that would contain it.\n");
+    write("It refuses to say the cause is here, and it names the missing evidence that would contain it.\n");
 
-    write(heading(4, "Fetch the one file it named"));
+    write(heading(4, "Supply the one piece of evidence it named"));
     const named = before.summary.gate.sufficiency.namedButAbsent.find((entry) => entry.basename === scenario.missing.filename.toLowerCase());
     write(`Named but absent: ${named?.reference ?? scenario.missing.filename}\n`);
     await writeFile(missingPath, scenario.missing.text, "utf8");
