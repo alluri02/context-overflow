@@ -39,12 +39,22 @@ export type {
 export async function openCanvasReview(anchor: string) {
   const config = await loadConfig(process.env.CONTEXT_OVERFLOW_CONFIG);
   const store = await openConfiguredStore(config);
-  await inspectReceipt(store, anchor);
-  return startPreview({
+  const receipt = await inspectReceipt(store, anchor);
+  const preview = await startPreview({
     store,
     caseHandle: anchor,
     openReview: false,
     embedded: true,
     addEvidence: (binding, evidence) => addEvidenceReview(store, anchor, binding, evidence),
   });
+  // The canvas host renders this beside the panel title, so the score the panel explains
+  // in full is legible before the panel is opened.
+  return {
+    ...preview,
+    sufficiency: {
+      percent: receipt.gate.sufficiency.percent,
+      verdict: receipt.gate.sufficiency.verdict,
+      decision: receipt.gate.decision,
+    },
+  };
 }

@@ -135,7 +135,8 @@ attachment, the extension accepts only an ordinary UTF-8
 `pasted-text-<uuid>.txt` file from the current session's private attachment
 directory. Canvas ID `context-overflow-paste-review` opens automatically and
 displays the evidence score, readiness, missing classes, named-but-absent files,
-and the original-to-prepared token estimate.
+and the original-to-prepared token estimate. Its app-chrome status also leads
+with that score, as `Sufficiency <percent>% awaiting your decision`.
 
 Reduction is deliberately conservative and may be zero. The current reversible
 policy omits only profitable repeated physical lines, explicit success lines,
@@ -181,7 +182,12 @@ return the full payload, originals, source paths, root or diagnostic document.
 | `context_handoff` | Verify the human decision and send only approved context to a fresh tool-denied session |
 
 The preferred app flow opens canvas ID `context-overflow-review` with only the
-`anchorCaseHandle` returned by `context_prepare`. The canvas exposes no
+`anchorCaseHandle` returned by `context_prepare`. The panel reports its evidence
+score to the app chrome beside the title, as `Sufficiency <percent>% <verdict>`,
+so the headline verdict is readable before the panel is opened and the panel
+itself carries the requirement-by-requirement detail behind that number. Adding
+evidence creates a fresh prepared case, so opening the review for the new anchor
+reports the updated score. The canvas exposes no
 agent-callable actions. Its file picker is operated by the human and sends only
 the explicitly selected bytes to the same-origin loopback server; adding evidence
 creates a fresh prepared case under the stable anchor and invalidates prior

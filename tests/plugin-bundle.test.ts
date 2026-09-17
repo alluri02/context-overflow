@@ -146,6 +146,14 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.match(extension, /context-overflow-paste-review/);
   assert.match(extension, /expandCopilotPastedTextPrompt/);
   assert.doesNotMatch(extension, /\bgateActive\b/);
+  // The shipped panel must advertise its evidence sufficiency score to the host chrome.
+  assert.match(extension, /sufficiencyStatus/);
+  const canvasStatus = join(bundle, "com.github.copilot", "extensions", "context-overflow", "canvas-status.mjs");
+  const { sufficiencyStatus } = (await import(pathToFileURL(canvasStatus).href)) as {
+    sufficiencyStatus(percent: unknown, detail: unknown, fallback: string): string;
+  };
+  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Sufficiency 43% · insufficient");
+  assert.equal(sufficiencyStatus(undefined, "insufficient", "Current receipt"), "Current receipt");
   const locator = join(bundle, "com.github.copilot", "extensions", "context-overflow", "runtime-locator.mjs");
   assert.match(await readFile(locator, "utf8"), /extension-runtime\.mjs/);
   assert.deepEqual(
