@@ -161,6 +161,9 @@ export const RetrievalPageSchema = z.strictObject({
 export const OpenReviewSchema = z.strictObject({
   url: z.string().regex(/^http:\/\/127\.0\.0\.1:\d{1,5}$/),
   receipt: ReceiptSchema,
+  // Link text for the human-clickable review link, so the score is visible before the
+  // panel is opened. A label is not a decision: clicking it still only opens a review.
+  label: z.string().min(1).max(64),
 });
 export const FreshnessSchema = z.strictObject({
   kind: z.literal("context-overflow-freshness"),

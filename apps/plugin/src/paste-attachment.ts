@@ -5,7 +5,7 @@ import { LocalFileScope, loadSources } from "@context-overflow/intake";
 
 const PASTED_TEXT_NAME = /^pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt$/i;
 const ATTACHED_FILE_PREFIX = "attached file:";
-const HOST_CONTEXT_BLOCK = /<(canvas-context|system_reminder)>[\s\S]*?<\/\1>/gi;
+const HOST_CONTEXT_BLOCK = /<(canvas-context|system_reminder|current_datetime|copilot_tauri_workspace|copilot_working_context|copilot_artifacts|branch_rename_request|tagged_files)>[\s\S]*?<\/\1>/gi;
 const SAFE_DIRECTORY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export interface ExpandedCopilotPastedTextPrompt {

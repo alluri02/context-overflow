@@ -82,6 +82,42 @@ test("Copilot pasted-text attachments also expand from the shared attachment dir
   assert.ok(expanded?.prompt.startsWith("Diagnose this build break\n\nERROR: Shared failure 1"));
 });
 
+test("expansion removes app-injected workspace context from the user request and token input", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const copilotHome = join(directory, "copilot-home");
+  const attachmentDirectory = join(copilotHome, "workspaces", "session-a", "attachments");
+  const attachmentPath = join(attachmentDirectory, "pasted-text-11111111-2222-3333-4444-555555555555.txt");
+  await mkdir(attachmentDirectory, { recursive: true });
+  await writeFile(attachmentPath, body("Envelope"), "utf8");
+  const prompt = [
+    "<current_datetime>2026-09-16T21:17:21.503+05:30</current_datetime>",
+    "<copilot_tauri_workspace>",
+    "workspace_path: C:\\private\\worktree",
+    "</copilot_tauri_workspace>",
+    "<copilot_working_context>",
+    "current_working_directory: C:\\private\\worktree",
+    "</copilot_working_context>",
+    "<copilot_artifacts>",
+    "artifacts_dir: C:\\private\\artifacts",
+    "</copilot_artifacts>",
+    "<branch_rename_request>",
+    "Rename before editing.",
+    "</branch_rename_request>",
+    "Diagnose this failure.",
+    "",
+    `Attached file: 40 lines (${attachmentPath})`,
+    "",
+    "<tagged_files>",
+    `* ${attachmentPath} (40 lines)`,
+    "</tagged_files>",
+  ].join("\n");
+
+  const expanded = await expandCopilotPastedTextPrompt(prompt, "session-a", { copilotHome });
+  assert.equal(expanded?.prompt, `Diagnose this failure.\n\n${body("Envelope")}`);
+  assert.equal(expanded?.lineCount, 40);
+  assert.doesNotMatch(expanded?.prompt ?? "", /private|copilot_|branch_rename|tagged_files/i);
+});
+
 test("expansion stays inside Copilot's attachment directories and refuses mixed roots", async (context) => {
   const directory = await temporaryDirectory(context);
   const copilotHome = join(directory, "copilot-home");

@@ -84,6 +84,11 @@ test("portable bundle initializes/calls/restarts over real stdio outside the che
     name: "context_open_review", arguments: { anchor },
   })).structuredContent);
   assert.equal(opened.receipt.status, "pending");
+  // The human clicks this link, so its text must carry the same score the panel explains.
+  assert.equal(
+    opened.label,
+    `Sufficiency ${opened.receipt.gate.sufficiency.percent}% · ${opened.receipt.gate.sufficiency.verdict}`,
+  );
   const html = await (await fetch(opened.url)).text();
   assert.match(html, /<div id="root"><\/div>/);
   const script = /src="([^"]+\.js)"/.exec(html)?.[1];
@@ -148,6 +153,14 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.match(extension, /void joinSession\(/);
   assert.doesNotMatch(extension, /await joinSession\(/);
   assert.doesNotMatch(extension, /\bgateActive\b/);
+  // The shipped panel must advertise its evidence sufficiency score to the host chrome.
+  assert.match(extension, /sufficiencyStatus/);
+  const canvasStatus = join(bundle, "com.github.copilot", "extensions", "context-overflow", "canvas-status.mjs");
+  const { sufficiencyStatus } = (await import(pathToFileURL(canvasStatus).href)) as {
+    sufficiencyStatus(percent: unknown, detail: unknown, fallback: string): string;
+  };
+  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Sufficiency 43% · insufficient");
+  assert.equal(sufficiencyStatus(undefined, "insufficient", "Current receipt"), "Current receipt");
   const locator = join(bundle, "com.github.copilot", "extensions", "context-overflow", "runtime-locator.mjs");
   assert.match(await readFile(locator, "utf8"), /extension-runtime\.mjs/);
   assert.deepEqual(

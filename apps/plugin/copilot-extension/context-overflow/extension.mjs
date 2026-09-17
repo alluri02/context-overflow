@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Buffer } from "node:buffer";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import { sufficiencyStatus } from "./canvas-status.mjs";
 import { startAutomaticPasteCanvas } from "./paste-canvas.mjs";
 import { createRuntimeLoader } from "./runtime-locator.mjs";
 
@@ -76,14 +77,15 @@ const reviewCanvas = createCanvas({
         const current = openReviews.get(ctx.instanceId);
         if (current?.anchor === anchor) {
             manualGateActive = true;
-            return { title: "Context Overflow review", status: "Current receipt", url: current.url };
+            return { title: "Context Overflow review", status: current.status, url: current.url };
         }
         if (current) await closeReview(ctx.instanceId);
         try {
             const opened = await (await runtime()).openCanvasReview(anchor);
-            openReviews.set(ctx.instanceId, { anchor, ...opened });
+            const status = sufficiencyStatus(opened.sufficiency?.percent, opened.sufficiency?.verdict, "Current receipt");
+            openReviews.set(ctx.instanceId, { ...opened, anchor, status });
             manualGateActive = true;
-            return { title: "Context Overflow review", status: "Current receipt", url: opened.url };
+            return { title: "Context Overflow review", status, url: opened.url };
         } catch {
             throw new CanvasError("review_unavailable", "The current review could not be opened. Build the plugin, verify CONTEXT_OVERFLOW_CONFIG, and prepare a receipt first.");
         }
@@ -101,6 +103,17 @@ const reviewCanvas = createCanvas({
     },
 });
 
+// A status read must never fail an otherwise healthy review panel, so an unreadable
+// workflow state falls back to the decision prompt alone.
+async function pasteReviewStatus(workflow) {
+    try {
+        const state = await workflow.current();
+        return sufficiencyStatus(state?.summary?.percent, "awaiting your decision", "Awaiting your decision");
+    } catch {
+        return "Awaiting your decision";
+    }
+}
+
 const automaticPasteCanvas = createCanvas({
     id: automaticCanvasId,
     displayName: "Context Overflow paste review",
@@ -117,7 +130,7 @@ const automaticPasteCanvas = createCanvas({
     open: async (ctx) => {
         const current = openReviews.get(ctx.instanceId);
         if (current?.automatic === true) {
-            return { title: "Context Overflow paste review", status: "Awaiting your decision", url: current.url };
+            return { title: "Context Overflow paste review", status: current.status, url: current.url };
         }
         if (current) await closeReview(ctx.instanceId);
         try {
@@ -128,8 +141,9 @@ const automaticPasteCanvas = createCanvas({
                     await session.send({ prompt });
                 },
             });
-            openReviews.set(ctx.instanceId, { automatic: true, ...opened });
-            return { title: "Context Overflow paste review", status: "Awaiting your decision", url: opened.url };
+            const status = await pasteReviewStatus(workflow);
+            openReviews.set(ctx.instanceId, { ...opened, automatic: true, status });
+            return { title: "Context Overflow paste review", status, url: opened.url };
         } catch {
             throw new CanvasError("paste_review_unavailable", "The automatic paste review could not be opened. Build the plugin and retry the paste.");
         }

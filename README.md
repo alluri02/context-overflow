@@ -105,7 +105,7 @@ never pasted.
 
 ### Autopilot: when you cannot stop to fetch it
 
-An agent running unattended cannot go and find the missing file. So `--autopilot`
+An agent running unattended cannot go and find the missing evidence. So `--autopilot`
 sends it anyway — and prepends the warning **to the prompt itself**, so it reaches
 the model rather than scrolling past a human:
 
@@ -534,8 +534,9 @@ skill, and MCP runtime together.
 
 Close any existing GitHub Copilot app process, then restart the app. In a new
 project session, paste recognized developer evidence such as test output, build
-output, a stack trace, logs, source, a diff, or an issue report that is at least
-40 lines or roughly 1,000 estimated tokens (ceil of UTF-8 bytes divided by four).
+output, a stack trace, plain or structured logs (including compact `l`/`@l`
+level fields), source, a diff, or an issue report that is at least 40 lines or
+roughly 1,000 estimated tokens (ceil of UTF-8 bytes divided by four).
 The `onUserPromptSubmitted` hook intercepts it before model processing, even when
 the app converted the large paste into its session-owned
 `pasted-text-<uuid>.txt` attachment. It prepares a validated reduced case in the
@@ -547,6 +548,11 @@ The canvas shows:
 - evidence sufficiency, verdict, readiness, and missing evidence;
 - the original -> prepared estimated token count and reduction;
 - one question with **Update evidence** and **Go ahead with this evidence**.
+
+A zero reduction is valid for evidence-dense input. The reversible reducer only
+omits profitable repeated physical lines, explicit success lines, and
+boilerplate; it retains protected evidence byte-exact rather than summarizing a
+few oversized structured-log records.
 
 Go ahead records the user's decision and sends only the prepared payload back to
 the current app conversation. Partial or insufficient cases carry an explicit
@@ -585,7 +591,10 @@ the browser uploads only the chosen bytes to the loopback server, creates a fres
 review binding, and invalidates any prior approval. Inspect the prepared context,
 approve or reject it yourself, then ask the agent to read the current receipt.
 `context_open_review` remains a browser-URL fallback when the canvas is
-unavailable, but opening that fallback starts or reopens a review.
+unavailable, but opening that fallback starts or reopens a review. It returns a
+`label` holding the same `Sufficiency <percent>% · <verdict>` text as the canvas
+chrome, so the loopback URL can be shown as one clickable link that carries the
+score. The label is link text, not a decision.
 
 After the skill, MCP server, or canvas is used, the Copilot extension guards
 recognized durable writes. Insufficient or unverifiable evidence blocks them,
@@ -694,7 +703,7 @@ A successful local smoke test should confirm that:
 1. `context_sources` returns only the configured source IDs.
 2. `context_prepare` creates a pending receipt with an evidence sufficiency score
    and gate decision, without returning the raw files.
-3. `context_open_review` returns a loopback URL.
+3. `context_open_review` returns a loopback URL and a sufficiency link label.
 4. Approval requires a real action in the review UI or interactive CLI.
 5. `context_receipt` reports the exact current decision and binding.
 

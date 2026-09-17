@@ -74,7 +74,7 @@ Named in the evidence but absent from the context:
 Gate: `gather-more-evidence`. Note also that the mixed-family worker log is **not
 reduced at all** — an unrecognized source is never compressed.
 
-### 4 · Fetch the one file it named *(30s)*
+### 4 · Supply the one piece of evidence it named *(30s)*
 
 Supply `settlement-inner-8f2c1.txt` and prepare again.
 
@@ -84,7 +84,7 @@ Resolved: failure-location, causal-chain, implicated-source, reproduction
 ```
 
 The declared causal link now resolves to a failure type that is actually present:
-`System.FormatException`. One file, forty-nine points.
+`System.FormatException`. One artifact, forty-nine points.
 
 ### 5 · Same model, same question, prepared case *(60s)*
 

@@ -50,7 +50,7 @@ function EvidenceUploadPanel({ summary, session }: { summary: ReceiptSummary; se
   };
   return <section className="evidence-upload" aria-labelledby="evidence-upload-title">
     <div className="card-title-row">
-      <div><span className="eyebrow">Human-selected evidence</span><h3 id="evidence-upload-title">Add the missing file without exposing a path to the agent</h3></div>
+      <div><span className="eyebrow">Human-selected evidence</span><h3 id="evidence-upload-title">Add the missing evidence without exposing a path to the agent</h3></div>
       <span className="badge neutral">UTF-8 · 1 MiB max</span>
     </div>
     <p>The browser sends only the file bytes you select to this loopback review server. A fresh case is prepared, any prior approval is invalidated, and manual omission restorations must be reviewed again.</p>

@@ -41,7 +41,10 @@ In the GitHub Copilot app, this skill is invoked as
    agent-callable actions. Its evidence picker is human-operated; never automate
    file selection or upload. If the canvas is unavailable or the user explicitly
    requests a browser URL, call `context_open_review` once and show its exact
-   loopback URL. That fallback starts/reopens a review and invalidates approval.
+   loopback URL as one clickable link whose text is the returned `label`, for
+   example `[Sufficiency 43% · insufficient](http://127.0.0.1:53124)`, so the
+   score is legible before the panel is opened. That fallback starts/reopens a
+   review and invalidates approval.
    **The human must inspect and click Approve, or use the real interactive CLI.**
    Never automate approval through a browser, HTTP, shell, TTY fabrication,
    journal writes or the interactive adapter. There is no MCP approval tool.
