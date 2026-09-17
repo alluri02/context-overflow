@@ -141,7 +141,10 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.match(pageText, /projectionDigest/);
   assert.doesNotMatch(pageText, /signal-status/);
   assert.match(pageText, /Suggested next steps/);
-  assert.doesNotMatch(pageText, />Cancel</);
+  assert.match(pageText, /id="cancel-terminal"/);
+  assert.match(pageText, /id="mention-menu"/);
+  assert.match(pageText, /id="file-input"/);
+  assert.match(pageText, /id="terminal-input"/);
   assert.equal((await fetch(`${location.origin}/api/state`)).status, 403);
 
   const initial = await fetch(`${location.origin}/api/state`, {

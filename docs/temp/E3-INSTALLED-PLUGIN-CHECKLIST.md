@@ -73,20 +73,20 @@ from the terminal into the app.
 
 Named files to add for each scenario live under
 `fixtures\pipeline-pivot\<case-id>\` (e.g. `total.ts`, `total.test.ts` for
-`unit-test-noise`). Use the app's own Update evidence / file picker to add
-them - do not paste their contents as text.
+`unit-test-noise`). Use the prompt editor's `@` menu to add a file or paste
+terminal output into the edited prompt.
 
-## 4. Example A - `unit-test-noise` (expected label: `bug_fix`)
+## 4. Example A - `unit-test-noise` (expected label: `bug-fix`)
 
 - [ ] In a new project session, paste the exact text from
       `pipeline-demo.mjs show unit-test-noise`.
 - [ ] The automatic paste review canvas opens before any model response.
 - [ ] If the two files were not already supplied, the initial view honestly
-      shows missing-file observations (this is expected, not a bug).
-- [ ] Use Update evidence to add `total.ts` and `total.test.ts` as two
-      distinct named sources (not merged into one anonymous paste).
-- [ ] After both are added: the workflow label is `bug_fix`; the missing-file
-      gap(s) clear; no other named gap remains.
+      shows missing-file gaps (this is expected, not a bug).
+- [ ] Type `@`, choose **Add file**, and add `total.ts` and `total.test.ts`
+      as two separate additions to the edited prompt.
+- [ ] Choose **Use edited prompt and rescore**. Confirm the workflow label is
+      `bug-fix`; the missing-file gaps clear; no other named gap remains.
 - [ ] Both distinct failures (`total adds positive prices`,
       `total handles a single price`), their expected/received values
       (`6`/`5`, `4`/`3`), and the original task constraint ("Keep the public
@@ -95,9 +95,8 @@ them - do not paste their contents as text.
 - [ ] Compression/token numbers look sane (noticeably reduced vs. the raw
       paste) and match what the canvas displays elsewhere (score area, token
       counts).
-- [ ] The score area shows the existing legacy sufficiency score, not a
-      fabricated "verified"/100% claim. Look for the explicit
-      pending/unimplemented verification wording.
+- [ ] The score area shows the evidence sufficiency score without a
+      verification claim.
 - [ ] Click Go ahead once. Confirm (via whatever the host exposes, e.g. dev
       tools/network panel if available) that exactly one send happens, and it
       is not sent again if you click again.
@@ -106,18 +105,16 @@ them - do not paste their contents as text.
 
 - [ ] Paste the exact text from `pipeline-demo.mjs show ci-noise-gap`. The
       same existing canvas opens (no new UI block).
-- [ ] The workflow label is `ci_failure`, despite the log also containing
+- [ ] The workflow label is `ci-failure`, despite the log also containing
       test/compiler output.
 - [ ] Both gaps are visible: the missing `app.ts` reference and the
       "capture was truncated" observation. Neither hides the other.
-- [ ] Use Update evidence to add `app.ts`. Confirm only the named-file gap
-      clears; the truncation gap remains.
-- [ ] Add the separate, clearly-associated `complete-ci.log` file. Confirm
-      the previously-remaining truncation gap now clears too, and that this
-      took a second, distinct evidence update - one file did not clear both
-      gaps.
-- [ ] Protect and Verify are reached (their placeholder status is visible,
-      not skipped) and neither blocks the review.
+- [ ] Type `@`, choose **Add file**, and add `app.ts`. Confirm only the
+      named-file gap clears; the truncation gap remains.
+- [ ] Type `@`, choose **Add file**, and add the separate
+      `complete-ci.log`. Rescore again and confirm the truncation gap clears.
+- [ ] The reduced prompt remains editable, and the original-prompt,
+      rescore, and edited-prompt choices remain available.
 - [ ] Go ahead sends exactly once, and the sent text matches what was
       displayed at the moment of the click.
 

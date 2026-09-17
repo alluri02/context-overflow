@@ -324,6 +324,28 @@ function projectCanvasPipelineSummary(summary: NonNullable<ReceiptSummary["pipel
   });
 }
 
+type SufficiencyRequirement = SufficiencyReport["requirements"][number];
+
+function compactRequirement(requirement: SufficiencyRequirement): string {
+  const actionById: Record<SufficiencyRequirement["id"], string> = {
+    "failure-signal": "Add the log or test output that shows the failure.",
+    "failure-type": "Add the exception type or diagnostic code.",
+    "failure-location": "Add a stack trace or compiler diagnostic with file and line.",
+    "causal-chain": "Add the inner exception or diagnostic output that identifies the cause.",
+    "implicated-source": "Add the source files named by the failure.",
+    reproduction: "Add the command, flags, and environment used to reproduce it.",
+  };
+  const labelById: Record<SufficiencyRequirement["id"], string> = {
+    "failure-signal": "Failure signal",
+    "failure-type": "Failure type",
+    "failure-location": "Failure location",
+    "causal-chain": "Failure cause",
+    "implicated-source": "Named source files",
+    reproduction: "Reproduction command",
+  };
+  return `${labelById[requirement.id]} - ${requirement.status === "partial" ? "Incomplete." : "Missing."} ${actionById[requirement.id]}`;
+}
+
 function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, lineCount: number, sourceCount: number): AutomaticPasteSummary {
   const suggestedPrompt = suggestedPromptFor(preparation, receipt);
   const originalPrompt = originalPromptFor(preparation);
@@ -331,12 +353,13 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
   const preparedTokens = countTokens(suggestedPrompt, utf8EstimateTokenizer).count;
   const savedTokens = Math.max(0, originalTokens - preparedTokens);
   const savedPercent = originalTokens === 0 ? 0 : Math.round(savedTokens / originalTokens * 100);
+  const namedButAbsent = receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference);
   const suggestions = [
-    "Review the reduced prompt and add anything important that is missing from the original paste.",
-    ...receipt.gate.sufficiency.requirements.flatMap((requirement) =>
-      requirement.status === "present" || requirement.nextAction === null ? [] : [requirement.nextAction]),
-    ...receipt.gate.sufficiency.namedButAbsent.map((entry) => `Add the exact source named ${entry.reference}.`),
-  ].filter((suggestion, index, all) => all.indexOf(suggestion) === index).slice(0, 4);
+    receipt.gate.decision === "gather-more-evidence"
+      ? "Add missing evidence to the prompt, then rescore."
+      : "Review the reduced prompt, then continue when it matches the task.",
+    ...(namedButAbsent.length > 0 ? [`Attach the named files: ${namedButAbsent.join(", ")}.`] : []),
+  ];
   return SummarySchema.parse({
     lineCount,
     sourceCount,
@@ -351,9 +374,8 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
     savedPercent,
     missing: receipt.gate.sufficiency.requirements
       .filter((requirement) => requirement.status !== "present")
-      .map((requirement) =>
-        `${requirement.label}: ${requirement.finding}${requirement.nextAction === null ? "" : ` Next: ${requirement.nextAction}`}`),
-    namedButAbsent: receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference),
+      .map(compactRequirement),
+    namedButAbsent,
     signals: receipt.signals.signals,
     selectedSignal: selectActedSignal(receipt),
     suggestedPrompt,

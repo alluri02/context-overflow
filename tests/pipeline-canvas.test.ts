@@ -188,12 +188,38 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
 
   const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script, "the canvas response must embed a client script.");
-  const stubElement = () => ({
-    set textContent(_value: unknown) {}, get textContent() { return ""; },
-    set className(_value: unknown) {}, set value(_value: unknown) {},
-    replaceChildren() {}, append() {}, addEventListener() {}, querySelectorAll: () => [],
-    classList: { toggle() {} },
-  });
+  const stubElement = () => {
+    const handlers = new Map<string, (event: { type: string }) => void>();
+    const classes = new Set(["hidden"]);
+    return {
+      textContent: "",
+      className: "",
+      value: "",
+      selectionStart: 0,
+      selectionEnd: 0,
+      disabled: false,
+      handlers,
+      setAttribute() {},
+      focus() {},
+      click() {},
+      dispatchEvent(event: { type: string }) {
+        handlers.get(event.type)?.(event);
+        return true;
+      },
+      replaceChildren() {},
+      append() {},
+      addEventListener(type: string, handler: (event: { type: string }) => void) {
+        handlers.set(type, handler);
+      },
+      classList: {
+        toggle(name: string, force?: boolean) {
+          if (force === undefined ? !classes.has(name) : force) classes.add(name);
+          else classes.delete(name);
+        },
+        contains(name: string) { return classes.has(name); },
+      },
+    };
+  };
   const elements = new Map<string, ReturnType<typeof stubElement>>();
   const sandbox: Record<string, unknown> = {
     document: {
@@ -205,7 +231,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
       querySelectorAll: () => [],
     },
     fetch: async () => ({ ok: true, json: async () => state }),
-    Intl, console: { log() {} }, URL,
+    Intl, Event, TextEncoder, console: { log() {} }, URL,
   };
   vm.createContext(sandbox);
   vm.runInContext(script!, sandbox);
@@ -213,4 +239,26 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
     () => vm.runInContext(`render(${JSON.stringify(state)});`, sandbox),
     "the embedded client script must define every identifier render() depends on (e.g. canvasRecord); a name only reachable server-side throws ReferenceError in the real browser.",
   );
+  const prompt = elements.get("suggested-prompt");
+  const terminalCaptureElement = elements.get("terminal-capture") ?? (() => {
+    const element = stubElement();
+    elements.set("terminal-capture", element);
+    return element;
+  })();
+  const terminalInputElement = elements.get("terminal-input") ?? (() => {
+    const element = stubElement();
+    elements.set("terminal-input", element);
+    return element;
+  })();
+  assert.ok(prompt && terminalCaptureElement && terminalInputElement);
+  prompt.value = "Diagnose @";
+  prompt.selectionStart = prompt.value.length;
+  prompt.selectionEnd = prompt.value.length;
+  assert.ok(prompt.handlers.has("input"));
+  prompt.handlers.get("input")?.({ type: "input" });
+  elements.get("add-terminal")?.handlers.get("click")?.({ type: "click" });
+  assert.equal(terminalCaptureElement.classList.contains("hidden"), false);
+  terminalInputElement.value = "FAIL: terminal evidence";
+  elements.get("insert-terminal")?.handlers.get("click")?.({ type: "click" });
+  assert.match(prompt.value, /\[Terminal output\]\nFAIL: terminal evidence/);
 });

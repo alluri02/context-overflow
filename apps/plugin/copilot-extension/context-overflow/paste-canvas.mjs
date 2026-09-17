@@ -311,6 +311,12 @@ textarea {
   font-family: var(--font-mono, Consolas, monospace);
 }
 .prompt-preview { min-height: 220px; max-height: 360px; overflow: auto; resize: vertical; }
+.prompt-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.prompt-tools .muted { font-size: 12px; }
+.mention-menu { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; padding: 8px; border: 1px solid var(--border-color-default, #30363d); border-radius: 7px; background: var(--background-color-muted, #161b22); }
+.mention-menu button { font-size: 12px; }
+.terminal-capture { margin-top: 10px; padding: 12px; border: 1px solid var(--border-color-default, #30363d); border-radius: 7px; background: var(--background-color-muted, #161b22); }
+.terminal-capture textarea { min-height: 110px; }
 .hidden { display: none; }
 .notice { margin-top: 12px; min-height: 20px; }
 .prompt-help { margin-top: -2px; }
@@ -346,8 +352,25 @@ textarea {
     <h2>Suggested next steps</h2>
     <ol id="suggestions" class="suggestions"></ol>
     <h2>Suggested reduced prompt</h2>
-    <p class="muted prompt-help">Review the reduced prompt and add anything important that is missing from the original paste. You can paste file or terminal references, including <code>@</code> mentions, directly into this editor.</p>
+    <p class="muted prompt-help">Edit the prompt, then rescore or continue. Type <code>@</code> to add a file or terminal capture.</p>
     <textarea id="suggested-prompt" class="prompt-preview" aria-label="Suggested reduced prompt" spellcheck="false" maxlength="8388608"></textarea>
+    <div class="prompt-tools">
+      <button id="mention-toggle" type="button">@ Add evidence</button>
+      <span class="muted">Choose a local file or paste terminal output.</span>
+    </div>
+    <div id="mention-menu" class="mention-menu hidden" role="menu" aria-label="Add evidence">
+      <button id="add-file" type="button" role="menuitem">Add file</button>
+      <button id="add-terminal" type="button" role="menuitem">Add terminal output</button>
+    </div>
+    <input id="file-input" class="hidden" type="file" accept=".txt,.log,.out,.json,.xml,.yaml,.yml,.md,.csv,.ts,.tsx,.js,.jsx,.py,.java,.cs,.go,.rs,.cpp,.h">
+    <div id="terminal-capture" class="terminal-capture hidden">
+      <label for="terminal-input"><strong>Terminal output</strong></label>
+      <textarea id="terminal-input" aria-label="Terminal output" spellcheck="false" maxlength="8388608"></textarea>
+      <div class="actions">
+        <button id="insert-terminal" class="primary" type="button">Insert terminal output</button>
+        <button id="cancel-terminal" type="button">Cancel</button>
+      </div>
+    </div>
     <h2>What would you like to do?</h2>
     <p class="muted">Choose one option. Rescoring uses the edited prompt and opens a fresh evidence review.</p>
     <div class="actions">
@@ -374,6 +397,65 @@ const token = ${JSON.stringify(token)};
 const byId = (id) => document.getElementById(id);
 const format = (value) => new Intl.NumberFormat().format(value);
 let displayedState = null;
+let mentionRange = null;
+function setHidden(element, hidden) {
+  element.classList.toggle("hidden", hidden);
+  element.setAttribute?.("aria-hidden", String(hidden));
+}
+function hideMentionMenu() {
+  setHidden(byId("mention-menu"), true);
+  mentionRange = null;
+}
+function showMentionMenu() {
+  setHidden(byId("mention-menu"), false);
+}
+function captureMentionRange() {
+  const input = byId("suggested-prompt");
+  const cursor = input.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, cursor);
+  const match = /(^|\s)@([^\s@]*)$/.exec(before);
+  if (!match) {
+    mentionRange = null;
+    return false;
+  }
+  mentionRange = {
+    start: cursor - match[0].length + (match[1] ? 1 : 0),
+    end: cursor,
+  };
+  return true;
+}
+function insertEvidence(label, content) {
+  const input = byId("suggested-prompt");
+  const range = mentionRange ?? {
+    start: input.selectionStart ?? input.value.length,
+    end: input.selectionEnd ?? input.value.length,
+  };
+  const block = "\\n\\n[" + label + "]\\n" + content + "\\n";
+  const next = input.value.slice(0, range.start) + block + input.value.slice(range.end);
+  if (new TextEncoder().encode(next).byteLength > 8 * 1024 * 1024) {
+    byId("notice").textContent = "That evidence would exceed the prompt size limit.";
+    return;
+  }
+  input.value = next;
+  const cursor = range.start + block.length;
+  input.selectionStart = cursor;
+  input.selectionEnd = cursor;
+  input.focus();
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  hideMentionMenu();
+  setHidden(byId("terminal-capture"), true);
+}
+function selectedFinding(signal) {
+  if (signal?.id !== "CQ-06") return signal?.finding || "";
+  const count = Number(signal.finding.match(/\d+/)?.[0] || 0);
+  return count > 0 ? count + " evidence details are missing." : "Some evidence details are missing.";
+}
+function humanDecision(value) {
+  return value === "gather-more-evidence" ? "gather more evidence" : value;
+}
+function humanWorkflowReason(value) {
+  return String(value || "").replace(/\s*\([^)]*\)\.?$/, ".");
+}
 async function request(path, options = {}) {
   const response = await fetch(path, {
     ...options,
@@ -390,10 +472,8 @@ function render(state) {
   const summary = state.summary;
   byId("score").textContent = summary ? summary.percent + "%" : "--%";
   byId("score").className = "score " + (summary?.verdict || "");
-  byId("score-source").textContent = summary?.pipeline
-    ? "Legacy score · legacy-sufficiency-v1"
-    : "";
-  byId("verdict").textContent = summary ? summary.verdict + " · " + summary.decision : state.stage;
+  byId("score-source").textContent = summary ? "Evidence score" : "";
+  byId("verdict").textContent = summary ? summary.verdict + " · " + humanDecision(summary.decision) : state.stage;
   byId("verdict").className = "badge " + (summary?.verdict || "");
   byId("statement").textContent = summary?.statement || "No active automatic paste review.";
   const pipelineClassification = summary?.pipeline?.classification;
@@ -403,12 +483,11 @@ function render(state) {
       ? pipelineClassification.routing + " · "
         + Math.round(pipelineClassification.confidence * 100) + "%"
         + (pipelineClassification.ambiguous ? " · ambiguous" : "")
-        + " · " + pipelineClassification.classifierVersion
       : workflow.label.replaceAll("_", "-") + " · " + Math.round(workflow.confidence * 100) + "%"
         + (workflow.ambiguous ? " · ambiguous" : ""))
     : "Unavailable";
   byId("workflow-label").className = "badge " + (workflow?.ambiguous ? "partial" : "neutral");
-  byId("workflow-reason").textContent = pipelineClassification?.reason || workflow?.reason || "";
+  byId("workflow-reason").textContent = humanWorkflowReason(pipelineClassification?.reason || workflow?.reason);
   byId("original").textContent = summary ? format(summary.originalTokens) : "--";
   byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";
   byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";
@@ -424,9 +503,9 @@ function render(state) {
     li.textContent = item;
     gaps.append(li);
   }
-  for (const name of summary?.namedButAbsent || []) {
+  if (summary?.namedButAbsent?.length) {
     const li = document.createElement("li");
-    li.textContent = "Named but absent: " + name;
+    li.textContent = "Named files missing - " + summary.namedButAbsent.join(", ");
     gaps.append(li);
   }
   const signals = byId("signals");
@@ -440,7 +519,7 @@ function render(state) {
     heading.textContent = selected.label;
     const finding = document.createElement("div");
     finding.className = "signal-finding";
-    finding.textContent = selected.finding;
+    finding.textContent = selectedFinding(selected);
     row.append(heading, finding);
     signals.append(row);
   } else {
@@ -460,6 +539,10 @@ function render(state) {
   byId("go-original").disabled = !pending;
   byId("rescore").disabled = !pending;
   byId("go-ahead").disabled = !pending;
+  byId("mention-toggle").disabled = !pending;
+  byId("add-file").disabled = !pending;
+  byId("add-terminal").disabled = !pending;
+  if (!pending) hideMentionMenu();
   byId("go-original").classList.toggle("primary", pending);
   byId("rescore").classList.toggle("primary", pending && summary?.verdict !== "sufficient");
   byId("go-ahead").classList.toggle("primary", pending && summary?.verdict === "sufficient");
@@ -476,6 +559,9 @@ async function refresh() {
     byId("go-original").disabled = true;
     byId("rescore").disabled = true;
     byId("go-ahead").disabled = true;
+    byId("mention-toggle").disabled = true;
+    byId("add-file").disabled = true;
+    byId("add-terminal").disabled = true;
   }
 }
 async function continueReview(path, prompt, message) {
@@ -503,6 +589,51 @@ byId("go-original").addEventListener("click", async () => {
 });
 byId("go-ahead").addEventListener("click", async () => {
   await continueReview("/api/continue", byId("suggested-prompt").value, "Sending the edited reduced prompt…");
+});
+byId("suggested-prompt").addEventListener("input", () => {
+  if (captureMentionRange()) showMentionMenu();
+  else hideMentionMenu();
+});
+byId("suggested-prompt").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideMentionMenu();
+});
+byId("mention-toggle").addEventListener("click", () => {
+  if (captureMentionRange() || byId("mention-menu").classList.contains("hidden")) showMentionMenu();
+  else hideMentionMenu();
+});
+byId("add-file").addEventListener("click", () => {
+  captureMentionRange();
+  hideMentionMenu();
+  byId("file-input").click();
+});
+byId("file-input").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    insertEvidence("File: " + file.name, await file.text());
+  } catch (error) {
+    byId("notice").textContent = error instanceof Error ? error.message : "The selected file could not be read.";
+  }
+});
+byId("add-terminal").addEventListener("click", () => {
+  captureMentionRange();
+  hideMentionMenu();
+  setHidden(byId("terminal-capture"), false);
+  byId("terminal-input").focus();
+});
+byId("cancel-terminal").addEventListener("click", () => {
+  setHidden(byId("terminal-capture"), true);
+  byId("terminal-input").value = "";
+});
+byId("insert-terminal").addEventListener("click", () => {
+  const content = byId("terminal-input").value;
+  if (content.trim().length === 0) {
+    byId("notice").textContent = "Paste terminal output before inserting it.";
+    return;
+  }
+  insertEvidence("Terminal output", content);
+  byId("terminal-input").value = "";
 });
 byId("rescore").addEventListener("click", async () => {
   const prompt = byId("suggested-prompt").value;

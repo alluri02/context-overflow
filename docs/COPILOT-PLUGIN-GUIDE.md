@@ -130,10 +130,11 @@ are local but are not encrypted or redacted.
 5. Choose **Go ahead with original prompt**, **Use edited prompt and rescore**, or
    **Go ahead with edited prompt**.
 
-The edited prompt accepts pasted file or terminal references, including `@`
-mentions. Rescoring opens a fresh local evidence review; going ahead with the
-edited prompt sends exactly the text currently shown in the editor. The local
-canonical receipt still retains source provenance and reversible omissions.
+Type `@` or choose **Add evidence** to insert a local file or terminal capture
+into the edited prompt. Rescoring opens a fresh local evidence review; going
+ahead with the edited prompt sends exactly the text currently shown in the
+editor. The local canonical receipt still retains source provenance and
+reversible omissions.
 Partial or insufficient evidence adds an uncertainty instruction. Durable tools
 remain denied while the canvas awaits a decision; closing a pending canvas
 cancels the paste without sending it.

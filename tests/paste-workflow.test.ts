@@ -128,6 +128,20 @@ test("additional pasted evidence is added locally and rescored before continuati
   assert.deepEqual(await reloaded.current(), after);
 });
 
+test("automatic paste review uses compact evidence gap copy", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
+  const result = await workflow.handlePrompt(`Diagnose this failure\n\n${source}`);
+  assert.equal(result.kind, "review");
+  if (result.kind !== "review") throw new Error("Expected an automatic review.");
+  assert.ok(result.summary.missing.length > 0);
+  assert.ok(result.summary.missing.every((item) => item.length < 160));
+  assert.ok(result.summary.missing.some((item) => item.startsWith("Failure type - ")));
+  assert.ok(result.summary.suggestions.includes("Add missing evidence to the prompt, then rescore."));
+  assert.doesNotMatch(result.summary.missing.join("\n"), /Next:/);
+});
+
 test("the original prompt and edited prompt choices dispatch their exact selected text", async (context) => {
   const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
   const originalPrompt = `Diagnose this failure\n\n${source}`;
