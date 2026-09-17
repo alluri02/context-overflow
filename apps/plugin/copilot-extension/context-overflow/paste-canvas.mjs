@@ -35,6 +35,12 @@ async function readJson(request) {
     return value;
 }
 
+function isKnownNotSent(error) {
+    return typeof error === "object"
+        && error !== null
+        && error.automaticPasteSendOutcome === "not-sent";
+}
+
 function html(token, nonce) {
     return `<!doctype html>
 <html lang="en">
@@ -186,6 +192,7 @@ textarea {
 const token = ${JSON.stringify(token)};
 const byId = (id) => document.getElementById(id);
 const format = (value) => new Intl.NumberFormat().format(value);
+let displayedState = null;
 async function request(path, options = {}) {
   const response = await fetch(path, {
     ...options,
@@ -196,6 +203,7 @@ async function request(path, options = {}) {
   return payload;
 }
 function render(state) {
+  displayedState = state;
   const summary = state.summary;
   byId("score").textContent = summary ? summary.percent + "%" : "--%";
   byId("score").className = "score " + (summary?.verdict || "");
@@ -272,7 +280,20 @@ async function refresh() {
 byId("go-ahead").addEventListener("click", async () => {
   byId("notice").textContent = "Sending reduced context…";
   for (const button of document.querySelectorAll("button")) button.disabled = true;
-  try { render(await request("/api/continue", { method: "POST", body: "{}" })); }
+  try {
+    if (displayedState?.stage !== "awaiting-decision"
+      || displayedState.binding === undefined
+      || displayedState.pipeline?.projectionDigest === undefined) {
+      throw new Error("Refresh the review before continuing; its displayed projection is not bound.");
+    }
+    render(await request("/api/continue", {
+      method: "POST",
+      body: JSON.stringify({
+        binding: displayedState.binding,
+        projectionDigest: displayedState.pipeline.projectionDigest,
+      }),
+    }));
+  }
   catch (error) { byId("notice").textContent = error.message; await refresh(); }
 });
 byId("update").addEventListener("click", () => {
@@ -334,15 +355,16 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue }) {
                 return;
             }
             if (request.method === "POST" && url.pathname === "/api/continue") {
-                await readJson(request);
-                const prepared = await workflow.continueWithPreparedContext();
                 try {
-                    await onContinue(prepared.prompt);
+                    const body = await readJson(request);
+                    const prepared = await workflow.continueWithPreparedContext(body, onContinue);
+                    sendJson(response, 200, prepared.state, nonce);
                 } catch (error) {
-                    await workflow.retryAfterSendFailure();
+                    if (isKnownNotSent(error)) {
+                        await workflow.retryAfterSendFailure({ outcome: "not-sent" });
+                    }
                     throw error;
                 }
-                sendJson(response, 200, prepared.state, nonce);
                 return;
             }
             sendJson(response, 404, { error: "Unknown local review route." }, nonce);

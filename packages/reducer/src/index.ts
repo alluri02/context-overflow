@@ -23,6 +23,10 @@ export type {
   OptimizationStageAdapters,
 } from "./optimize.js";
 export {
+  preparePipelineMutation,
+  optimizePipelineFromPreparation,
+} from "./pipeline-mutations.js";
+export {
   evaluateConflict,
   evaluateDeterministicConflict,
   optimizeConflict,

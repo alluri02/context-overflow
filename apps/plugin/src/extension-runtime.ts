@@ -18,6 +18,7 @@ export {
   AUTOMATIC_PASTE_MIN_TOKENS,
   AUTOMATIC_PASTE_PROMPT_PREFIX,
   PipelineAutomaticPasteStateSchema,
+  AutomaticPasteContinueRequestSchema,
   AutomaticPasteWorkflow,
   createAutomaticPasteWorkflow,
   isAutomaticPaste,
@@ -29,6 +30,7 @@ export type {
 } from "./write-gate.js";
 export type {
   AutomaticPasteCapture,
+  AutomaticPasteContinueRequest,
   AutomaticPastePromptResult,
   AutomaticPasteState,
   AutomaticPasteSummary,

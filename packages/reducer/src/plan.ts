@@ -39,7 +39,7 @@ class TextBuilder {
   }
 }
 
-function header(root: PreparationRoot, handle: string, warnings: readonly ContextWarning[], readiness: Readiness): string {
+export function header(root: PreparationRoot, handle: string, warnings: readonly ContextWarning[], readiness: Readiness): string {
   const counts = new Map<string, number>();
   for (const warning of warnings) {
     counts.set(warning.code, (counts.get(warning.code) ?? 0) + 1);

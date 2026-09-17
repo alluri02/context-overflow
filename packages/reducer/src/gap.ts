@@ -318,6 +318,7 @@ function evaluateMissingEvidence(
 
   }
   const outcome = findings.length > 0 ? "detected" : "not-detected";
+  const boundedFindings = findings.slice(0, 128);
   return {
     evaluation: CqEvaluationSchema.parse({
       detectorId: "CQ-06",
@@ -325,11 +326,11 @@ function evaluateMissingEvidence(
       category: "gap",
       outcome,
       reasonCodes: findings.length > 0 ? ["workflow-obligation-missing"] : ["workflow-obligations-present"],
-      findingIds: findings.map(({ findingId }) => findingId),
-      observedFactReferences: [...new Set(references)],
+      findingIds: boundedFindings.slice(0, 64).map(({ findingId }) => findingId),
+      observedFactReferences: [...new Set(references)].slice(0, 128),
       appliedTransformationIds: [],
     }),
-    findings,
+    findings: boundedFindings,
   };
 }
 

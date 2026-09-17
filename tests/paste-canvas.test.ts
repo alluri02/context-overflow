@@ -35,8 +35,11 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
       workflow: {
         current(): Promise<CanvasState>;
         addEvidence(content: string): Promise<CanvasState>;
-        continueWithPreparedContext(): Promise<{ prompt: string; state: CanvasState }>;
-        retryAfterSendFailure(): Promise<void>;
+        continueWithPreparedContext(
+          expected: unknown,
+          onContinue?: (prompt: string) => Promise<void>,
+        ): Promise<{ prompt: string; state: CanvasState }>;
+        retryAfterSendFailure(request?: { outcome: "not-sent" }): Promise<void>;
       };
       onContinue(prompt: string): Promise<void>;
     }): Promise<{ url: string; close(): Promise<void> }>;
@@ -70,6 +73,7 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   };
   let state = base;
   let continued = "";
+  let continueRequest: unknown;
   const opened = await module.startAutomaticPasteCanvas({
     workflow: {
       async current() { return state; },
@@ -78,8 +82,10 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
         state = { ...base, summary: { ...base.summary, percent: 72 } };
         return state;
       },
-      async continueWithPreparedContext() {
+      async continueWithPreparedContext(expected, dispatch) {
+        continueRequest = expected;
         state = { ...state, stage: "active" };
+        if (dispatch !== undefined) await dispatch("prepared prompt");
         return { prompt: "prepared prompt", state };
       },
       async retryAfterSendFailure() {
@@ -110,6 +116,8 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.match(pageText, /workflow-label.*\.textContent/s);
   assert.match(pageText, /Suggested reduced prompt/);
   assert.match(pageText, /id="suggested-prompt"[^>]*readonly/);
+  assert.match(pageText, /displayedState\.binding/);
+  assert.match(pageText, /projectionDigest/);
   assert.doesNotMatch(pageText, /signal-status/);
   assert.match(pageText, /Suggested next steps/);
   assert.doesNotMatch(pageText, />Cancel</);
@@ -134,8 +142,9 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   const continuedResponse = await fetch(`${location.origin}/api/continue`, {
     method: "POST",
     headers,
-    body: "{}",
+    body: JSON.stringify({ binding: { generation: "canvas-test" }, projectionDigest: "digest" }),
   });
   assert.equal(continuedResponse.status, 200);
   assert.equal(continued, "prepared prompt");
+  assert.deepEqual(continueRequest, { binding: { generation: "canvas-test" }, projectionDigest: "digest" });
 });

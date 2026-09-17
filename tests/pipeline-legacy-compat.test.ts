@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPipelinePreparationRoot, createPreparationRoot, caseHandleFor } from "@context-overflow/reducer";
+import { createPipelinePreparationRoot, createPreparationRoot, caseHandleFor, prepareContext } from "@context-overflow/reducer";
 import { PreparationRootSchema } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
-import { PipelineReviewBindingSchema, ReviewBindingSchema, ReviewStateSchema } from "@context-overflow/review";
+import {
+  PipelineReviewBindingSchema,
+  ReviewBindingSchema,
+  ReviewStateSchema,
+  addEvidenceReview,
+  reprepareReview,
+  restoreReview,
+  startReview,
+} from "@context-overflow/review";
 import { intakeOf } from "./evidence-helpers.ts";
+import { MemoryReviewStore } from "./review-helpers.ts";
 
 function classification(intake: ReturnType<typeof intakeOf>, workflow: "unit-test-failure" | "ci-failure") {
   const sources = intake.sources.map(({ artifact }) => ({ sourceId: artifact.id, hash: artifact.hash }));
@@ -94,4 +103,32 @@ test("legacy review envelopes remain readable and v2 pipeline metadata is explic
     schemaVersion: 1, anchorCaseHandle: handle, caseHandle: handle, revision: 1,
     generation: legacy.generation, status: "pending", reason: "opened", subject, decision: null,
   }).success, true);
+});
+
+test("legacy review mutations remain v1 and do not migrate the case implicitly", async () => {
+  const store = new MemoryReviewStore();
+  const preparation = await prepareContext(
+    intakeOf([{ id: "log", content: "ERROR synthetic failure\n".repeat(60) }], "diagnose"),
+    store,
+    { neighborLines: 0 },
+  );
+  let review = await startReview(store, preparation.caseHandle);
+  review = await addEvidenceReview(store, preparation.caseHandle, review.binding, {
+    id: "extra",
+    name: "extra.log",
+    content: "ERROR additional evidence\n",
+  });
+  assert.equal(review.state.schemaVersion, 1);
+  assert.equal(review.preparation.root.schemaVersion, 1);
+  assert.equal("pipeline" in review.binding, false);
+
+  const omission = review.preparation.document.mappings.find((mapping) => mapping.kind === "omitted");
+  assert.ok(omission);
+  review = await restoreReview(store, preparation.caseHandle, review.binding, omission.transformationId);
+  assert.equal(review.state.schemaVersion, 1);
+  assert.equal(review.preparation.root.schemaVersion, 2);
+  review = await reprepareReview(store, preparation.caseHandle, review.binding);
+  assert.equal(review.state.schemaVersion, 1);
+  assert.equal(review.preparation.root.schemaVersion, 2);
+  assert.equal("pipeline" in review.binding, false);
 });

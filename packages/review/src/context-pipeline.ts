@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   AssessmentBodySchema,
@@ -20,13 +21,17 @@ import {
   type ClassificationInput,
   type LegacyScoreInput,
   type OptimizationInput,
+  type OptimizationResult,
   type OriginalAnalysis,
   type PipelineAssessment,
   type PipelineClassificationEnvelope,
   type PipelinePolicyIdentity,
   type PreparedContext,
   type ProjectionBinding,
+  type ProtectionResult,
+  type SufficiencyReport,
   type VerificationInput,
+  type VerificationResult,
 } from "@context-overflow/core";
 import { analyzeOriginalSources } from "@context-overflow/evidence";
 import type { OriginalAnalysisInput } from "@context-overflow/evidence";
@@ -62,13 +67,28 @@ export interface ContextPipelineDependencies {
 
 export interface ContextPipelineInput {
   readonly classificationInput: ClassificationInput;
-  readonly currentReview: VerificationInput["currentReview"];
+  readonly currentReview?: VerificationInput["currentReview"];
   readonly currentPolicy: PipelinePolicyIdentity;
-  readonly projection: ProjectionBinding;
-  readonly baseReviewBinding: AssessmentBody["baseReviewBinding"];
+  readonly projection?: ProjectionBinding;
+  readonly projectionFactory?: ContextPipelineProjectionFactory;
+  readonly baseReviewBinding?: AssessmentBody["baseReviewBinding"];
   readonly exactSourceBlocks?: readonly string[];
   readonly authorizedSourceComparisons?: readonly AuthorizedSourceComparison[];
 }
+
+export interface ContextPipelineProjectionContext {
+  readonly classification: ReturnType<typeof adaptBinaryWorkflowClassification>;
+  readonly envelope: PipelineClassificationEnvelope;
+  readonly originalAnalysis: OriginalAnalysis;
+  readonly optimization: OptimizationResult;
+  readonly protection: ProtectionResult;
+  readonly verification: VerificationResult;
+  readonly legacyScore: SufficiencyReport;
+}
+
+export type ContextPipelineProjectionFactory = (
+  context: ContextPipelineProjectionContext,
+) => ProjectionBinding;
 
 const defaultAnalyzer: OriginalSourceAnalysisPort = {
   async analyze(input) {
@@ -93,9 +113,16 @@ function assertSamePayload(expected: unknown, actual: unknown, stage: string): v
 function validateInput(input: ContextPipelineInput): ContextPipelineInput {
   const classificationInput = ClassificationInputSchema.parse(input.classificationInput);
   const currentPolicy = PipelinePolicyIdentitySchema.parse(input.currentPolicy);
-  const projection = ProjectionBindingSchema.parse(input.projection);
-  AssessmentBodySchema.shape.baseReviewBinding.parse(input.currentReview);
-  AssessmentBodySchema.shape.baseReviewBinding.parse(input.baseReviewBinding);
+  const projection = input.projection === undefined ? undefined : ProjectionBindingSchema.parse(input.projection);
+  if (projection === undefined && input.projectionFactory === undefined) {
+    throw new TypeError("A pipeline projection or projection factory is required.");
+  }
+  if (input.currentReview !== undefined) {
+    AssessmentBodySchema.shape.baseReviewBinding.parse(input.currentReview);
+  }
+  if (input.baseReviewBinding !== undefined) {
+    AssessmentBodySchema.shape.baseReviewBinding.parse(input.baseReviewBinding);
+  }
   const exactSourceBlocks = input.exactSourceBlocks?.map((block) => TextSchema.parse(block));
   const authorizedSourceComparisons = input.authorizedSourceComparisons?.map((comparison) =>
     AuthorizedSourceComparisonSchema.parse(comparison));
@@ -103,7 +130,7 @@ function validateInput(input: ContextPipelineInput): ContextPipelineInput {
     ...input,
     classificationInput,
     currentPolicy,
-    projection,
+    ...(projection === undefined ? {} : { projection }),
     ...(exactSourceBlocks === undefined ? {} : { exactSourceBlocks }),
     ...(authorizedSourceComparisons === undefined ? {} : { authorizedSourceComparisons }),
   };
@@ -176,6 +203,15 @@ export async function runContextPipeline(
   }
   throwIfCancelled(cancellation);
 
+  const currentReview = input.currentReview ?? input.baseReviewBinding ?? {
+    generation: randomUUID(),
+    revision: 1,
+    preparation: optimization.noise.canonicalPreparationBinding,
+  };
+  const baseReviewBinding = input.baseReviewBinding ?? currentReview;
+  AssessmentBodySchema.shape.baseReviewBinding.parse(currentReview);
+  AssessmentBodySchema.shape.baseReviewBinding.parse(baseReviewBinding);
+
   const protectedResult = await dependencies.protector.protect({ optimization }, cancellation);
   throwIfCancelled(cancellation);
   const protection = ProtectionResultSchema.parse(protectedResult);
@@ -187,7 +223,7 @@ export async function runContextPipeline(
     originalAnalysis: analysis,
     optimization,
     protection,
-    currentReview: input.currentReview,
+    currentReview,
     currentPolicy: input.currentPolicy,
   };
   const verified = await dependencies.verifier.verify(verificationInput, cancellation);
@@ -202,6 +238,20 @@ export async function runContextPipeline(
   );
   throwIfCancelled(cancellation);
   const score = SufficiencyReportSchema.parse(scored);
+  const projection = input.projectionFactory === undefined
+    ? input.projection
+    : ProjectionBindingSchema.parse(input.projectionFactory({
+        classification: legacyClassification,
+        envelope,
+        originalAnalysis: analysis,
+        optimization,
+        protection,
+        verification,
+        legacyScore: score,
+      }));
+  if (projection === undefined) {
+    throw new TypeError("The pipeline did not produce a projection.");
+  }
 
   const assessment = sealPipelineAssessment({
     schemaVersion: 1,
@@ -217,8 +267,8 @@ export async function runContextPipeline(
     verification,
     legacyScore: score,
     scoreSource: "legacy-sufficiency-v1",
-    projection: input.projection,
-    baseReviewBinding: input.baseReviewBinding,
+    projection,
+    baseReviewBinding,
   });
   throwIfCancelled(cancellation);
 

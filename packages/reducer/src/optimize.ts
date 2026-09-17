@@ -184,13 +184,13 @@ export function canonicalEvaluations(result: OptimizationResult): readonly CqEva
   return evaluations;
 }
 
-type Transformation = PreparedContext["context"]["transformations"][number];
+export type Transformation = PreparedContext["context"]["transformations"][number];
 
-function operationCategory(operation: Transformation["operation"]): "CQ-04" | "CQ-05" {
+export function operationCategory(operation: Transformation["operation"]): "CQ-04" | "CQ-05" {
   return operation === "scope-omission" ? "CQ-05" : "CQ-04";
 }
 
-function operationReason(operation: Transformation["operation"]): string {
+export function operationReason(operation: Transformation["operation"]): string {
   switch (operation) {
     case "collapse-repetition":
       return "Exact consecutive repetitions were folded by the canonical CQ-04 repetition policy.";
@@ -205,7 +205,7 @@ function operationReason(operation: Transformation["operation"]): string {
   }
 }
 
-function makeEvaluation(
+export function makeEvaluation(
   detectorId: CqEvaluation["detectorId"],
   category: CqEvaluation["category"],
   outcome: CqEvaluation["outcome"],
@@ -225,13 +225,13 @@ function makeEvaluation(
   });
 }
 
-function rangesOverlap(left: { artifactId: string; range: { utf16: { start: number; end: number } } }, right: typeof left): boolean {
+export function rangesOverlap(left: { artifactId: string; range: { utf16: { start: number; end: number } } }, right: typeof left): boolean {
   return left.artifactId === right.artifactId
     && left.range.utf16.start < right.range.utf16.end
     && right.range.utf16.start < left.range.utf16.end;
 }
 
-function makeEvaluations(
+export function makeEvaluations(
   transformations: readonly Transformation[],
   analysis: OriginalAnalysis,
   hasExplicitScope: boolean,
@@ -329,7 +329,7 @@ function makeEvaluations(
   ];
 }
 
-function createCompressionMetadata(
+export function createCompressionMetadata(
   originalText: string,
   document: PreparedContext,
   analysis: OriginalAnalysis,

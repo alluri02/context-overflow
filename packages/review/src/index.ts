@@ -7,11 +7,11 @@ export type {
 } from "./contracts.js";
 export {
   startReview, restoreReview, reprepareReview, addEvidenceReview, revokeReview, consumeApprovedReview, loadReview,
-  readStoredReview,
+  readStoredReview, publishPipelineReview, startPipelineReview, intakeWithEvidence,
 } from "./workflow.js";
-export type { ValidatedReview } from "./workflow.js";
+export type { PipelineMutationOptions, ValidatedReview } from "./workflow.js";
 export {
-  createReceiptSummary, inspectReceipt, receiptPage, reviewText, retrieveReviewContent, formatReceipt,
+  createReceiptSummary, createPipelineReceiptSummary, inspectReceipt, receiptPage, reviewText, retrieveReviewContent, formatReceipt,
 } from "./receipt.js";
 export { safeDisplay } from "./display.js";
 export type {
@@ -22,7 +22,7 @@ export type {
 } from "./pipeline-ports.js";
 export type {
   ContextPipelineAssessment, ContextPipelineDependencies, ContextPipelineInput, ContextPipelinePublisher,
-  OriginalSourceAnalysisPort,
+  ContextPipelineProjectionContext, ContextPipelineProjectionFactory, OriginalSourceAnalysisPort,
 } from "./context-pipeline.js";
 export { runContextPipeline } from "./context-pipeline.js";
 export {
@@ -35,3 +35,8 @@ export type { VerifyStageResult } from "./stages/verify.js";
 export { passThroughProtect } from "./stages/protect.js";
 export { passThroughVerify } from "./stages/verify.js";
 export { scoreWithLegacySufficiency } from "./legacy-score.js";
+export {
+  BINARY_PIPELINE_POLICY,
+  createReviewPipelineDependencies,
+} from "./pipeline-composition.js";
+export type { ReviewPipelineDependencyOptions } from "./pipeline-composition.js";

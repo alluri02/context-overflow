@@ -52,7 +52,12 @@ test("a large paste is withheld until Continue and only the reduced context is r
   const pendingGate = await workflow.writeGate();
   assert.equal(pendingGate?.decision, "deny");
 
-  const continued = await workflow.continueWithPreparedContext();
+  const pending = await workflow.current();
+  assert.ok(pending?.schemaVersion === 2 && pending.pipeline !== null);
+  const continued = await workflow.continueWithPreparedContext({
+    binding: pending.binding,
+    projectionDigest: pending.pipeline.projectionDigest,
+  });
   assert.equal(continued.prompt, result.summary.suggestedPrompt);
   assert.match(continued.prompt, /not ok 421/);
   assert.match(continued.prompt, /RateTable\.cs:87/);
@@ -151,7 +156,12 @@ test("Go ahead with incomplete evidence permits normal actions with an uncertain
   if (result.kind !== "review") throw new Error("Expected an automatic review.");
   assert.equal(result.summary.verdict, "insufficient");
 
-  const continued = await workflow.continueWithPreparedContext();
+  const pending = await workflow.current();
+  assert.ok(pending?.schemaVersion === 2 && pending.pipeline !== null);
+  const continued = await workflow.continueWithPreparedContext({
+    binding: pending.binding,
+    projectionDigest: pending.pipeline.projectionDigest,
+  });
   assert.match(continued.prompt, /Evidence status: insufficient/);
   assert.match(continued.prompt, /Do not infer facts absent from the supplied evidence/);
   const activeGate = await workflow.writeGate();
@@ -167,5 +177,14 @@ test("cancelling an automatic paste removes the write gate without releasing con
   const cancelled = await workflow.cancel();
   assert.equal(cancelled.stage, "cancelled");
   assert.equal(await workflow.writeGate(), null);
-  await assert.rejects(() => workflow.continueWithPreparedContext(), /awaiting a Go ahead decision/);
+  const pending = await workflow.current();
+  if (pending === null || pending.schemaVersion !== 2 || pending.pipeline === null) {
+    throw new Error("Expected a pipeline-bound automatic paste state.");
+  }
+  const binding = pending.binding;
+  const projectionDigest = pending.pipeline.projectionDigest;
+  await assert.rejects(() => workflow.continueWithPreparedContext({
+    binding,
+    projectionDigest,
+  }), /awaiting a Go ahead decision/);
 });
