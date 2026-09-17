@@ -55,11 +55,13 @@ For every case, also verify:
 2. The reason is non-empty and matches the decision type.
 3. The evidence sufficiency score still appears and is not presented as the
    classification confidence.
-4. **Update evidence** and **Go ahead with this evidence** still work.
+4. **Go ahead with original prompt**, **Use edited prompt and rescore**, and
+   **Go ahead with edited prompt** still work.
 
 ## Verify reclassification after evidence changes
 
-Open `05-inconclusive.txt`, choose **Update evidence**, and add:
+Open `05-inconclusive.txt`, add the following evidence to the editable reduced
+prompt, and choose **Use edited prompt and rescore**:
 
 ```text
 GitHub Actions failed. Process completed with exit code 1.

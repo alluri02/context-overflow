@@ -179,8 +179,11 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
   context.after(() => opened.close());
   const page = await fetch(new URL(opened.url).origin);
   const html = await page.text();
-  assert.match(html, /Pipeline observations/);
-  assert.match(html, /pipeline-verification/);
+  assert.doesNotMatch(html, /Pipeline observations/);
+  assert.doesNotMatch(html, /pipeline-verification/);
+  assert.match(html, /Go ahead with original prompt/);
+  assert.match(html, /Use edited prompt and rescore/);
+  assert.match(html, /Go ahead with edited prompt/);
   assert.match(html, /validateAutomaticPasteState/);
 
   const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];

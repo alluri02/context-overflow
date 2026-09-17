@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 
-const MAX_REQUEST_BYTES = 1024 * 1024 + 4096;
+const MAX_REQUEST_BYTES = 8 * 1024 * 1024 + 4096;
 const CANVAS_HASH = /^sha256:[0-9a-f]{64}$/;
 const CANVAS_HANDLE = /^blob:sha256:[0-9a-f]{64}$/;
 const CANVAS_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -200,7 +200,7 @@ async function readJson(request) {
     for await (const chunk of request) {
         if (!Buffer.isBuffer(chunk)) throw new Error("Expected UTF-8 request bytes.");
         total += chunk.byteLength;
-        if (total > MAX_REQUEST_BYTES) throw new Error("The pasted evidence exceeds the 1 MiB limit.");
+        if (total > MAX_REQUEST_BYTES) throw new Error("The local review content exceeds the 8 MiB limit.");
         chunks.push(chunk);
     }
     const text = Buffer.concat(chunks).toString("utf8");
@@ -313,6 +313,7 @@ textarea {
 .prompt-preview { min-height: 220px; max-height: 360px; overflow: auto; resize: vertical; }
 .hidden { display: none; }
 .notice { margin-top: 12px; min-height: 20px; }
+.prompt-help { margin-top: -2px; }
 @media (max-width: 620px) { .metrics { grid-template-columns: 1fr; } .signal-row { grid-template-columns: 1fr; gap: 3px; } }
 </style>
 </head>
@@ -329,7 +330,6 @@ textarea {
     <h2>Workflow classification</h2>
     <div><span id="workflow-label" class="badge">Loading</span></div>
     <p id="workflow-reason" class="muted"></p>
-    <p id="pipeline-verification" class="muted"></p>
     <h2>Estimated context</h2>
     <div class="token-flow">
       <span id="original" class="token-number">--</span>
@@ -341,29 +341,20 @@ textarea {
     <p id="estimator" class="muted"></p>
     <h2>Selected context action</h2>
     <ul id="signals" class="signal-list"></ul>
-    <h2>Pipeline observations</h2>
-    <ul id="pipeline-observations" class="signal-list"></ul>
-    <h2>Suggested reduced prompt</h2>
-    <textarea id="suggested-prompt" class="prompt-preview" readonly aria-label="Suggested reduced prompt"></textarea>
-    <h2>Missing or incomplete evidence</h2>
+    <h2>Missing and incomplete evidence</h2>
     <ul id="gaps"></ul>
     <h2>Suggested next steps</h2>
     <ol id="suggestions" class="suggestions"></ol>
+    <h2>Suggested reduced prompt</h2>
+    <p class="muted prompt-help">Review the reduced prompt and add anything important that is missing from the original paste. You can paste file or terminal references, including <code>@</code> mentions, directly into this editor.</p>
+    <textarea id="suggested-prompt" class="prompt-preview" aria-label="Suggested reduced prompt" spellcheck="false" maxlength="8388608"></textarea>
     <h2>What would you like to do?</h2>
-    <p class="muted">Choose one option. You can rescore after adding evidence.</p>
+    <p class="muted">Choose one option. Rescoring uses the edited prompt and opens a fresh evidence review.</p>
     <div class="actions">
-      <button id="update" type="button">Update evidence</button>
-      <button id="go-ahead" type="button">Go ahead with this evidence</button>
+      <button id="go-original" type="button">Go ahead with original prompt</button>
+      <button id="rescore" type="button">Use edited prompt and rescore</button>
+      <button id="go-ahead" type="button">Go ahead with edited prompt</button>
     </div>
-    <form id="evidence-form" class="evidence hidden">
-      <label for="evidence"><strong>Additional evidence</strong></label>
-      <p class="muted">Paste the missing trace, test output, source excerpt, or reproduction command. It is processed locally before the agent sees it.</p>
-      <textarea id="evidence" required maxlength="1048576"></textarea>
-      <div class="actions">
-        <button class="primary" type="submit">Add and rescore</button>
-        <button id="hide-evidence" type="button">Close</button>
-      </div>
-    </form>
     <p id="notice" class="notice muted"></p>
   </section>
 </main>
@@ -383,54 +374,6 @@ const token = ${JSON.stringify(token)};
 const byId = (id) => document.getElementById(id);
 const format = (value) => new Intl.NumberFormat().format(value);
 let displayedState = null;
-function renderPipelineObservations(pipeline) {
-  const observations = byId("pipeline-observations");
-  observations.replaceChildren();
-  if (!pipeline) {
-    const row = document.createElement("li");
-    row.className = "signal-finding";
-    row.textContent = "No pipeline observations are available for this legacy review.";
-    observations.append(row);
-    return;
-  }
-  for (const evaluation of pipeline.cq.evaluations) {
-    const row = document.createElement("li");
-    row.className = "signal-row";
-    const heading = document.createElement("div");
-    heading.className = "signal-name";
-    heading.textContent = (evaluation.detectorId === "legacy-conflict" ? "Additional conflict · " : "Canonical CQ · ")
-      + evaluation.detectorId;
-    const finding = document.createElement("div");
-    finding.className = "signal-finding";
-    finding.textContent = evaluation.category + " · " + evaluation.outcome;
-    row.append(heading, finding);
-    observations.append(row);
-  }
-  for (const finding of pipeline.cq.findings) {
-    const row = document.createElement("li");
-    row.className = "signal-row";
-    const heading = document.createElement("div");
-    heading.className = "signal-name";
-    heading.textContent = (finding.detectorId === "legacy-conflict" ? "Additional conflict · " : "")
-      + finding.category + " · " + finding.detectorId + " · " + finding.findingId;
-    const detail = document.createElement("div");
-    detail.className = "signal-finding";
-    const parts = [];
-    if (finding.requirementId !== null && finding.requirementId !== undefined) parts.push("Requirement: " + finding.requirementId);
-    if (finding.factKind !== null && finding.factKind !== undefined) parts.push("Fact: " + finding.factKind);
-    if (finding.evidenceCoverage !== null && finding.evidenceCoverage !== undefined) parts.push("Coverage: " + finding.evidenceCoverage);
-    if (finding.suggestedNextEvidence?.length) parts.push("Next: " + finding.suggestedNextEvidence.join("; "));
-    detail.textContent = parts.length ? parts.join(" · ") : "Deterministic observation recorded.";
-    row.append(heading, detail);
-    observations.append(row);
-  }
-  if (pipeline.cq.evaluations.length === 0 && pipeline.cq.findings.length === 0) {
-    const row = document.createElement("li");
-    row.className = "signal-finding";
-    row.textContent = "No pipeline observations were recorded.";
-    observations.append(row);
-  }
-}
 async function request(path, options = {}) {
   const response = await fetch(path, {
     ...options,
@@ -457,20 +400,15 @@ function render(state) {
   const workflow = pipelineClassification || summary?.workflow;
   byId("workflow-label").textContent = workflow
     ? (pipelineClassification
-      ? pipelineClassification.label + " · " + pipelineClassification.routing + " · "
+      ? pipelineClassification.routing + " · "
         + Math.round(pipelineClassification.confidence * 100) + "%"
         + (pipelineClassification.ambiguous ? " · ambiguous" : "")
         + " · " + pipelineClassification.classifierVersion
-      : workflow.label + " · " + Math.round(workflow.confidence * 100) + "%"
+      : workflow.label.replaceAll("_", "-") + " · " + Math.round(workflow.confidence * 100) + "%"
         + (workflow.ambiguous ? " · ambiguous" : ""))
     : "Unavailable";
-  byId("workflow-label").className = "badge " + (workflow?.ambiguous ? "partial" : workflow?.label || "");
-  byId("workflow-reason").textContent = pipelineClassification
-    ? pipelineClassification.reason + " Routing: " + pipelineClassification.routing + "."
-    : workflow?.reason || "";
-  byId("pipeline-verification").textContent = summary?.pipeline
-    ? "Verification: pending / not implemented · decision not evaluated; no verification score is claimed."
-    : "";
+  byId("workflow-label").className = "badge " + (workflow?.ambiguous ? "partial" : "neutral");
+  byId("workflow-reason").textContent = pipelineClassification?.reason || workflow?.reason || "";
   byId("original").textContent = summary ? format(summary.originalTokens) : "--";
   byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";
   byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";
@@ -499,7 +437,7 @@ function render(state) {
     row.className = "signal-row";
     const heading = document.createElement("div");
     heading.className = "signal-name";
-    heading.textContent = selected.id + " · " + selected.label;
+    heading.textContent = selected.label;
     const finding = document.createElement("div");
     finding.className = "signal-finding";
     finding.textContent = selected.finding;
@@ -511,7 +449,6 @@ function render(state) {
     row.textContent = "No context intervention was selected.";
     signals.append(row);
   }
-  renderPipelineObservations(summary?.pipeline);
   const suggestions = byId("suggestions");
   suggestions.replaceChildren();
   for (const suggestion of summary?.suggestions || []) {
@@ -520,11 +457,12 @@ function render(state) {
     suggestions.append(li);
   }
   const pending = state.stage === "awaiting-decision";
-  byId("update").disabled = !pending;
+  byId("go-original").disabled = !pending;
+  byId("rescore").disabled = !pending;
   byId("go-ahead").disabled = !pending;
-  byId("update").classList.toggle("primary", pending && summary?.verdict !== "sufficient");
+  byId("go-original").classList.toggle("primary", pending);
+  byId("rescore").classList.toggle("primary", pending && summary?.verdict !== "sufficient");
   byId("go-ahead").classList.toggle("primary", pending && summary?.verdict === "sufficient");
-  if (!pending) byId("evidence-form").classList.add("hidden");
   if (state.stage === "active") byId("notice").textContent = "Reduced context was sent to the current conversation.";
   if (state.stage === "completed") byId("notice").textContent = "The approved turn completed.";
   if (state.stage === "cancelled") byId("notice").textContent = "The paste was cancelled and was not sent to the agent.";
@@ -535,12 +473,13 @@ async function refresh() {
   catch (error) {
     displayedState = null;
     byId("notice").textContent = error instanceof Error ? error.message : "The review response could not be displayed. Refresh the review before continuing.";
-    byId("update").disabled = true;
+    byId("go-original").disabled = true;
+    byId("rescore").disabled = true;
     byId("go-ahead").disabled = true;
   }
 }
-byId("go-ahead").addEventListener("click", async () => {
-  byId("notice").textContent = "Sending reduced context…";
+async function continueReview(path, prompt, message) {
+  byId("notice").textContent = message;
   for (const button of document.querySelectorAll("button")) button.disabled = true;
   try {
     if (displayedState?.stage !== "awaiting-decision"
@@ -548,31 +487,35 @@ byId("go-ahead").addEventListener("click", async () => {
       || displayedState.pipeline?.projectionDigest === undefined) {
       throw new Error("Refresh the review before continuing; its displayed projection is not bound.");
     }
-    render(await request("/api/continue", {
+    render(await request(path, {
       method: "POST",
       body: JSON.stringify({
         binding: displayedState.binding,
         projectionDigest: displayedState.pipeline.projectionDigest,
+        ...(prompt === undefined ? {} : { prompt }),
       }),
     }));
   }
   catch (error) { byId("notice").textContent = error.message; await refresh(); }
+}
+byId("go-original").addEventListener("click", async () => {
+  await continueReview("/api/original", undefined, "Sending the original prompt…");
 });
-byId("update").addEventListener("click", () => {
-  byId("evidence-form").classList.remove("hidden");
-  byId("evidence").focus();
+byId("go-ahead").addEventListener("click", async () => {
+  await continueReview("/api/continue", byId("suggested-prompt").value, "Sending the edited reduced prompt…");
 });
-byId("hide-evidence").addEventListener("click", () => byId("evidence-form").classList.add("hidden"));
-byId("evidence-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const content = byId("evidence").value;
-  byId("notice").textContent = "Adding evidence and rescoring…";
+byId("rescore").addEventListener("click", async () => {
+  const prompt = byId("suggested-prompt").value;
+  if (prompt.trim().length === 0) {
+    byId("notice").textContent = "Add content to the reduced prompt before rescoring.";
+    return;
+  }
+  byId("notice").textContent = "Rescoring the edited prompt…";
+  for (const button of document.querySelectorAll("button")) button.disabled = true;
   try {
-    render(await request("/api/evidence", { method: "POST", body: JSON.stringify({ content }) }));
-    byId("evidence").value = "";
-    byId("evidence-form").classList.add("hidden");
-    byId("notice").textContent = "Evidence added. Review the updated score before continuing.";
-  } catch (error) { byId("notice").textContent = error.message; }
+    render(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt }) }));
+    byId("notice").textContent = "Prompt rescored. Review the updated receipt before continuing.";
+  } catch (error) { byId("notice").textContent = error.message; await refresh(); }
 });
 void refresh();
 </script>
@@ -616,10 +559,31 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue }) {
                 sendJson(response, 200, await workflow.addEvidence(body.content), nonce);
                 return;
             }
+            if (request.method === "POST" && url.pathname === "/api/rescore") {
+                const body = await readJson(request);
+                if (typeof body.prompt !== "string" || body.prompt.trim().length === 0) {
+                    throw new Error("Edit the reduced prompt before rescoring.");
+                }
+                sendJson(response, 200, await workflow.rescoreEditedPrompt(body.prompt), nonce);
+                return;
+            }
             if (request.method === "POST" && url.pathname === "/api/continue") {
                 try {
                     const body = await readJson(request);
                     const prepared = await workflow.continueWithPreparedContext(body, onContinue);
+                    sendJson(response, 200, prepared.state, nonce);
+                } catch (error) {
+                    if (isKnownNotSent(error)) {
+                        await workflow.retryAfterSendFailure({ outcome: "not-sent" });
+                    }
+                    throw error;
+                }
+                return;
+            }
+            if (request.method === "POST" && url.pathname === "/api/original") {
+                try {
+                    const body = await readJson(request);
+                    const prepared = await workflow.continueWithOriginalPrompt(body, onContinue);
                     sendJson(response, 200, prepared.state, nonce);
                 } catch (error) {
                     if (isKnownNotSent(error)) {

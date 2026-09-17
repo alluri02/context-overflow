@@ -438,6 +438,11 @@ test("packaged extension canvas cancellation keeps the decision unsent", async (
     const cancelled = await driver.command({ kind: "cancel" });
     assert.equal(cancelled.ok, true, cancelled.error);
     assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
+    const reopened = await driver.command({ kind: "prompt", prompt: await inlinePrompt(scenario) });
+    assert.equal(reopened.ok, true, reopened.error);
+    assert.ok(reopened.opened?.result.url);
+    assert.notEqual(reopened.opened?.instanceId, opened.opened?.instanceId);
+    assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
   } finally {
     await driver.close();
   }

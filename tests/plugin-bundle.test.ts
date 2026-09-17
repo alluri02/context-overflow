@@ -156,7 +156,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
     join(bundle, "runtime", "extension-runtime.mjs"),
   );
   assert.match(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "paste-canvas.mjs"), "utf8"),
-    /Go ahead with this evidence/);
+    /Go ahead with original prompt/);
   await import(pathToFileURL(join(bundle, "runtime", "extension-runtime.mjs")).href);
   assert.ok(!(await readdir(bundle)).includes(".claude-plugin"));
   assert.ok(!(await readdir(bundle)).includes(".mcp.json"));

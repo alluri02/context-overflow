@@ -43,7 +43,7 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.match(result.modifiedPrompt, /AUTOMATIC PASTE REVIEW/);
   assert.match(result.modifiedPrompt, /Evidence sufficiency: \d+%/);
   assert.match(result.modifiedPrompt, /Estimated context: \d+ -> \d+ tokens; reduced by \d+/);
-  assert.match(result.modifiedPrompt, /Update evidence or Go ahead with this evidence/);
+  assert.match(result.modifiedPrompt, /Go ahead with original prompt, Use edited prompt and rescore, or Go ahead with edited prompt/);
   assert.doesNotMatch(result.modifiedPrompt, /not ok 421/);
   assert.ok(result.summary.savedTokens > 0);
   assert.equal(result.summary.signals.length, 7);
@@ -126,6 +126,43 @@ test("additional pasted evidence is added locally and rescored before continuati
 
   const reloaded = createAutomaticPasteWorkflow(root);
   assert.deepEqual(await reloaded.current(), after);
+});
+
+test("the original prompt and edited prompt choices dispatch their exact selected text", async (context) => {
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  const originalPrompt = `Diagnose this failure\n\n${source}`;
+
+  const originalWorkflow = createAutomaticPasteWorkflow(join(await temporaryDirectory(context), "original"));
+  const originalResult = await originalWorkflow.handlePrompt(originalPrompt);
+  assert.equal(originalResult.kind, "review");
+  const originalPending = await originalWorkflow.current();
+  assert.ok(originalPending?.schemaVersion === 2 && originalPending.pipeline !== null);
+  let originalSent = "";
+  const originalContinuation = await originalWorkflow.continueWithOriginalPrompt(
+    { binding: originalPending.binding, projectionDigest: originalPending.pipeline.projectionDigest },
+    async (prompt) => { originalSent = prompt; },
+  );
+  assert.equal(originalContinuation.prompt, originalPrompt);
+  assert.equal(originalSent, originalPrompt);
+
+  const editedWorkflow = createAutomaticPasteWorkflow(join(await temporaryDirectory(context), "edited"));
+  const editedResult = await editedWorkflow.handlePrompt(originalPrompt);
+  assert.equal(editedResult.kind, "review");
+  const editedPending = await editedWorkflow.current();
+  assert.ok(editedPending?.schemaVersion === 2 && editedPending.pipeline !== null);
+  const editedPrompt = `${editedPending.summary.suggestedPrompt}\n\nAdditional terminal evidence: exit code 1`;
+  const rescored = await editedWorkflow.rescoreEditedPrompt(editedPrompt);
+  assert.equal(rescored.stage, "awaiting-decision");
+  assert.notEqual(rescored.binding.caseHandle, editedPending.binding.caseHandle);
+  assert.ok(rescored.schemaVersion === 2 && rescored.pipeline !== null);
+
+  let editedSent = "";
+  const editedContinuation = await editedWorkflow.continueWithPreparedContext(
+    { binding: rescored.binding, projectionDigest: rescored.pipeline.projectionDigest, prompt: editedPrompt },
+    async (prompt) => { editedSent = prompt; },
+  );
+  assert.equal(editedContinuation.prompt, editedPrompt);
+  assert.equal(editedSent, editedPrompt);
 });
 
 test("persisted reviews created before prompt previews regenerate on load", async (context) => {

@@ -14,7 +14,8 @@ let manualGateActive = false;
 let automaticWorkflowPromise;
 let automaticGateActive = false;
 const automaticCanvasId = "context-overflow-paste-review";
-const automaticInstanceId = "context-overflow-paste-review";
+let automaticInstanceSequence = 0;
+let activeAutomaticInstanceId;
 const pastedTextHint = /pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt/i;
 
 async function automaticWorkflow() {
@@ -103,7 +104,7 @@ const reviewCanvas = createCanvas({
 const automaticPasteCanvas = createCanvas({
     id: automaticCanvasId,
     displayName: "Context Overflow paste review",
-    description: "Review an automatically intercepted developer paste, update evidence, or go ahead with reduced context.",
+    description: "Review an automatically intercepted developer paste, rescore an edited prompt, or choose which prompt to send.",
     inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -134,7 +135,10 @@ const automaticPasteCanvas = createCanvas({
         }
     },
     onClose: async (ctx) => {
+        const wasActive = ctx.instanceId === activeAutomaticInstanceId;
+        if (wasActive) activeAutomaticInstanceId = undefined;
         await closeReview(ctx.instanceId);
+        if (!wasActive) return;
         try {
             const workflow = await automaticWorkflow();
             const state = await workflow.current();
@@ -149,12 +153,17 @@ const automaticPasteCanvas = createCanvas({
 });
 
 function openAutomaticReview() {
+    if (activeAutomaticInstanceId !== undefined) return;
+    const instanceId = `${automaticCanvasId}-${++automaticInstanceSequence}`;
+    activeAutomaticInstanceId = instanceId;
     setTimeout(() => {
+        if (!automaticGateActive || activeAutomaticInstanceId !== instanceId) return;
         void session.rpc.canvas.open({
             canvasId: automaticCanvasId,
-            instanceId: automaticInstanceId,
+            instanceId,
             input: { mode: "automatic-paste" },
         }).catch((error) => {
+            if (activeAutomaticInstanceId === instanceId) activeAutomaticInstanceId = undefined;
             void session.log(error instanceof Error ? error.message : "The automatic paste review could not be opened.", { level: "error" });
         });
     }, 0);
@@ -289,7 +298,11 @@ void joinSession({
             await workflow.completeActiveTurn();
             automaticGateActive = false;
             try {
-                await session.rpc.canvas.close({ instanceId: automaticInstanceId });
+                const instanceId = activeAutomaticInstanceId;
+                if (instanceId !== undefined) {
+                    await session.rpc.canvas.close({ instanceId });
+                    if (activeAutomaticInstanceId === instanceId) activeAutomaticInstanceId = undefined;
+                }
             } catch {
                 // The panel may already be closed.
             }

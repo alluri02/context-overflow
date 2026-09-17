@@ -35,7 +35,12 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
       workflow: {
         current(): Promise<CanvasState>;
         addEvidence(content: string): Promise<CanvasState>;
+        rescoreEditedPrompt(prompt: string): Promise<CanvasState>;
         continueWithPreparedContext(
+          expected: unknown,
+          onContinue?: (prompt: string) => Promise<void>,
+        ): Promise<{ prompt: string; state: CanvasState }>;
+        continueWithOriginalPrompt(
           expected: unknown,
           onContinue?: (prompt: string) => Promise<void>,
         ): Promise<{ prompt: string; state: CanvasState }>;
@@ -74,6 +79,7 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   let state = base;
   let continued = "";
   let continueRequest: unknown;
+  let originalRequest: unknown;
   const opened = await module.startAutomaticPasteCanvas({
     workflow: {
       async current() { return state; },
@@ -82,11 +88,22 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
         state = { ...base, summary: { ...base.summary, percent: 72 } };
         return state;
       },
+      async rescoreEditedPrompt(prompt) {
+        assert.equal(prompt, "edited prompt");
+        state = { ...state, summary: { ...state.summary, suggestedPrompt: prompt, percent: 81 } };
+        return state;
+      },
       async continueWithPreparedContext(expected, dispatch) {
         continueRequest = expected;
         state = { ...state, stage: "active" };
         if (dispatch !== undefined) await dispatch("prepared prompt");
         return { prompt: "prepared prompt", state };
+      },
+      async continueWithOriginalPrompt(expected, dispatch) {
+        originalRequest = expected;
+        state = { ...state, stage: "active" };
+        if (dispatch !== undefined) await dispatch("original prompt");
+        return { prompt: "original prompt", state };
       },
       async retryAfterSendFailure() {
         state = { ...state, stage: "awaiting-decision" };
@@ -107,15 +124,19 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.equal(page.status, 200);
   const pageText = await page.text();
   assert.match(pageText, /What would you like to do\?/);
-  assert.match(pageText, /Update evidence/);
-  assert.match(pageText, /Go ahead with this evidence/);
+  assert.match(pageText, /Go ahead with original prompt/);
+  assert.match(pageText, /Use edited prompt and rescore/);
+  assert.match(pageText, /Go ahead with edited prompt/);
   assert.match(pageText, /estimated tokens/);
   assert.match(pageText, /Selected context action/);
   assert.match(pageText, /Workflow classification/);
   assert.match(pageText, /id="workflow-label"/);
   assert.match(pageText, /workflow-label.*\.textContent/s);
   assert.match(pageText, /Suggested reduced prompt/);
-  assert.match(pageText, /id="suggested-prompt"[^>]*readonly/);
+  assert.match(pageText, /id="suggested-prompt"[^>]*spellcheck="false"/);
+  assert.doesNotMatch(pageText, /id="suggested-prompt"[^>]*readonly/);
+  assert.doesNotMatch(pageText, /Pipeline observations/);
+  assert.doesNotMatch(pageText, /pipeline-verification/);
   assert.match(pageText, /displayedState\.binding/);
   assert.match(pageText, /projectionDigest/);
   assert.doesNotMatch(pageText, /signal-status/);
@@ -139,6 +160,14 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.equal(evidence.status, 200);
   assert.equal((await evidence.json() as CanvasState).summary.percent, 72);
 
+  const rescored = await fetch(`${location.origin}/api/rescore`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ prompt: "edited prompt" }),
+  });
+  assert.equal(rescored.status, 200);
+  assert.equal((await rescored.json() as CanvasState).summary.percent, 81);
+
   const continuedResponse = await fetch(`${location.origin}/api/continue`, {
     method: "POST",
     headers,
@@ -147,4 +176,13 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.equal(continuedResponse.status, 200);
   assert.equal(continued, "prepared prompt");
   assert.deepEqual(continueRequest, { binding: { generation: "canvas-test" }, projectionDigest: "digest" });
+
+  const original = await fetch(`${location.origin}/api/original`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ binding: { generation: "canvas-test" }, projectionDigest: "digest" }),
+  });
+  assert.equal(original.status, 200);
+  assert.equal(continued, "original prompt");
+  assert.deepEqual(originalRequest, { binding: { generation: "canvas-test" }, projectionDigest: "digest" });
 });
