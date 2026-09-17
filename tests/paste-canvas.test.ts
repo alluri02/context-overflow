@@ -145,6 +145,14 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.match(pageText, /id="mention-menu"/);
   assert.match(pageText, /id="file-input"/);
   assert.match(pageText, /id="terminal-input"/);
+  const editedIndex = pageText.indexOf('id="go-ahead"');
+  const rescoreIndex = pageText.indexOf('id="rescore"');
+  const originalIndex = pageText.indexOf('id="go-original"');
+  assert.ok(editedIndex >= 0 && editedIndex < rescoreIndex && rescoreIndex < originalIndex);
+  assert.match(pageText, /id="go-ahead" class="primary"/);
+  assert.match(pageText, /id="rescore" class="primary"/);
+  assert.match(pageText, /id="go-original" class="original-option"/);
+  assert.match(pageText, /\.card > \.actions > button \{ flex: 1 1 100%; width: 100%; \}/);
   assert.equal((await fetch(`${location.origin}/api/state`)).status, 403);
 
   const initial = await fetch(`${location.origin}/api/state`, {

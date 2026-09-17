@@ -12,6 +12,7 @@ export {
 export {
   expandCopilotPastedTextPrompt,
   hasCopilotPastedTextReference,
+  stripCopilotHostContext,
 } from "./paste-attachment.js";
 export {
   AUTOMATIC_PASTE_MIN_LINES,

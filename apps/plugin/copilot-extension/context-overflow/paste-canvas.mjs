@@ -25,6 +25,10 @@ function canvasHandle(value) {
     return typeof value === "string" && CANVAS_HANDLE.test(value);
 }
 
+function stripHostContext(value) {
+    return value.replace(/<(canvas-context|system_reminder)>[\s\S]*?<\/\1>/gi, "").trim();
+}
+
 function canvasBinding(value) {
     if (!canvasRecord(value) || !canvasHandle(value.anchorCaseHandle) || !canvasHandle(value.caseHandle)
         || !CANVAS_UUID.test(value.generation) || !Number.isSafeInteger(value.revision) || value.revision < 1
@@ -296,8 +300,11 @@ button {
   cursor: pointer;
 }
 button.primary { background: var(--button-primary-bgColor-rest, #238636); color: var(--color-white, #fff); }
+button.original-option { background: #21262d; border-color: #30363d; color: #f0f6fc; }
 button:disabled { cursor: not-allowed; opacity: .55; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.card > .actions { align-items: stretch; }
+.card > .actions > button { flex: 1 1 100%; width: 100%; }
 .evidence { margin-top: 14px; }
 textarea {
   width: 100%;
@@ -374,9 +381,9 @@ textarea {
     <h2>What would you like to do?</h2>
     <p class="muted">Choose one option. Rescoring uses the edited prompt and opens a fresh evidence review.</p>
     <div class="actions">
-      <button id="go-original" type="button">Go ahead with original prompt</button>
-      <button id="rescore" type="button">Use edited prompt and rescore</button>
-      <button id="go-ahead" type="button">Go ahead with edited prompt</button>
+      <button id="go-ahead" class="primary" type="button">Go ahead with edited prompt</button>
+      <button id="rescore" class="primary" type="button">Use edited prompt and rescore</button>
+      <button id="go-original" class="original-option" type="button">Go ahead with original prompt</button>
     </div>
     <p id="notice" class="notice muted"></p>
   </section>
@@ -393,6 +400,7 @@ const canvasHandle = ${canvasHandle.toString()};
 const canvasBinding = ${canvasBinding.toString()};
 const canvasPipelineSummary = ${canvasPipelineSummary.toString()};
 const validateAutomaticPasteState = ${validateAutomaticPasteState.toString()};
+const stripHostContext = ${stripHostContext.toString()};
 const token = ${JSON.stringify(token)};
 const byId = (id) => document.getElementById(id);
 const format = (value) => new Intl.NumberFormat().format(value);
@@ -494,7 +502,7 @@ function render(state) {
   byId("estimator").textContent = summary
     ? "Estimated with " + summary.tokenizer + " (" + summary.tokenMethod + "); these are context estimates, not actual model usage."
     : "";
-  byId("suggested-prompt").value = summary?.suggestedPrompt || "";
+  byId("suggested-prompt").value = stripHostContext(summary?.suggestedPrompt || "");
   const gaps = byId("gaps");
   gaps.replaceChildren();
   const items = summary?.missing?.length ? summary.missing : ["No evidence-class gaps were detected."];
@@ -543,9 +551,8 @@ function render(state) {
   byId("add-file").disabled = !pending;
   byId("add-terminal").disabled = !pending;
   if (!pending) hideMentionMenu();
-  byId("go-original").classList.toggle("primary", pending);
-  byId("rescore").classList.toggle("primary", pending && summary?.verdict !== "sufficient");
-  byId("go-ahead").classList.toggle("primary", pending && summary?.verdict === "sufficient");
+  byId("go-ahead").classList.toggle("primary", pending);
+  byId("go-original").classList.toggle("original-option", true);
   if (state.stage === "active") byId("notice").textContent = "Reduced context was sent to the current conversation.";
   if (state.stage === "completed") byId("notice").textContent = "The approved turn completed.";
   if (state.stage === "cancelled") byId("notice").textContent = "The paste was cancelled and was not sent to the agent.";
@@ -588,7 +595,7 @@ byId("go-original").addEventListener("click", async () => {
   await continueReview("/api/original", undefined, "Sending the original prompt…");
 });
 byId("go-ahead").addEventListener("click", async () => {
-  await continueReview("/api/continue", byId("suggested-prompt").value, "Sending the edited reduced prompt…");
+  await continueReview("/api/continue", stripHostContext(byId("suggested-prompt").value), "Sending the edited reduced prompt…");
 });
 byId("suggested-prompt").addEventListener("input", () => {
   if (captureMentionRange()) showMentionMenu();
@@ -636,7 +643,7 @@ byId("insert-terminal").addEventListener("click", () => {
   byId("terminal-input").value = "";
 });
 byId("rescore").addEventListener("click", async () => {
-  const prompt = byId("suggested-prompt").value;
+  const prompt = stripHostContext(byId("suggested-prompt").value);
   if (prompt.trim().length === 0) {
     byId("notice").textContent = "Add content to the reduced prompt before rescoring.";
     return;

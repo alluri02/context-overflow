@@ -5,11 +5,24 @@ import test from "node:test";
 import {
   expandCopilotPastedTextPrompt,
   hasCopilotPastedTextReference,
+  stripCopilotHostContext,
 } from "../apps/plugin/dist/paste-attachment.js";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
 const body = (label: string) =>
   Array.from({ length: 40 }, (_, index) => `ERROR: ${label} failure ${index + 1}`).join("\n");
+
+test("host canvas annotations are removed without changing surrounding prompt text", () => {
+  const prompt = [
+    "Diagnose this failure",
+    "",
+    "ERROR: the task failed",
+    "<canvas-context>",
+    "- name=\"closed-terminal\" type=\"terminal\" panel=\"closed\"",
+    "</canvas-context>",
+  ].join("\n");
+  assert.equal(stripCopilotHostContext(prompt), "Diagnose this failure\n\nERROR: the task failed");
+});
 
 test("Copilot pasted-text attachments expand from a session workspace directory", async (context) => {
   const directory = await temporaryDirectory(context);

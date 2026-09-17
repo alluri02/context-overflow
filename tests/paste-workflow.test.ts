@@ -165,19 +165,21 @@ test("the original prompt and edited prompt choices dispatch their exact selecte
   assert.equal(editedResult.kind, "review");
   const editedPending = await editedWorkflow.current();
   assert.ok(editedPending?.schemaVersion === 2 && editedPending.pipeline !== null);
-  const editedPrompt = `${editedPending.summary.suggestedPrompt}\n\nAdditional terminal evidence: exit code 1`;
+  const editedPromptWithoutHostContext = `${editedPending.summary.suggestedPrompt}\n\nAdditional terminal evidence: exit code 1`;
+  const editedPrompt = `${editedPromptWithoutHostContext}\n\n<canvas-context>\n- name="closed-terminal" type="terminal" panel="closed"\n</canvas-context>`;
   const rescored = await editedWorkflow.rescoreEditedPrompt(editedPrompt);
   assert.equal(rescored.stage, "awaiting-decision");
   assert.notEqual(rescored.binding.caseHandle, editedPending.binding.caseHandle);
   assert.ok(rescored.schemaVersion === 2 && rescored.pipeline !== null);
+  assert.doesNotMatch(rescored.summary.suggestedPrompt, /canvas-context|closed-terminal/);
 
   let editedSent = "";
   const editedContinuation = await editedWorkflow.continueWithPreparedContext(
     { binding: rescored.binding, projectionDigest: rescored.pipeline.projectionDigest, prompt: editedPrompt },
     async (prompt) => { editedSent = prompt; },
   );
-  assert.equal(editedContinuation.prompt, editedPrompt);
-  assert.equal(editedSent, editedPrompt);
+  assert.equal(editedContinuation.prompt, editedPromptWithoutHostContext);
+  assert.equal(editedSent, editedPromptWithoutHostContext);
 });
 
 test("persisted reviews created before prompt previews regenerate on load", async (context) => {

@@ -34,6 +34,7 @@ import type { DeveloperSignal, IntakeOutput, SufficiencyReport } from "@context-
 import type { ContextPipelineProjectionContext, ReceiptSummary, ReviewBinding, ValidatedReview } from "@context-overflow/review";
 import type { AddedEvidence } from "@context-overflow/review";
 import type { CopilotPastedTextSource, ExpandedCopilotPastedTextPrompt } from "./paste-attachment.js";
+import { stripCopilotHostContext } from "./paste-attachment.js";
 import type { WriteGateEnforcement } from "./write-gate.js";
 import { preparePipelineReview } from "./pipeline-composition.js";
 
@@ -647,6 +648,7 @@ export class AutomaticPasteWorkflow {
       };
       try {
         await this.#load();
+        prompt = stripCopilotHostContext(prompt);
         if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) {
           return { kind: "pass" };
         }
@@ -787,6 +789,7 @@ export class AutomaticPasteWorkflow {
   async rescoreEditedPrompt(prompt: string): Promise<AutomaticPasteState> {
     return this.#exclusive(async () => {
       await this.#load();
+      prompt = stripCopilotHostContext(prompt);
       if (this.#state?.stage !== "awaiting-decision") {
         throw new Error("No automatic paste review is awaiting a rescore.");
       }
@@ -881,7 +884,7 @@ export class AutomaticPasteWorkflow {
     const request = AutomaticPasteContinueRequestSchema.parse(expected);
     return this.#dispatchContinuation(
       request,
-      (accepted) => request.prompt ?? accepted.prompt,
+      (accepted) => stripCopilotHostContext(request.prompt ?? accepted.prompt),
       onContinue,
     );
   }

@@ -342,7 +342,9 @@ test("packaged extension registration drives all three fixtures through a fake h
       const opened = await driver.command({ kind: "prompt", prompt });
       assert.equal(opened.ok, true, opened.error);
       assert.equal((opened.result as { suppressOutput?: boolean } | undefined)?.suppressOutput, true);
-      assert.doesNotMatch(JSON.stringify(opened.result), /Go ahead with original prompt|Use edited prompt and rescore|Go ahead with edited prompt/);
+      assert.equal((opened.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt, "");
+      assert.equal((opened.result as { additionalContext?: string } | undefined)?.additionalContext, undefined);
+      assert.doesNotMatch(JSON.stringify(opened.result), /CONTEXT OVERFLOW|system_reminder|Go ahead with original prompt|Use edited prompt and rescore|Go ahead with edited prompt/);
       assert.ok(opened.opened?.result.url);
       const location = new URL(opened.opened.result.url);
       const token = location.hash.slice(1);

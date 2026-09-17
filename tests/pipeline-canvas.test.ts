@@ -261,4 +261,12 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
   terminalInputElement.value = "FAIL: terminal evidence";
   elements.get("insert-terminal")?.handlers.get("click")?.({ type: "click" });
   assert.match(prompt.value, /\[Terminal output\]\nFAIL: terminal evidence/);
+  vm.runInContext(`render(${JSON.stringify({
+    ...state,
+    summary: {
+      ...state.summary,
+      suggestedPrompt: "Evidence\n\n<canvas-context>\n- closed terminal\n</canvas-context>",
+    },
+  })});`, sandbox);
+  assert.equal(prompt.value, "Evidence");
 });

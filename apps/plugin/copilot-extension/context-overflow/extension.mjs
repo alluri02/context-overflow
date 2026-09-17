@@ -204,8 +204,7 @@ void joinSession({
                 automaticGateActive = true;
                 openAutomaticReview();
                 return {
-                    modifiedPrompt: result.modifiedPrompt,
-                    additionalContext: result.additionalContext,
+                    modifiedPrompt: "",
                     suppressOutput: true,
                 };
             } catch (error) {

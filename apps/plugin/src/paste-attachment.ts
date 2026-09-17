@@ -26,6 +26,10 @@ export interface CopilotPastedTextOptions {
   readonly copilotHome?: string;
 }
 
+export function stripCopilotHostContext(prompt: string): string {
+  return prompt.replace(HOST_CONTEXT_BLOCK, "").trim();
+}
+
 function pathKey(path: string): string {
   const normalized = resolve(path);
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
