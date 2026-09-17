@@ -23,7 +23,7 @@ function fixture(content = "FAIL first\nError: first\n"): OptimizationCompositio
   const artifact = intake.sources[0]!.artifact;
   const envelope = createPipelineClassificationEnvelope(BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label: "ci_failure",
     confidence: 0.9,
     decisionType: "score",

@@ -32,7 +32,7 @@ import { passThroughVerify } from "./stages/verify.js";
 import { scoreWithLegacySufficiency } from "./legacy-score.js";
 
 export const BINARY_PIPELINE_POLICY = PipelinePolicyIdentitySchema.parse({
-  classifierVersion: "binary-workflow-rules-v1",
+  classifierVersion: "binary-workflow-rules-v2",
   analysisVersion: "analysis-v1",
   reductionPolicy: { id: "reversible", version: "v1" },
   protectionVersion: "passthrough-v1",

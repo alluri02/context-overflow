@@ -50,7 +50,7 @@ test("the plugin composition root publishes one durable binary pipeline review",
   assert.equal(result.binding.schemaVersion, 2);
   const assessment = await getPipelineAssessment(store, result.binding.pipeline.assessment.handle);
   assert.equal(assessment.digest, result.binding.pipeline.assessment.digest);
-  assert.equal(assessment.body.classificationEnvelope?.binary.classifierVersion, "binary-workflow-rules-v1");
+  assert.equal(assessment.body.classificationEnvelope?.binary.classifierVersion, "binary-workflow-rules-v2");
   assert.equal(assessment.body.protection.status, "not-implemented");
   assert.equal(assessment.body.verification.decision, "not-evaluated");
   assert.equal(assessment.body.legacyScore.method, "evidence-sufficiency-v1");

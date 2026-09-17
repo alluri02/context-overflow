@@ -27,10 +27,10 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
       classification: {
         label: "ci_failure" as const,
         routing: "ci-failure" as const,
-        classifierVersion: "binary-workflow-rules-v1" as const,
+        classifierVersion: "binary-workflow-rules-v2" as const,
       },
       policy: {
-        classifierVersion: "binary-workflow-rules-v1",
+        classifierVersion: "binary-workflow-rules-v2",
         analysisVersion: "analysis-v1",
         reductionPolicyVersion: "v1",
       },
@@ -52,13 +52,13 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
     classification: {
       label: "ci_failure" as const,
       routing: "ci-failure" as const,
-      classifierVersion: "binary-workflow-rules-v1" as const,
+      classifierVersion: "binary-workflow-rules-v2" as const,
       confidence: 0.9,
       ambiguous: false,
       reason: "The task and source evidence identify a CI failure.",
     },
     policy: {
-      classifierVersion: "binary-workflow-rules-v1",
+      classifierVersion: "binary-workflow-rules-v2",
       analysisVersion: "analysis-v1",
       reductionPolicyVersion: "v1",
     },
@@ -137,7 +137,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
       taskHash: null,
       classification: "ci_failure" as const,
       routing: "ci-failure" as const,
-      classifierVersion: "binary-workflow-rules-v1" as const,
+      classifierVersion: "binary-workflow-rules-v2" as const,
       policyVersion: "v1",
       reviewGeneration: generation,
       reviewRevision: 3,

@@ -51,7 +51,7 @@ function intake(sources: ReturnType<typeof source>[], request: string | null = "
 function envelope(input?: IntakeOutput): PipelineClassificationEnvelope {
   return createPipelineClassificationEnvelope(BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label: "ci_failure",
     confidence: 0.9,
     decisionType: "score",

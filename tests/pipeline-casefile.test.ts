@@ -45,7 +45,7 @@ test("pipeline case files export, import, replay and diff without recomputation"
   assert.equal(file.schemaVersion, 2);
   assert.equal(file.method, "case-file-v2");
   assert.ok(file.pipeline);
-  assert.equal(file.pipeline.classification.classifierVersion, "binary-workflow-rules-v1");
+  assert.equal(file.pipeline.classification.classifierVersion, "binary-workflow-rules-v2");
   assert.equal(file.pipeline.classificationEnvelope.routing.kind, file.pipeline.classification.routing);
   assert.equal(file.pipeline.protection.status, "not-implemented");
   assert.equal(file.pipeline.verification.decision, "not-evaluated");
@@ -55,7 +55,7 @@ test("pipeline case files export, import, replay and diff without recomputation"
   assert.deepEqual(CaseFileSchema.parse(file), file);
   assert.deepEqual(readCaseFile(Buffer.from(JSON.stringify(file), "utf8")), file);
   assert.ok(verifyCaseFile(file).checks.every((check) => check.passed));
-  assert.match(caseFileReplayPrompt(file), /binary-workflow-rules-v1/);
+  assert.match(caseFileReplayPrompt(file), /binary-workflow-rules-v2/);
   assert.match(caseFileReplayPrompt(file), /not-implemented/);
   assert.equal(diffCaseFiles(file, file).pipelineChanged, false);
 

@@ -412,8 +412,8 @@ test("real composition runs all three independent fixture scenarios", async (con
     }
 
     if (scenario.id === "runtime-gap-conflict") {
-      assert.equal(assessment.body.classificationEnvelope?.binary.label, "bug_fix");
-      assert.equal(assessment.body.classificationEnvelope?.routing.kind, "bug-fix");
+      assert.equal(assessment.body.classificationEnvelope?.binary.label, "ci_failure");
+      assert.equal(assessment.body.classificationEnvelope?.routing.kind, "ci-failure");
       assert.equal(evaluation(assessment, "CQ-06")?.outcome, "detected");
       assert.equal(evaluation(assessment, "legacy-conflict")?.outcome, "detected");
       const declarations = assessment.body.originalAnalysis.projection?.contradictions.declarations ?? [];

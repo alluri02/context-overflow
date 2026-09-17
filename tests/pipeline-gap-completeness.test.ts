@@ -21,7 +21,7 @@ function makeInput(content: string, id = "log") {
   const artifact = intake.sources[0]!.artifact;
   const classification = createPipelineClassificationEnvelope(BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
-    classifierVersion: "binary-workflow-rules-v1",
+    classifierVersion: "binary-workflow-rules-v2",
     label: "ci_failure",
     confidence: 0.9,
     decisionType: "score",

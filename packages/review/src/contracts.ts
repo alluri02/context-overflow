@@ -43,7 +43,7 @@ const LegacyPipelineClassificationIdentitySchema = z.strictObject({
 const BinaryPipelineClassificationIdentitySchema = z.strictObject({
   label: z.enum(["ci_failure", "bug_fix"]),
   routing: z.enum(["ci-failure", "bug-fix"]),
-  classifierVersion: z.literal("binary-workflow-rules-v1"),
+  classifierVersion: z.literal("binary-workflow-rules-v2"),
 }).superRefine((classification, context) => {
   const expected = classification.label === "ci_failure" ? "ci-failure" : "bug-fix";
   if (classification.routing !== expected) {
