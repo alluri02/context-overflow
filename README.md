@@ -105,7 +105,7 @@ never pasted.
 
 ### Autopilot: when you cannot stop to fetch it
 
-An agent running unattended cannot go and find the missing file. So `--autopilot`
+An agent running unattended cannot go and find the missing evidence. So `--autopilot`
 sends it anyway — and prepends the warning **to the prompt itself**, so it reaches
 the model rather than scrolling past a human:
 
