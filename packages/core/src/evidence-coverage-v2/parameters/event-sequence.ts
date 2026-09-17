@@ -1,30 +1,6 @@
-import { evaluateVerifiedParameter } from "./logic.js";
+import { aggregateFailureCoverage, evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
-import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
-
-export function deriveEventSequenceFact(context: EvidenceCoverageV2PipelineParameterContext) {
-  const failures = context.optimization.originalAnalysis.projection?.diagnostics.sources
-    .flatMap(({ failures: values }) => values) ?? [];
-  const diagnosticSources = context.optimization.originalAnalysis.projection?.diagnostics.sources ?? [];
-  const allEvidenceIds = context.evidenceIds();
-  const cq03 = context.evaluation("CQ-03");
-  const cq07 = context.evaluation("CQ-07");
-  const legacyConflict = context.evaluation("legacy-conflict");
-  return {
-    orderedEventCount: failures.length,
-    complete: failures.length > 0
-      && diagnosticSources.every(({ complete }) => complete)
-      && cq03?.outcome === "not-detected",
-    criticalGap: failures.length === 0 || cq03?.outcome === "detected",
-    conflict: cq07?.outcome === "detected"
-      || legacyConflict?.outcome === "detected",
-    provenanceIds: [
-      ...context.provenanceIdsForEvidence(allEvidenceIds),
-      ...(context.runRevision === undefined ? [] : [context.runRevision.id]),
-    ].slice(0, 16),
-  };
-}
 
 export const eventSequenceParameter = Object.freeze({
   id: "event_sequence",
@@ -36,9 +12,7 @@ export const eventSequenceParameter = Object.freeze({
   },
   evaluate: ({ assessment }) => {
     const fact = assessment.facts.eventSequence;
-    const status = fact.conflict ? "conflicting"
-      : fact.criticalGap || fact.orderedEventCount === 0 ? "absent"
-        : fact.complete ? "satisfied" : "partial";
+    const status = aggregateFailureCoverage(fact.failures);
     return evaluateVerifiedParameter(assessment, {
       id: "event_sequence",
       status,

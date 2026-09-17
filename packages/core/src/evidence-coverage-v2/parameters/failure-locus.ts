@@ -1,30 +1,6 @@
-import { evaluateVerifiedParameter } from "./logic.js";
+import { aggregateFailureCoverage, evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
-import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
-
-const FAILURE_LOCUS_CATEGORIES = [
-  "stack-frame",
-  "path",
-  "line-number",
-  "failing-test",
-] as const;
-
-export function deriveFailureLocusFact(context: EvidenceCoverageV2PipelineParameterContext) {
-  const evidenceIds = context.evidenceIds(FAILURE_LOCUS_CATEGORIES);
-  const failures = context.optimization.originalAnalysis.projection?.diagnostics.sources
-    .flatMap(({ failures: values }) => values) ?? [];
-  const locations = [
-    ...failures.flatMap(({ frames }) => frames),
-    ...context.evidenceDescriptions(FAILURE_LOCUS_CATEGORIES),
-  ];
-  return {
-    locations: [...new Set(locations)].slice(0, 32),
-    unique: failures.length === 1 && evidenceIds.length > 0,
-    conflict: false,
-    provenanceIds: context.provenanceIdsForEvidence(evidenceIds).slice(0, 16),
-  };
-}
 
 export const failureLocusParameter = Object.freeze({
   id: "failure_locus",
@@ -36,18 +12,16 @@ export const failureLocusParameter = Object.freeze({
   },
   evaluate: ({ assessment }) => {
     const fact = assessment.facts.failureLocus;
-    const status = fact.conflict ? "conflicting"
-      : fact.locations.length === 0 ? "absent"
-        : fact.unique ? "satisfied" : "partial";
+    const status = aggregateFailureCoverage(fact.failures);
     return evaluateVerifiedParameter(assessment, {
       id: "failure_locus",
       status,
       provenanceIds: fact.provenanceIds,
       requiredSupport: [["visible-evidence", "verified-retrieval"]],
       finding: status === "satisfied"
-        ? `The failure locus is uniquely identified as ${fact.locations[0]}.`
+        ? `A bounded failure locus is identified for all ${fact.failures.length} material failure(s).`
         : status === "partial"
-          ? "Failure-locus evidence exists, but it does not identify one bounded location."
+          ? "A bounded failure locus is identified for only part of the combined material failure set."
           : status === "conflicting"
             ? "Verified evidence identifies conflicting failure locations."
             : "The failed workflow, job, step, command, test, component, or code area is not identified.",

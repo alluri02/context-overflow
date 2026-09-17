@@ -41,6 +41,7 @@ export type { ProtectStageResult } from "./stages/protect.js";
 export type { VerifyStageResult } from "./stages/verify.js";
 export { passThroughProtect, protectEvidence } from "./stages/protect.js";
 export { passThroughVerify, verifyEvidenceIntegrity } from "./stages/verify.js";
+export * from "./evidence-coverage-v2/index.js";
 export { scoreWithLegacySufficiency } from "./legacy-score.js";
 export {
   BINARY_PIPELINE_POLICY,

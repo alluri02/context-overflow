@@ -1,19 +1,6 @@
-import { evaluateVerifiedParameter, provenanceOfKind } from "./logic.js";
+import { evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
-import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
-
-export function deriveRunRelevanceFact(context: EvidenceCoverageV2PipelineParameterContext) {
-  const runIds = context.optimization.originalAnalysis.projection?.contradictions.declarations
-    .flatMap(({ runId }) => runId === null ? [] : [runId]) ?? [];
-  return {
-    targetRunIdentified: runIds.length > 0 || context.runRevision !== undefined,
-    occurrenceMatchesTargetRun: context.runRevision !== undefined
-      && context.runRevision.compatibility !== "incompatible",
-    conflict: context.runRevision?.compatibility === "incompatible",
-    provenanceIds: context.runRevision === undefined ? [] : [context.runRevision.id],
-  };
-}
 
 export const runRelevanceParameter = Object.freeze({
   id: "run_relevance",
@@ -25,21 +12,21 @@ export const runRelevanceParameter = Object.freeze({
   },
   evaluate: ({ assessment }) => {
     const fact = assessment.facts.runRelevance;
-    const revisions = provenanceOfKind(assessment, fact.provenanceIds, "run-revision");
-    const revisionIdentified = revisions.some(({ failingRevision }) => failingRevision !== null);
-    const incompatible = revisions.some(({ compatibility }) => compatibility === "incompatible");
-    const status = fact.conflict || incompatible ? "conflicting"
-      : !fact.targetRunIdentified || !fact.occurrenceMatchesTargetRun ? "absent"
-        : revisionIdentified ? "satisfied" : "partial";
+    const revisionIdentified = fact.runIdentity?.sha !== null
+      || fact.runIdentity?.ref !== null;
+    const status = fact.revisionStatus === "incompatible" ? "conflicting"
+      : fact.failureSetBound && revisionIdentified
+        && fact.revisionStatus === "compatible" ? "satisfied"
+        : fact.failureSetBound || fact.runIdentity !== null ? "partial" : "absent";
     return evaluateVerifiedParameter(assessment, {
       id: "run_relevance",
       status,
       provenanceIds: fact.provenanceIds,
-      requiredSupport: [["run-revision"]],
+      requiredSupport: [["visible-evidence", "verified-retrieval", "run-revision"]],
       finding: status === "satisfied"
-        ? "Verified run and revision identity ties the evidence to the target failure occurrence."
+        ? "Verified run and revision identity ties the combined failure set to the target occurrence."
         : status === "partial"
-          ? "The target run is identified, but its relevant revision is not fully identified."
+          ? "The failure occurrence is bounded, but its run or revision identity is incomplete."
           : status === "conflicting"
             ? "Verified run or revision identity conflicts with the target investigation."
             : "The evidence cannot be tied to the target failure occurrence.",

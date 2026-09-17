@@ -1,4 +1,5 @@
 import type {
+  EvidenceCoverageV2FailureCoverageRecord,
   EvidenceCoverageV2ParameterAssessment,
   EvidenceCoverageV2ParameterId,
   EvidenceCoverageV2Provenance,
@@ -73,4 +74,19 @@ export function evaluateVerifiedParameter(
 
 export function usable(status: EvidenceCoverageV2Status): boolean {
   return status === "satisfied" || status === "partial";
+}
+
+export function aggregateFailureCoverage(
+  records: readonly EvidenceCoverageV2FailureCoverageRecord[],
+): Exclude<EvidenceCoverageV2Status, "not-applicable"> {
+  if (records.some(({ status }) => status === "conflicting")) {
+    return "conflicting";
+  }
+  if (records.length === 0 || records.every(({ status }) => status === "absent")) {
+    return "absent";
+  }
+  if (records.every(({ status }) => status === "satisfied")) {
+    return "satisfied";
+  }
+  return "partial";
 }

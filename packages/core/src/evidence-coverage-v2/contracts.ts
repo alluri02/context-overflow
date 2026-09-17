@@ -105,6 +105,54 @@ const ProvenanceIdsSchema = z.array(ProvenanceIdSchema)
 const DescriptionsSchema = z.array(EvidenceCoverageV2DescriptionSchema)
   .max(EVIDENCE_COVERAGE_V2_LIMITS.maxDescriptionsPerFact);
 
+export const EvidenceCoverageV2FailureCoverageRecordSchema = z.strictObject({
+  failureId: z.string().regex(/^failure(?::[A-Za-z0-9][A-Za-z0-9._-]*)?:\d+$/),
+  sourceId: IdentifierSchema,
+  status: z.enum(["satisfied", "partial", "absent", "conflicting"]),
+  evidenceIds: z.array(EvidenceIdSchema)
+    .max(64)
+    .refine((ids) => new Set(ids).size === ids.length, "Failure evidence IDs must be unique."),
+  reasonCodes: z.array(IdentifierSchema)
+    .max(16)
+    .refine((ids) => new Set(ids).size === ids.length, "Failure reason codes must be unique."),
+});
+export type EvidenceCoverageV2FailureCoverageRecord =
+  z.infer<typeof EvidenceCoverageV2FailureCoverageRecordSchema>;
+
+const FailureCoverageRecordsSchema = z.array(EvidenceCoverageV2FailureCoverageRecordSchema)
+  .max(256)
+  .refine(
+    (records) => new Set(records.map(({ failureId }) => failureId)).size === records.length,
+    "Failure coverage records must identify unique failures.",
+  );
+
+export const EvidenceCoverageV2EvidenceSetBindingSchema = z.strictObject({
+  totalOccurrenceCount: z.number().int().nonnegative().max(65_536),
+  evaluatedOccurrenceCount: z.number().int().nonnegative().max(65_536),
+  digest: HashSchema,
+  exemplarEvidenceIds: z.array(EvidenceIdSchema)
+    .max(EVIDENCE_COVERAGE_V2_LIMITS.maxCitedOccurrences)
+    .refine((ids) => new Set(ids).size === ids.length, "Exemplar evidence IDs must be unique."),
+  truncated: z.boolean(),
+}).superRefine((binding, context) => {
+  if (binding.evaluatedOccurrenceCount > binding.totalOccurrenceCount) {
+    context.addIssue({
+      code: "custom",
+      path: ["evaluatedOccurrenceCount"],
+      message: "Evaluated evidence occurrences cannot exceed the bound evidence set.",
+    });
+  }
+  if (!binding.truncated && binding.evaluatedOccurrenceCount !== binding.totalOccurrenceCount) {
+    context.addIssue({
+      code: "custom",
+      path: ["truncated"],
+      message: "A complete evidence-set evaluation must account for every occurrence.",
+    });
+  }
+});
+export type EvidenceCoverageV2EvidenceSetBinding =
+  z.infer<typeof EvidenceCoverageV2EvidenceSetBindingSchema>;
+
 export const EvidenceCoverageV2RequestProvenanceSchema = z.strictObject({
   id: ProvenanceIdSchema,
   kind: z.literal("request-classification"),
@@ -129,7 +177,15 @@ export const EvidenceCoverageV2RetrievedEvidenceProvenanceSchema = z.strictObjec
 export const EvidenceCoverageV2RunRevisionProvenanceSchema = z.strictObject({
   id: ProvenanceIdSchema,
   kind: z.literal("run-revision"),
-  runId: EvidenceCoverageV2DescriptionSchema,
+  provider: IdentifierSchema,
+  repository: EvidenceCoverageV2DescriptionSchema.nullable(),
+  ref: EvidenceCoverageV2DescriptionSchema.nullable(),
+  sha: EvidenceCoverageV2DescriptionSchema.nullable(),
+  workflow: EvidenceCoverageV2DescriptionSchema.nullable(),
+  runId: EvidenceCoverageV2DescriptionSchema.nullable(),
+  attempt: EvidenceCoverageV2DescriptionSchema.nullable(),
+  job: EvidenceCoverageV2DescriptionSchema.nullable(),
+  capturedAt: EvidenceCoverageV2DescriptionSchema.nullable(),
   failingRevision: EvidenceCoverageV2DescriptionSchema.nullable(),
   sourceRevision: EvidenceCoverageV2DescriptionSchema.nullable(),
   compatibility: EvidenceCoverageV2SourceRevisionStatusSchema,
@@ -222,22 +278,19 @@ const TaskIntentFactSchema = z.strictObject({
 });
 
 const ObservedFailureFactSchema = z.strictObject({
-  completeSignal: z.boolean(),
-  conflict: z.boolean(),
+  failures: FailureCoverageRecordsSchema,
   provenanceIds: ProvenanceIdsSchema,
 });
 
 const FailureLocusFactSchema = z.strictObject({
+  failures: FailureCoverageRecordsSchema,
   locations: DescriptionsSchema,
-  unique: z.boolean(),
-  conflict: z.boolean(),
   provenanceIds: ProvenanceIdsSchema,
 });
 
 const CausalChainFactSchema = z.strictObject({
+  failures: FailureCoverageRecordsSchema,
   supportedLinkCount: z.number().int().min(0).max(1_024),
-  complete: z.boolean(),
-  conflict: z.boolean(),
   provenanceIds: ProvenanceIdsSchema,
 });
 
@@ -252,36 +305,46 @@ const EvidenceConsistencyFactSchema = z.strictObject({
   conflicts: z.array(z.strictObject({
     description: EvidenceCoverageV2DescriptionSchema,
     critical: z.boolean(),
-    resolved: z.boolean(),
+    state: z.enum(["confirmed", "possible", "resolved"]),
   })).max(EVIDENCE_COVERAGE_V2_LIMITS.maxDescriptionsPerFact),
   provenanceIds: ProvenanceIdsSchema,
 });
 
+const RunIdentityFactSchema = z.strictObject({
+  provider: IdentifierSchema,
+  repository: EvidenceCoverageV2DescriptionSchema.nullable(),
+  ref: EvidenceCoverageV2DescriptionSchema.nullable(),
+  sha: EvidenceCoverageV2DescriptionSchema.nullable(),
+  workflow: EvidenceCoverageV2DescriptionSchema.nullable(),
+  runId: EvidenceCoverageV2DescriptionSchema.nullable(),
+  attempt: EvidenceCoverageV2DescriptionSchema.nullable(),
+  job: EvidenceCoverageV2DescriptionSchema.nullable(),
+  capturedAt: EvidenceCoverageV2DescriptionSchema.nullable(),
+}).nullable();
+
 const RunRelevanceFactSchema = z.strictObject({
-  targetRunIdentified: z.boolean(),
-  occurrenceMatchesTargetRun: z.boolean(),
-  conflict: z.boolean(),
+  runIdentity: RunIdentityFactSchema,
+  failureSetBound: z.boolean(),
+  revisionStatus: EvidenceCoverageV2SourceRevisionStatusSchema,
   provenanceIds: ProvenanceIdsSchema,
 });
 
 const EventSequenceFactSchema = z.strictObject({
+  failures: FailureCoverageRecordsSchema,
   orderedEventCount: z.number().int().min(0).max(1_000_000),
-  complete: z.boolean(),
-  criticalGap: z.boolean(),
-  conflict: z.boolean(),
   provenanceIds: ProvenanceIdsSchema,
 });
 
 const PrimaryFailurePointFactSchema = z.strictObject({
+  failures: FailureCoverageRecordsSchema,
   derivedEvidenceIds: z.array(EvidenceIdSchema)
     .max(EVIDENCE_COVERAGE_V2_LIMITS.maxCitationsPerParameter)
     .refine((ids) => new Set(ids).size === ids.length, "Derived evidence IDs must be unique."),
-  conflict: z.boolean(),
   provenanceIds: ProvenanceIdsSchema,
 });
 
 const DependencyContextFactSchema = z.strictObject({
-  conflict: z.boolean(),
+  availability: EvidenceCoverageV2DependencyAvailabilitySchema.nullable(),
   provenanceIds: ProvenanceIdsSchema,
 });
 
@@ -320,6 +383,7 @@ export const NormalizedEvidenceCoverageV2AssessmentSchema = z.strictObject({
   workflow: EvidenceCoverageV2WorkflowSchema,
   identity: EvidenceCoverageV2IdentitySchema,
   integrity: EvidenceCoverageV2IntegritySchema,
+  evidenceSet: EvidenceCoverageV2EvidenceSetBindingSchema,
   provenance: z.array(EvidenceCoverageV2ProvenanceSchema)
     .max(EVIDENCE_COVERAGE_V2_LIMITS.maxProvenance)
     .refine((items) => new Set(items.map(({ id }) => id)).size === items.length,
@@ -444,6 +508,7 @@ export type EvidenceCoverageV2BindingOccurrence =
 
 export interface EvidenceCoverageV2BindingContext {
   readonly identity: EvidenceCoverageV2Identity;
+  readonly evidenceSet: EvidenceCoverageV2EvidenceSetBinding;
   readonly request: z.infer<typeof EvidenceCoverageV2RequestProvenanceSchema>;
   readonly evidenceOccurrences: readonly EvidenceCoverageV2BindingOccurrence[];
 }

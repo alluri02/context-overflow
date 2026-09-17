@@ -1,31 +1,6 @@
 import { evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
-import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
-
-export function deriveEvidenceConsistencyFact(
-  context: EvidenceCoverageV2PipelineParameterContext,
-) {
-  const allEvidenceIds = context.evidenceIds();
-  return {
-    conflicts: [
-      ...(allEvidenceIds.length === 0 ? [{
-        description: "Evidence consistency cannot be verified without protected diagnostic evidence.",
-        critical: false,
-        resolved: false,
-      }] : []),
-      ...context.optimization.conflictFindings.map((finding) => ({
-        description: finding.suggestedNextEvidence[0] ?? finding.findingId,
-        critical: finding.evidenceCoverage === "present",
-        resolved: false,
-      })),
-    ].slice(0, 32),
-    provenanceIds: [
-      ...context.provenanceIdsForEvidence(allEvidenceIds),
-      ...(context.runRevision === undefined ? [] : [context.runRevision.id]),
-    ].slice(0, 16),
-  };
-}
 
 export const evidenceConsistencyParameter = Object.freeze({
   id: "evidence_consistency",
@@ -37,8 +12,10 @@ export const evidenceConsistencyParameter = Object.freeze({
   },
   evaluate: ({ assessment }) => {
     const fact = assessment.facts.evidenceConsistency;
-    const unresolved = fact.conflicts.filter(({ resolved }) => !resolved);
-    const status = unresolved.length > 0 ? "conflicting" : "satisfied";
+    const confirmed = fact.conflicts.filter(({ state }) => state === "confirmed");
+    const possible = fact.conflicts.filter(({ state }) => state === "possible");
+    const status = confirmed.length > 0 ? "conflicting"
+      : possible.length > 0 ? "partial" : "satisfied";
     return evaluateVerifiedParameter(assessment, {
       id: "evidence_consistency",
       status,
@@ -47,8 +24,10 @@ export const evidenceConsistencyParameter = Object.freeze({
       finding: status === "satisfied"
         ? fact.conflicts.length === 0
           ? "No contradictory verified evidence is recorded."
-          : `${fact.conflicts.length} verified conflict(s) are explicitly resolved.`
-        : `${unresolved.length} verified conflict(s) remain unresolved.`,
+          : `${fact.conflicts.length} evidence difference(s) are explicitly resolved.`
+        : status === "partial"
+          ? `${possible.length} possible conflict(s) could not be compared within the authorized scope.`
+          : `${confirmed.length} confirmed conflict(s) remain unresolved.`,
       nextAction: status === "satisfied" ? null
         : "Identify the relevant run and revision, then resolve or explicitly separate the contradictory evidence.",
     });

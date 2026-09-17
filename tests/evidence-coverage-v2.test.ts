@@ -36,6 +36,13 @@ const identity = {
 function context(workflow: EvidenceCoverageV2Workflow): EvidenceCoverageV2BindingContext {
   return {
     identity,
+    evidenceSet: {
+      totalOccurrenceCount: 1,
+      evaluatedOccurrenceCount: 1,
+      digest: `sha256:${"7".repeat(64)}`,
+      exemplarEvidenceIds: ["evidence:source:0:5:error-message"],
+      truncated: false,
+    },
     request: {
       id: "request-classification",
       kind: "request-classification",
@@ -180,7 +187,9 @@ test("positive parameter outcomes cannot score without allowed verified provenan
 
 test("gate outcomes and parameter statuses derive from the same facts", () => {
   const input = structuredClone(assessment("ci-failure"));
-  input.facts.observedFailure.completeSignal = false;
+  input.facts.observedFailure.failures[0]!.status = "absent";
+  input.facts.observedFailure.failures[0]!.evidenceIds = [];
+  input.facts.observedFailure.failures[0]!.reasonCodes = ["failure-signal-unavailable"];
   input.facts.observedFailure.provenanceIds = [];
   const report = decideEvidenceCoverageV2(input);
   const observed = report.parameters.find(({ id }) => id === "observed_failure");
@@ -197,6 +206,8 @@ test("unknown or unverifiable bug-fix source revision blocks with zero primary p
     const source = input.provenance.find((item) => item.kind === "authorized-source-resolution");
     assert.ok(source && source.kind === "authorized-source-resolution");
     source.revisionStatus = revisionStatus;
+    input.facts.primaryFailurePoint.failures[0]!.status = "absent";
+    input.facts.primaryFailurePoint.failures[0]!.reasonCodes = ["source-resolution-unverified"];
     const report = decideEvidenceCoverageV2(input);
     const primary = report.parameters.find(({ id }) => id === "primary_failure_point_resolution");
     assert.equal(primary?.status, "absent");
@@ -221,6 +232,7 @@ test("partial and noncritical dependency resolution lowers coverage and caps ver
     dependency.resolvedDependencies = ["one"];
     dependency.missingNoncriticalDependencies =
       availability === "noncritical-missing" ? ["two"] : [];
+    input.facts.dependencyContext.availability = availability;
     const report = decideEvidenceCoverageV2(input);
     const result = report.parameters.find(({ id }) => id === "dependency_context_coverage");
     assert.equal(result?.status, "partial");
@@ -239,6 +251,7 @@ test("partial and noncritical dependency resolution lowers coverage and caps ver
   dependency.resolvedDependencies = [];
   dependency.missingNoncriticalDependencies = [];
   dependency.missingCriticalDependencies = ["critical dependency"];
+  critical.facts.dependencyContext.availability = "critical-missing";
   const blocked = decideEvidenceCoverageV2(critical);
   assert.equal(blocked.parameters.find(({ id }) =>
     id === "dependency_context_coverage")?.status, "absent");

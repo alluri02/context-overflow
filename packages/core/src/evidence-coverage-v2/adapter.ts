@@ -3,6 +3,7 @@ import type {
   EvidenceCoverageV2Provenance,
   NormalizedEvidenceCoverageV2Assessment,
 } from "./contracts.js";
+import { isDeepStrictEqual } from "node:util";
 import {
   NormalizedEvidenceCoverageV2AssessmentSchema,
 } from "./contracts.js";
@@ -175,6 +176,12 @@ export function normalizeEvidenceCoverageV2Assessment(
     throw new EvidenceCoverageV2AdapterError(
       "identity-mismatch",
       "The optimizer facts do not identify the exact current case, prepared package, payload, and preparation epoch.",
+    );
+  }
+  if (!isDeepStrictEqual(parsed.data.evidenceSet, context.evidenceSet)) {
+    throw new EvidenceCoverageV2AdapterError(
+      "identity-mismatch",
+      "The optimizer facts do not bind the exact evidence set that was evaluated.",
     );
   }
   validateProvenance(parsed.data, context);

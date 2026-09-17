@@ -122,7 +122,7 @@ export const BUG_FIX_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Object.
     label: "Critical conflicts",
     evaluate: ({ assessment }: EvidenceCoverageV2GateContext) =>
       assessment.facts.evidenceConsistency.conflicts
-      .some(({ critical, resolved }) => critical && !resolved) ? failedGate(
+      .some(({ critical, state }) => critical && state === "confirmed") ? failedGate(
         "critical-conflicts-resolved",
         "Critical conflicts",
         "A critical evidence conflict remains unresolved.",

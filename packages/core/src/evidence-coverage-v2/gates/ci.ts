@@ -65,7 +65,7 @@ export const CI_FAILURE_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Obje
     label: "Critical conflicts",
     evaluate: ({ assessment }: EvidenceCoverageV2GateContext) =>
       assessment.facts.evidenceConsistency.conflicts
-      .some(({ critical, resolved }) => critical && !resolved) ? failedGate(
+      .some(({ critical, state }) => critical && state === "confirmed") ? failedGate(
         "critical-conflicts-resolved",
         "Critical conflicts",
         "A critical conflict makes the proposed diagnosis ambiguous.",

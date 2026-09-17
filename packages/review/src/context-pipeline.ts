@@ -48,7 +48,7 @@ import type {
   VerifierPort,
   WorkflowClassifierPort,
 } from "./pipeline-ports.js";
-import { calculatePipelineEvidenceCoverageV2 } from "./pipeline-evidence-coverage-v2.js";
+import { calculatePipelineEvidenceCoverageV2 } from "./evidence-coverage-v2/index.js";
 
 export type ContextPipelineAssessment = PipelineAssessment;
 
@@ -245,15 +245,14 @@ export async function runContextPipeline(
   assertSamePayload(protection, verification.input, "Verify");
   throwIfCancelled(cancellation);
 
-  const evidenceCoverageV2 = calculatePipelineEvidenceCoverageV2({
+  const evidenceCoverageV2 = await calculatePipelineEvidenceCoverageV2({
     intake: input.classificationInput.intake,
     envelope,
     optimization,
-    protection,
     verification,
-    currentReview,
     ...(input.evidenceCoverageIdentity === undefined
       ? {} : { identity: input.evidenceCoverageIdentity }),
+    signal: cancellation.signal,
   });
   throwIfCancelled(cancellation);
 

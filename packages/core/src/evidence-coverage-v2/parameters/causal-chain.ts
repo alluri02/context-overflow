@@ -1,29 +1,6 @@
-import { evaluateVerifiedParameter } from "./logic.js";
+import { aggregateFailureCoverage, evaluateVerifiedParameter } from "./logic.js";
 import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
-import type { EvidenceCoverageV2PipelineParameterContext } from "./pipeline.js";
-
-const CAUSAL_EVIDENCE_CATEGORIES = [
-  "exception-type",
-  "stack-frame",
-  "error-message",
-] as const;
-
-export function deriveCausalChainFact(context: EvidenceCoverageV2PipelineParameterContext) {
-  const failures = context.optimization.originalAnalysis.projection?.diagnostics.sources
-    .flatMap(({ failures: values }) => values) ?? [];
-  const evidenceIds = context.evidenceIds(CAUSAL_EVIDENCE_CATEGORIES);
-  return {
-    supportedLinkCount: failures.reduce(
-      (sum, failure) => sum + failure.nestedCauses.length,
-      0,
-    ),
-    complete: failures.length > 0
-      && failures.every((failure) => failure.nestedCauses.length > 0),
-    conflict: false,
-    provenanceIds: context.provenanceIdsForEvidence(evidenceIds).slice(0, 16),
-  };
-}
 
 export const causalChainParameter = Object.freeze({
   id: "causal_chain",
@@ -35,9 +12,7 @@ export const causalChainParameter = Object.freeze({
   },
   evaluate: ({ assessment }) => {
     const fact = assessment.facts.causalChain;
-    const status = fact.conflict ? "conflicting"
-      : fact.supportedLinkCount === 0 ? "absent"
-        : fact.complete ? "satisfied" : "partial";
+    const status = aggregateFailureCoverage(fact.failures);
     return evaluateVerifiedParameter(assessment, {
       id: "causal_chain",
       status,
