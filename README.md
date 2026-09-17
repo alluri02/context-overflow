@@ -199,16 +199,24 @@ quality and reduction fields come from the pipeline's canonical
 `ContextAssessment`; the dashboard does not score the context again. It is
 read-only and makes no model or remote analytics calls.
 
-To use the team's real metadata instead:
+Enable automatic-paste production capture once:
 
 ```powershell
-npm run --silent cli -- dashboard --audit-root 'C:\ContextOverflowLocal\telemetry'
+npm run --silent cli -- telemetry setup
+```
+
+Restart the host, exercise an automatic paste review, then open the real local
+recordings:
+
+```powershell
+npm run dashboard
 ```
 
 Real-root launches default to interactive recordings and never fall back to
 sample data. The selected root must contain
 `sessions\<auditSessionId>.session\session.json` and per-producer JSONL streams
-under its `events` directory. Production plugin capture remains separate work.
+under its `events` directory. Use `dashboard --demo` explicitly for mock data or
+`dashboard --audit-root <absolute-directory>` to inspect another root.
 
 ## Score a log in 30 seconds
 

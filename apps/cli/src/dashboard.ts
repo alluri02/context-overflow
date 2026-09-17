@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { AuditError, AuditModeSchema, aggregateAudit, readAuditDirectory } from "@context-overflow/observability";
 import { startAuditDashboard } from "@context-overflow/dashboard";
+import { resolveAutomaticPasteTelemetryConfig } from "@context-overflow/plugin";
 
 export function bundledAuditDirectory(): string {
   const directory = dirname(fileURLToPath(import.meta.url));
@@ -24,12 +25,22 @@ export async function dashboardCommand(args: string[]): Promise<void> {
       throw new AuditError("invalid-query", `Provide --${name} only once.`);
     }
   }
-  if ((values.demo === true) === (values["audit-root"] !== undefined)) {
-    throw new AuditError("invalid-query", "Select exactly one source: --demo for manufactured fixtures, or --audit-root <absolute local directory> for your team's files.");
+  if (values.demo === true && values["audit-root"] !== undefined) {
+    throw new AuditError("invalid-query", "Use either --demo or --audit-root, not both.");
   }
-  const root = values.demo === true ? bundledAuditDirectory() : values["audit-root"];
+  const configured = values.demo === true || values["audit-root"] !== undefined
+    ? null
+    : await resolveAutomaticPasteTelemetryConfig();
+  if (values.demo !== true && values["audit-root"] === undefined && configured === null) {
+    throw new AuditError(
+      "invalid-query",
+      "Local telemetry is not enabled. Run context-overflow telemetry setup, use --demo, or provide --audit-root.",
+    );
+  }
+  const source = values.demo === true ? "demo" : values["audit-root"] === undefined ? "configured" : "explicit";
+  const root = values.demo === true ? bundledAuditDirectory() : values["audit-root"] ?? configured?.auditRoot;
   if (root === undefined || !isAbsolute(root)) throw new AuditError("unsafe-audit-path", "--audit-root must be an absolute local path.");
-  const selected = AuditModeSchema.safeParse(values.mode ?? (values.demo === true ? "simulated-test" : "interactive"));
+  const selected = AuditModeSchema.safeParse(values.mode ?? (source === "demo" ? "simulated-test" : "interactive"));
   if (!selected.success) throw new AuditError("invalid-query", "Select interactive, simulated-test, offline-eval, or live-eval mode.");
   if (values.json === true) {
     if (values.port !== undefined) throw new AuditError("invalid-query", "--json produces a report, not a listening server; omit --port.");
@@ -41,7 +52,9 @@ export async function dashboardCommand(args: string[]): Promise<void> {
   const dashboard = await startAuditDashboard({ auditRoot: root, port, defaultMode: selected.data });
   process.stdout.write([
     `Local dashboard: ${dashboard.url}`,
-    values.demo === true ? "SIMULATED DATA: manufactured session files, not live plugin measurements." : "Reading the explicitly selected audit root; no demo fallback.",
+    source === "demo" ? "SIMULATED DATA: manufactured session files, not live plugin measurements."
+      : source === "configured" ? "Reading the configured local telemetry root; no demo fallback."
+        : "Reading the explicitly selected audit root; no demo fallback.",
     "Read-only, loopback-only, no models or uploads. The capability URL grants access to private metadata.",
     "Press Ctrl+C to stop.",
     "",

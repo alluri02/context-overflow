@@ -26,6 +26,12 @@ const HELP = `Context Overflow - the evidence layer for coding agents
 Know whether the answer is even in the context before you trust it.
 
 Usage:
+  context-overflow telemetry setup [--audit-root <absolute directory>]
+    [--host copilot|agency-copilot] [--json]
+  context-overflow telemetry status [--json]
+  context-overflow telemetry disable [--json]
+  context-overflow dashboard [--port <0-65535>]
+    [--mode interactive|simulated-test|offline-eval|live-eval] [--json]
   context-overflow dashboard --demo [--port <0-65535>] [--json]
   context-overflow dashboard --audit-root <absolute directory> [--port <0-65535>]
     [--mode interactive|simulated-test|offline-eval|live-eval] [--json]
@@ -71,9 +77,15 @@ missing rather than infer it.
 
 dashboard reads versioned session audit files and combines canonical ContextAssessment
 classification, confidence, token reduction, CQ signals and evidence gaps with observed
-offer, decision, gate and submission events. --demo selects explicitly manufactured
-fixtures. --audit-root never falls back to demo data. The local dashboard is read-only,
-has no approval endpoints, and makes no model or remote analytics calls.
+offer, decision, gate and submission events. With no source flag it reads the enabled
+user-local telemetry configuration. --demo selects explicitly manufactured fixtures;
+--audit-root selects another directory. Neither real-data path falls back to demo data.
+The local dashboard is read-only, has no approval endpoints, and makes no model or
+remote analytics calls.
+
+telemetry setup creates a private user-local configuration and audit directory for
+automatic-paste production capture. The extension loads it on startup. status reads
+the current configuration; disable stops future capture after the host restarts.
 
 Evidence sufficiency is the headline result of prep, review and the plugin. It is adeterministic percentage of the evidence classes a task requires, with an explicit list of
 files the failure names but the context does not contain. It is not a probability, a
@@ -185,6 +197,11 @@ async function main(args: string[]): Promise<void> {
     await dashboardCommand(args.slice(1));
     return;
   }
+  if (args[0] === "telemetry") {
+    const { telemetryCommand } = await import("./telemetry.js");
+    await telemetryCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "eval") {
     const { evaluationCommand } = await import("./evaluation.js");
     await evaluationCommand(args.slice(1));
@@ -224,7 +241,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ask, ingest, extract, prep, retrieve, review, preview, dashboard, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ask, ingest, extract, prep, retrieve, review, preview, telemetry, dashboard, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),

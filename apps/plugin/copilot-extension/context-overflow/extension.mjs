@@ -31,15 +31,19 @@ async function automaticWorkflow() {
             const base = activeSession.workspacePath
                 ? resolve(activeSession.workspacePath, "files", "context-overflow-paste", sessionDirectory)
                 : resolve(tmpdir(), "context-overflow-paste", sessionDirectory);
-            const auditRoot = process.env.CONTEXT_OVERFLOW_AUDIT_ROOT;
-            return (await runtime()).createAutomaticPasteWorkflow(base, {
-                ...(auditRoot ? {
+            const extensionRuntime = await runtime();
+            let telemetry = null;
+            try {
+                telemetry = await extensionRuntime.resolveAutomaticPasteTelemetryConfig();
+            } catch {
+                void session.log("Context Overflow telemetry: [invalid-telemetry-config]", { level: "error" });
+            }
+            return extensionRuntime.createAutomaticPasteWorkflow(base, {
+                ...(telemetry ? {
                     telemetry: {
-                        auditRoot,
+                        auditRoot: telemetry.auditRoot,
                         appVersion: "0.3.0",
-                        host: process.env.CONTEXT_OVERFLOW_AUDIT_HOST === "agency-copilot"
-                            ? "agency-copilot"
-                            : "copilot",
+                        host: telemetry.host,
                         onError: (code) => {
                             void session.log(`Context Overflow telemetry: [${code}]`, { level: "error" });
                         },

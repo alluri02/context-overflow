@@ -2,6 +2,7 @@ import { addEvidenceReview, inspectReceipt } from "@context-overflow/review";
 import { startPreview } from "@context-overflow/preview";
 import { loadConfig } from "./config.js";
 import { openConfiguredStore } from "./store.js";
+export { resolveAutomaticPasteTelemetryConfig } from "./telemetry-config.js";
 
 export { sufficiencyLabel } from "./sufficiency-label.js";
 export {

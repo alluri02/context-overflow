@@ -150,7 +150,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.match(extension, /context-overflow-review/);
   assert.match(extension, /context-overflow-paste-review/);
   assert.match(extension, /expandCopilotPastedTextPrompt/);
-  assert.match(extension, /CONTEXT_OVERFLOW_AUDIT_ROOT/);
+  assert.match(extension, /resolveAutomaticPasteTelemetryConfig/);
   assert.match(extension, /void joinSession\(/);
   assert.doesNotMatch(extension, /await joinSession\(/);
   assert.doesNotMatch(extension, /\bgateActive\b/);

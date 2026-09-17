@@ -76,30 +76,50 @@ current terminal environment:
 [Environment]::SetEnvironmentVariable('CONTEXT_OVERFLOW_CONFIG', 'C:\work\context-config.json', 'User')
 ```
 
-To enable the local production audit trail for automatic paste reviews, set a
-separate owner-controlled directory:
+Enable the local production audit trail once with the packaged CLI:
 
 ```powershell
-[Environment]::SetEnvironmentVariable(
-  'CONTEXT_OVERFLOW_AUDIT_ROOT',
-  'C:\ContextOverflowLocal\telemetry',
-  'User'
-)
+node .\dist\context-overflow\runtime\cli.mjs telemetry setup
 ```
 
-Restart the host after changing the variable. The extension then writes
-append-only `.session` metadata under that root. It records the pipeline's
-bounded `ContextAssessment` metrics projection together with offer, decision,
-gate, and prepared-context submission events. It does not store source text,
-prompts, responses, assessment prose, suggested-evidence text, or source paths.
-Recording is optional and failures never weaken or block the plugin's existing
-review and permission behavior.
+The command creates:
+
+```text
+%LOCALAPPDATA%\ContextOverflow\telemetry.json
+%LOCALAPPDATA%\ContextOverflow\telemetry\
+```
+
+For Agency Copilot:
+
+```powershell
+node .\dist\context-overflow\runtime\cli.mjs telemetry setup --host agency-copilot
+```
+
+Use `--audit-root <absolute-directory>` to select another private local root.
+Restart the host after setup. The extension loads the configuration
+automatically and writes append-only `.session` metadata. It records the
+pipeline's bounded `ContextAssessment` metrics projection together with offer,
+decision, gate, and prepared-context submission events. It does not store
+source text, prompts, responses, assessment prose, suggested-evidence text, or
+source paths. Recording is optional and failures never weaken or block the
+plugin's existing review and permission behavior.
+
+Inspect or disable the setting with:
+
+```powershell
+node .\dist\context-overflow\runtime\cli.mjs telemetry status
+node .\dist\context-overflow\runtime\cli.mjs telemetry disable
+```
 
 Inspect the resulting records in another terminal:
 
 ```powershell
-npm run --silent cli -- dashboard --audit-root 'C:\ContextOverflowLocal\telemetry'
+npm run dashboard
 ```
+
+The dashboard reads the enabled user-local telemetry configuration by default.
+Use `dashboard --demo` for mock data or `dashboard --audit-root
+<absolute-directory>` to inspect another root.
 
 The current production writer covers the automatic-paste extension flow.
 Configured MCP review and isolated handoff are not yet recorded and therefore
