@@ -1,5 +1,5 @@
-import { ciFacts, failedGate, isUsable, statusFor } from "./logic.js";
-import { evaluateEvidenceCoverageStatus, scoreEvidenceCoverageParameter } from "./status.js";
+import { evaluateVerifiedParameter } from "./logic.js";
+import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
 
 export const eventSequenceParameter = Object.freeze({
@@ -10,20 +10,26 @@ export const eventSequenceParameter = Object.freeze({
     "ci-failure": { weight: 10, applicability: "required" },
     "bug-fix": { weight: 7, applicability: "required" },
   },
-  mandatoryGates: {
-    "ci-failure": [{
-      id: "failure-sequence-reconstructable",
-      evaluate: (assessment) => ciFacts(assessment).failureSequenceReconstructable
-        && isUsable(statusFor(assessment, "event_sequence"))
-        ? null
-        : failedGate(
-          "failure-sequence-reconstructable",
-          "Failure sequence",
-          "The failure sequence cannot be reconstructed sufficiently.",
-          "Supply source ordering, run/job identifiers, step boundaries, trace IDs, timestamps, or causal markers needed to reconstruct the failure.",
-        ),
-    }],
+  evaluate: ({ assessment }) => {
+    const fact = assessment.facts.eventSequence;
+    const status = fact.conflict ? "conflicting"
+      : fact.criticalGap || fact.orderedEventCount === 0 ? "absent"
+        : fact.complete ? "satisfied" : "partial";
+    return evaluateVerifiedParameter(assessment, {
+      id: "event_sequence",
+      status,
+      provenanceIds: fact.provenanceIds,
+      requiredSupport: [["visible-evidence", "verified-retrieval", "run-revision"]],
+      finding: status === "satisfied"
+        ? `The failure sequence is reconstructed from ${fact.orderedEventCount} ordered event(s).`
+        : status === "partial"
+          ? `${fact.orderedEventCount} ordered event(s) are available, but the sequence is incomplete.`
+          : status === "conflicting"
+            ? "Verified ordering or causal markers conflict."
+            : "The failure sequence cannot be reconstructed sufficiently.",
+      nextAction: status === "satisfied" ? null
+        : "Supply source ordering, run/job identifiers, step boundaries, trace IDs, timestamps, or causal markers.",
+    });
   },
-  evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
   score: scoreEvidenceCoverageParameter,
 } satisfies EvidenceCoverageV2ParameterStrategy);

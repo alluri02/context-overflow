@@ -1,5 +1,8 @@
-import { bugFixFacts, failedGate, isUsable, statusFor } from "./logic.js";
-import { evaluateEvidenceCoverageStatus, scoreEvidenceCoverageParameter } from "./status.js";
+import {
+  evaluateVerifiedParameter,
+  provenanceOfKind,
+} from "./logic.js";
+import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
 
 export const primaryFailurePointResolutionParameter = Object.freeze({
@@ -9,52 +12,51 @@ export const primaryFailurePointResolutionParameter = Object.freeze({
   profiles: {
     "bug-fix": { weight: 18, applicability: "required" },
   },
-  mandatoryGates: {
-    "bug-fix": [
-      {
-        id: "primary-failure-point-derived",
-        evaluate: (assessment) => bugFixFacts(assessment).primaryFailurePointDerived
-          && isUsable(statusFor(assessment, "primary_failure_point_resolution"))
-          ? null
-          : failedGate(
-            "primary-failure-point-derived",
-            "Primary failure point",
-            "A primary failure point cannot be derived from the supplied diagnostic evidence.",
-            "Supply diagnostics that identify or support a file, symbol, component, or configuration change point.",
-          ),
-      },
-      {
-        id: "primary-failure-point-resolved",
-        evaluate: (assessment) => bugFixFacts(assessment).primaryFailurePointResolution === "unique-readable"
-          && isUsable(statusFor(assessment, "primary_failure_point_resolution"))
-          ? null
-          : failedGate(
-            "primary-failure-point-resolved",
-            "Primary failure-point resolution",
-            "The derived failure point does not resolve uniquely to readable source within the authorized scope.",
-            "Resolve ambiguity and provide authorized read access to the exact source or configuration artifact.",
-          ),
-      },
-      {
-        id: "source-revision-compatible",
-        evaluate: (assessment) => bugFixFacts(assessment).sourceRevision !== "incompatible" ? null : failedGate(
-          "source-revision-compatible",
-          "Source revision compatibility",
-          "The resolved source belongs to an incompatible revision.",
-          "Checkout or supply source that matches the failing run's relevant revision.",
-        ),
-      },
-      {
-        id: "relevant-source-inspectable",
-        evaluate: (assessment) => bugFixFacts(assessment).relevantSourceInspectable ? null : failedGate(
-          "relevant-source-inspectable",
-          "Relevant source inspection",
-          "The relevant symbol or source section cannot be inspected.",
-          "Provide authorized access to the exact relevant symbol or source section.",
-        ),
-      },
-    ],
+  evaluate: ({ assessment }) => {
+    if (assessment.facts.workflow !== "bug-fix") {
+      throw new Error("Primary failure-point resolution requires bug-fix verified facts.");
+    }
+    const fact = assessment.facts.primaryFailurePoint;
+    const occurrences = fact.provenanceIds.flatMap((id) => {
+      const visible = provenanceOfKind(assessment, [id], "visible-evidence");
+      const retrieved = provenanceOfKind(assessment, [id], "verified-retrieval");
+      return [...visible, ...retrieved];
+    });
+    const source = provenanceOfKind(assessment, fact.provenanceIds, "authorized-source-resolution");
+    const citedEvidence = new Set(occurrences.map(({ occurrence }) => occurrence.evidenceId));
+    if (fact.derivedEvidenceIds.some((id) => !citedEvidence.has(id))
+      || source.some(({ diagnosticEvidenceIds }) =>
+        fact.derivedEvidenceIds.some((id) => !diagnosticEvidenceIds.includes(id)))) {
+      throw new Error("Primary failure-point facts contradict their cited diagnostic provenance.");
+    }
+    const resolution = source.length === 1 ? source[0] : undefined;
+    const status = fact.conflict
+      || resolution?.revisionStatus === "incompatible" ? "conflicting"
+      : fact.derivedEvidenceIds.length === 0 || resolution === undefined
+        || resolution.candidateCount !== 1 || !resolution.readable || !resolution.inspectable
+        || resolution.revisionStatus === "unknown" || resolution.revisionStatus === "unverifiable"
+        ? "absent"
+        : resolution.resolutionComplete ? "satisfied" : "partial";
+    return evaluateVerifiedParameter(assessment, {
+      id: "primary_failure_point_resolution",
+      status,
+      provenanceIds: fact.provenanceIds,
+      requiredSupport: [
+        ["visible-evidence", "verified-retrieval"],
+        ["authorized-source-resolution"],
+      ],
+      finding: status === "satisfied"
+        ? `The diagnostic evidence resolves uniquely to readable source at ${resolution?.sourcePath}.`
+        : status === "partial"
+          ? "The primary failure point resolves uniquely, but part of the bounded source resolution is incomplete."
+          : status === "conflicting"
+            ? "The derived failure point or its source revision conflicts with verified facts."
+            : resolution?.revisionStatus === "unknown" || resolution?.revisionStatus === "unverifiable"
+              ? "The bug-fix source revision is unknown or unverifiable."
+              : "The primary failure point is absent, ambiguous, unresolved, unreadable, or uninspectable.",
+      nextAction: status === "satisfied" ? null
+        : "Resolve the diagnostic change point uniquely within authorized scope and verify readable source at the failing revision.",
+    });
   },
-  evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
   score: scoreEvidenceCoverageParameter,
 } satisfies EvidenceCoverageV2ParameterStrategy);

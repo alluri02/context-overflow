@@ -1,7 +1,9 @@
 import type {
+  EvidenceCoverageV2ParameterResult,
   EvidenceCoverageV2Workflow,
   NormalizedEvidenceCoverageV2Assessment,
 } from "./contracts.js";
+import { BUG_FIX_GATES, CI_FAILURE_GATES } from "./gates/index.js";
 import {
   EVIDENCE_COVERAGE_V2_PARAMETERS,
   causalChainParameter,
@@ -15,10 +17,7 @@ import {
   runRelevanceParameter,
   taskIntentParameter,
 } from "./parameters/index.js";
-import type {
-  EvidenceCoverageV2MandatoryGate,
-  EvidenceCoverageV2ParameterStrategy,
-} from "./parameters/types.js";
+import type { EvidenceCoverageV2ParameterStrategy } from "./parameters/types.js";
 import { EvidenceCoverageV2Registry } from "./registry.js";
 import type { EvidenceCoverageV2ProfileDefinition } from "./registry.js";
 
@@ -31,13 +30,6 @@ function profileParameter(
     throw new Error(`Parameter "${strategy.id}" is not configured for profile "${workflow}".`);
   }
   return Object.freeze({ id: strategy.id, ...configuration });
-}
-
-function gatesForProfile(
-  strategies: readonly EvidenceCoverageV2ParameterStrategy[],
-  workflow: EvidenceCoverageV2Workflow,
-): readonly EvidenceCoverageV2MandatoryGate[] {
-  return Object.freeze(strategies.flatMap((strategy) => strategy.mandatoryGates[workflow] ?? []));
 }
 
 const CI_PARAMETER_STRATEGIES = Object.freeze([
@@ -64,13 +56,13 @@ const BUG_FIX_PARAMETER_STRATEGIES = Object.freeze([
   dependencyContextCoverageParameter,
 ]);
 
-function assessmentStatus(
-  assessment: NormalizedEvidenceCoverageV2Assessment,
-  id: "primary_failure_point_resolution" | "dependency_context_coverage",
+function parameterStatus(
+  parameters: ReadonlyMap<string, EvidenceCoverageV2ParameterResult>,
+  id: string,
 ) {
-  const parameter = assessment.parameters.find((candidate) => candidate.id === id);
+  const parameter = parameters.get(id);
   if (parameter === undefined) {
-    throw new Error(`Bug-fix assessment is missing "${id}".`);
+    throw new Error(`Bug-fix verdict policy is missing "${id}".`);
   }
   return parameter.status;
 }
@@ -79,30 +71,25 @@ export const CI_FAILURE_PROFILE = Object.freeze({
   id: "ci-failure",
   parameters: CI_PARAMETER_STRATEGIES.map((strategy) => profileParameter(strategy, "ci-failure")),
   thresholds: { sufficient: 80, partial: 60 },
-  mandatoryGates: gatesForProfile(CI_PARAMETER_STRATEGIES, "ci-failure"),
+  mandatoryGates: CI_FAILURE_GATES,
 } satisfies EvidenceCoverageV2ProfileDefinition);
 
 export const BUG_FIX_PROFILE = Object.freeze({
   id: "bug-fix",
   parameters: BUG_FIX_PARAMETER_STRATEGIES.map((strategy) => profileParameter(strategy, "bug-fix")),
   thresholds: { sufficient: 85, partial: 65 },
-  mandatoryGates: gatesForProfile(BUG_FIX_PARAMETER_STRATEGIES, "bug-fix"),
-  capVerdict: (assessment, verdict) => {
-    if (assessment.workflow !== "bug-fix" || assessment.gateFacts.workflow !== "bug-fix") {
-      throw new Error("Bug-fix verdict policy requires a bug-fix assessment.");
-    }
-    const primary = assessmentStatus(assessment, "primary_failure_point_resolution");
+  mandatoryGates: BUG_FIX_GATES,
+  capVerdict: (
+    _assessment: NormalizedEvidenceCoverageV2Assessment,
+    parameters: ReadonlyMap<string, EvidenceCoverageV2ParameterResult>,
+    verdict: "insufficient" | "partial" | "sufficient",
+  ) => {
+    const primary = parameterStatus(parameters, "primary_failure_point_resolution");
     if (primary === "absent" || primary === "conflicting") {
       return "insufficient";
     }
-    const dependency = assessmentStatus(assessment, "dependency_context_coverage");
-    if (verdict === "sufficient" && (
-      primary === "partial"
-      || dependency !== "satisfied"
-      || assessment.gateFacts.sourceRevision === "unknown"
-      || assessment.gateFacts.dependencyAvailability === "partial"
-      || assessment.gateFacts.dependencyAvailability === "noncritical-missing"
-    )) {
+    const dependency = parameterStatus(parameters, "dependency_context_coverage");
+    if (verdict === "sufficient" && (primary === "partial" || dependency !== "satisfied")) {
       return "partial";
     }
     return verdict;

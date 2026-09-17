@@ -1,18 +1,22 @@
 import { z } from "zod";
+import { isDeepStrictEqual } from "node:util";
+import { hashText } from "../source.js";
 import {
   EVIDENCE_COVERAGE_V2_AUTHORITY_NOTICE,
   EVIDENCE_COVERAGE_V2_LIMITS,
   EvidenceCoverageV2GateFailureSchema,
-  EvidenceCoverageV2GateFactsSchema,
   EvidenceCoverageV2IdentitySchema,
   EvidenceCoverageV2IntegritySchema,
   EvidenceCoverageV2ParameterResultSchema,
+  EvidenceCoverageV2ProvenanceSchema,
   EvidenceCoverageV2UnavailableSchema,
+  EvidenceCoverageV2VerifiedFactsSchema,
   EvidenceCoverageV2WorkflowSchema,
   NormalizedEvidenceCoverageV2AssessmentSchema,
 } from "./contracts.js";
 import type {
   EvidenceCoverageV2GateFailure,
+  EvidenceCoverageV2ParameterResult,
   NormalizedEvidenceCoverageV2Assessment,
 } from "./contracts.js";
 import { evidenceCoverageV2Registry } from "./profiles.js";
@@ -34,7 +38,11 @@ const EvidenceCoverageV2AvailableShapeSchema = z.strictObject({
   workflow: EvidenceCoverageV2WorkflowSchema,
   identity: EvidenceCoverageV2IdentitySchema,
   integrity: EvidenceCoverageV2IntegritySchema,
-  gateFacts: EvidenceCoverageV2GateFactsSchema,
+  provenance: z.array(EvidenceCoverageV2ProvenanceSchema)
+    .max(EVIDENCE_COVERAGE_V2_LIMITS.maxProvenance),
+  facts: EvidenceCoverageV2VerifiedFactsSchema,
+  assessmentDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  reportDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
   thresholds: ThresholdsSchema,
   coverage: z.number().min(0).max(100),
   verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
@@ -54,10 +62,12 @@ export type EvidenceCoverageV2Available = z.infer<typeof EvidenceCoverageV2Avail
 
 function failedGates(
   assessment: NormalizedEvidenceCoverageV2Assessment,
+  parameters: readonly EvidenceCoverageV2ParameterResult[],
   registry: EvidenceCoverageV2Registry,
 ): EvidenceCoverageV2GateFailure[] {
+  const byId = new Map(parameters.map((parameter) => [parameter.id, parameter]));
   return registry.profile(assessment.workflow).mandatoryGates
-    .map((gate) => gate.evaluate(assessment))
+    .map((gate) => gate.evaluate({ assessment, parameters: byId }))
     .filter((failure): failure is EvidenceCoverageV2GateFailure => failure !== null);
 }
 
@@ -67,7 +77,7 @@ function buildEvidenceCoverageV2Report(
 ): EvidenceCoverageV2Available {
   const profile = registry.profile(assessment.workflow);
   const score = scoreEvidenceCoverageV2(assessment, registry);
-  const gates = failedGates(assessment, registry);
+  const gates = failedGates(assessment, score.parameters, registry);
   let verdict: EvidenceCoverageV2Available["verdict"];
   if (assessment.integrity.status === "failed") {
     verdict = "invalid";
@@ -77,18 +87,25 @@ function buildEvidenceCoverageV2Report(
     const numerical = coverageMeetsThreshold(score, profile.thresholds.sufficient)
       ? "sufficient"
       : coverageMeetsThreshold(score, profile.thresholds.partial) ? "partial" : "insufficient";
-    verdict = profile.capVerdict?.(assessment, numerical) ?? numerical;
+    const parameters = new Map(score.parameters.map((parameter) => [parameter.id, parameter]));
+    verdict = profile.capVerdict?.(assessment, parameters, numerical) ?? numerical;
   }
-  const shadowAction = verdict === "sufficient" ? "proceed" : verdict === "partial" ? "caution" : "block";
-  const proposedExitCode = verdict === "invalid" ? 3 : verdict === "insufficient" ? 2 : 0;
-  return {
-    method: "evidence-coverage-v2",
-    schemaVersion: 2,
-    status: "available",
+  const shadowAction: EvidenceCoverageV2Available["shadowAction"] =
+    verdict === "sufficient" ? "proceed"
+      : verdict === "partial" ? "caution" : "block";
+  const proposedExitCode: EvidenceCoverageV2Available["proposedExitCode"] =
+    verdict === "invalid" ? 3 : verdict === "insufficient" ? 2 : 0;
+  const assessmentDigest = hashText(JSON.stringify(assessment));
+  const withoutReportDigest = {
+    method: "evidence-coverage-v2" as const,
+    schemaVersion: 2 as const,
+    status: "available" as const,
     workflow: assessment.workflow,
     identity: assessment.identity,
     integrity: assessment.integrity,
-    gateFacts: assessment.gateFacts,
+    provenance: assessment.provenance,
+    facts: assessment.facts,
+    assessmentDigest,
     thresholds: profile.thresholds,
     coverage: score.coverage,
     verdict,
@@ -100,23 +117,23 @@ function buildEvidenceCoverageV2Report(
     uncertainty: EVIDENCE_COVERAGE_V2_UNCERTAINTY,
     authority: EVIDENCE_COVERAGE_V2_AUTHORITY_NOTICE,
   };
+  return {
+    ...withoutReportDigest,
+    reportDigest: hashText(JSON.stringify(withoutReportDigest)),
+  };
 }
 
-function assessmentFromReport(report: EvidenceCoverageV2Available): NormalizedEvidenceCoverageV2Assessment {
+function assessmentFromReport(
+  report: EvidenceCoverageV2Available,
+): NormalizedEvidenceCoverageV2Assessment {
   return NormalizedEvidenceCoverageV2AssessmentSchema.parse({
-    method: "evidence-coverage-assessment-v2",
+    method: "evidence-coverage-facts-v2",
     schemaVersion: 2,
     workflow: report.workflow,
     identity: report.identity,
     integrity: report.integrity,
-    gateFacts: report.gateFacts,
-    parameters: report.parameters.map((parameter) => ({
-      id: parameter.id,
-      status: parameter.status,
-      supportingEvidenceIds: parameter.supportingEvidenceIds,
-      finding: parameter.finding,
-      nextAction: parameter.nextAction,
-    })),
+    provenance: report.provenance,
+    facts: report.facts,
   });
 }
 
@@ -124,10 +141,10 @@ export function createEvidenceCoverageV2AvailableSchema(registry: EvidenceCovera
   return EvidenceCoverageV2AvailableShapeSchema.superRefine((report, context) => {
     try {
       const expected = buildEvidenceCoverageV2Report(assessmentFromReport(report), registry);
-      if (JSON.stringify(expected) !== JSON.stringify(report)) {
+      if (!isDeepStrictEqual(expected, report)) {
         context.addIssue({
           code: "custom",
-          message: "Evidence Coverage v2 derived weights, score, gates, verdict, or action are inconsistent.",
+          message: "Evidence Coverage v2 facts, digests, weights, score, gates, verdict, or action are inconsistent.",
         });
       }
     } catch (error) {
@@ -156,15 +173,26 @@ export const EvidenceCoverageV2ProjectionSchema =
 export type EvidenceCoverageV2Projection = z.infer<typeof EvidenceCoverageV2ProjectionSchema>;
 
 export function unavailableEvidenceCoverageV2(
-  reason: z.infer<typeof EvidenceCoverageV2UnavailableSchema>["reason"] = "optimizer-assessment-not-provided",
+  reason: z.infer<typeof EvidenceCoverageV2UnavailableSchema>["reason"] =
+  "optimizer-assessment-missing",
 ): z.infer<typeof EvidenceCoverageV2UnavailableSchema> {
-  return EvidenceCoverageV2UnavailableSchema.parse({
+  return Object.freeze(EvidenceCoverageV2UnavailableSchema.parse({
     method: "evidence-coverage-v2",
     schemaVersion: 2,
     status: "unavailable",
     reason,
     authority: EVIDENCE_COVERAGE_V2_AUTHORITY_NOTICE,
-  });
+  }));
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) {
+    return value;
+  }
+  for (const child of Object.values(value)) {
+    deepFreeze(child);
+  }
+  return Object.freeze(value);
 }
 
 export function decideEvidenceCoverageV2(
@@ -175,5 +203,5 @@ export function decideEvidenceCoverageV2(
     NormalizedEvidenceCoverageV2AssessmentSchema.parse(assessment),
     registry,
   );
-  return createEvidenceCoverageV2AvailableSchema(registry).parse(report);
+  return deepFreeze(createEvidenceCoverageV2AvailableSchema(registry).parse(report));
 }

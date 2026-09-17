@@ -1,8 +1,11 @@
-import type { EvidenceCoverageV2ParameterId, EvidenceCoverageV2Workflow, NormalizedEvidenceCoverageV2Assessment } from "./contracts.js";
 import type {
-  EvidenceCoverageV2MandatoryGate,
-  EvidenceCoverageV2ParameterStrategy,
-} from "./parameters/types.js";
+  EvidenceCoverageV2ParameterId,
+  EvidenceCoverageV2ParameterResult,
+  EvidenceCoverageV2Workflow,
+  NormalizedEvidenceCoverageV2Assessment,
+} from "./contracts.js";
+import type { EvidenceCoverageV2MandatoryGate } from "./gates/index.js";
+import type { EvidenceCoverageV2ParameterStrategy } from "./parameters/types.js";
 
 export interface EvidenceCoverageV2ProfileParameter {
   readonly id: EvidenceCoverageV2ParameterId;
@@ -20,6 +23,7 @@ export interface EvidenceCoverageV2ProfileDefinition {
   readonly mandatoryGates: readonly EvidenceCoverageV2MandatoryGate[];
   capVerdict?(
     assessment: NormalizedEvidenceCoverageV2Assessment,
+    parameters: ReadonlyMap<string, EvidenceCoverageV2ParameterResult>,
     verdict: "insufficient" | "partial" | "sufficient",
   ): "insufficient" | "partial" | "sufficient";
 }
@@ -30,6 +34,47 @@ export class EvidenceCoverageV2RegistryError extends Error {
 
 function fail(message: string): never {
   throw new EvidenceCoverageV2RegistryError(message);
+}
+
+function sealedParameter(
+  definition: EvidenceCoverageV2ParameterStrategy,
+): EvidenceCoverageV2ParameterStrategy {
+  const profiles = Object.freeze(Object.fromEntries(
+    Object.entries(definition.profiles).map(([workflow, configuration]) => [
+      workflow,
+      configuration === undefined ? undefined : Object.freeze({ ...configuration }),
+    ]),
+  ));
+  return Object.freeze({
+    id: definition.id,
+    label: definition.label,
+    definition: definition.definition,
+    profiles,
+    evaluate: definition.evaluate,
+    score: definition.score,
+  });
+}
+
+function sealedGate(gate: EvidenceCoverageV2MandatoryGate): EvidenceCoverageV2MandatoryGate {
+  return Object.freeze({
+    id: gate.id,
+    label: gate.label,
+    evaluate: gate.evaluate,
+  });
+}
+
+function sealedProfile(
+  definition: EvidenceCoverageV2ProfileDefinition,
+): EvidenceCoverageV2ProfileDefinition {
+  return Object.freeze({
+    id: definition.id,
+    parameters: Object.freeze(
+      definition.parameters.map((parameter) => Object.freeze({ ...parameter })),
+    ),
+    thresholds: Object.freeze({ ...definition.thresholds }),
+    mandatoryGates: Object.freeze(definition.mandatoryGates.map(sealedGate)),
+    ...(definition.capVerdict === undefined ? {} : { capVerdict: definition.capVerdict }),
+  });
 }
 
 export class EvidenceCoverageV2Registry {
@@ -59,7 +104,7 @@ export class EvidenceCoverageV2Registry {
       || configuration.weight <= 0 || configuration.weight > 100)) {
       fail(`Evidence-coverage parameter "${definition.id}" requires valid profile weights.`);
     }
-    this.#parameters.set(definition.id, Object.freeze({ ...definition }));
+    this.#parameters.set(definition.id, sealedParameter(definition));
     return this;
   }
 
@@ -106,12 +151,12 @@ export class EvidenceCoverageV2Registry {
     if (new Set(gateIds).size !== gateIds.length) {
       fail(`Evidence-coverage profile "${definition.id}" has duplicate mandatory-gate IDs.`);
     }
-    this.#profiles.set(definition.id, Object.freeze({
-      ...definition,
-      parameters: Object.freeze(definition.parameters.map((parameter) => Object.freeze({ ...parameter }))),
-      thresholds: Object.freeze({ ...definition.thresholds }),
-      mandatoryGates: Object.freeze([...definition.mandatoryGates]),
-    }));
+    if (definition.mandatoryGates.some((gate) =>
+      gate.id.trim().length === 0 || gate.label.trim().length === 0
+      || typeof gate.evaluate !== "function")) {
+      fail(`Evidence-coverage profile "${definition.id}" has an invalid mandatory gate.`);
+    }
+    this.#profiles.set(definition.id, sealedProfile(definition));
     return this;
   }
 

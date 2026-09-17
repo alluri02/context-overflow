@@ -1,5 +1,5 @@
-import { bugFixFacts, ciFacts, failedGate, isUsable, statusFor } from "./logic.js";
-import { evaluateEvidenceCoverageStatus, scoreEvidenceCoverageParameter } from "./status.js";
+import { evaluateVerifiedParameter } from "./logic.js";
+import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
 
 export const causalChainParameter = Object.freeze({
@@ -10,35 +10,26 @@ export const causalChainParameter = Object.freeze({
     "ci-failure": { weight: 30, applicability: "required" },
     "bug-fix": { weight: 20, applicability: "required" },
   },
-  mandatoryGates: {
-    "ci-failure": [{
-      id: "requested-root-cause-supported",
-      evaluate: (assessment) => {
-        const facts = ciFacts(assessment);
-        return !facts.rootCauseRequested
-          || (facts.causalEvidenceSupportsRootCause && isUsable(statusFor(assessment, "causal_chain")))
-          ? null
-          : failedGate(
-            "requested-root-cause-supported",
-            "Requested root cause",
-            "A root cause was requested, but no causal evidence supports one.",
-            "Supply the underlying diagnostic evidence or limit the requested outcome to failure identification.",
-          );
-      },
-    }],
-    "bug-fix": [{
-      id: "causal-connection-supported",
-      evaluate: (assessment) => bugFixFacts(assessment).causalConnectionSupported
-        && isUsable(statusFor(assessment, "causal_chain"))
-        ? null
-        : failedGate(
-          "causal-connection-supported",
-          "Causal connection",
-          "The causal connection to the suspected code is unsupported.",
-          "Supply evidence connecting the final symptom to the behavior or condition in the suspected code.",
-        ),
-    }],
+  evaluate: ({ assessment }) => {
+    const fact = assessment.facts.causalChain;
+    const status = fact.conflict ? "conflicting"
+      : fact.supportedLinkCount === 0 ? "absent"
+        : fact.complete ? "satisfied" : "partial";
+    return evaluateVerifiedParameter(assessment, {
+      id: "causal_chain",
+      status,
+      provenanceIds: fact.provenanceIds,
+      requiredSupport: [["visible-evidence", "verified-retrieval"]],
+      finding: status === "satisfied"
+        ? `Verified evidence supports a complete causal chain with ${fact.supportedLinkCount} link(s).`
+        : status === "partial"
+          ? `Verified evidence supports ${fact.supportedLinkCount} causal link(s), but the chain is incomplete.`
+          : status === "conflicting"
+            ? "Verified evidence supports incompatible causal explanations."
+            : "No verified evidence connects the final symptom to an underlying cause.",
+      nextAction: status === "satisfied" ? null
+        : "Supply the diagnostic evidence connecting the final symptom to the underlying behavior or condition.",
+    });
   },
-  evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
   score: scoreEvidenceCoverageParameter,
 } satisfies EvidenceCoverageV2ParameterStrategy);

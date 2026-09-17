@@ -1,8 +1,15 @@
+import { z } from "zod";
 import type {
   EvidenceCoverageV2BindingContext,
+  EvidenceCoverageV2Provenance,
   NormalizedEvidenceCoverageV2Assessment,
 } from "./contracts.js";
 import {
+  EvidenceCoverageV2IdentitySchema,
+  EvidenceCoverageV2IntegritySchema,
+  EvidenceCoverageV2ProvenanceSchema,
+  EvidenceCoverageV2VerifiedFactsSchema,
+  EvidenceCoverageV2WorkflowSchema,
   NormalizedEvidenceCoverageV2AssessmentSchema,
 } from "./contracts.js";
 import { decideEvidenceCoverageV2 } from "./decision.js";
@@ -22,14 +29,58 @@ export interface EvidenceCoverageV2AssessmentEnvelope {
   readonly assessedIdentity?: EvidenceCoverageV2BindingContext["identity"];
 }
 
-export const canonicalEvidenceCoverageV2OptimizerAdapter: EvidenceCoverageV2OptimizerAdapter = Object.freeze({
-  name: "canonical-evidence-coverage-v2",
-  normalize: (input: unknown) => input,
+export const canonicalEvidenceCoverageV2OptimizerAdapter: EvidenceCoverageV2OptimizerAdapter =
+  Object.freeze({
+    name: "canonical-evidence-coverage-v2-facts",
+    normalize: (input: unknown) => input,
+  });
+
+const RohitEvidenceCoverageV2Schema = z.strictObject({
+  method: z.literal("rohit-evidence-coverage"),
+  schema_version: z.literal(2),
+  workflow: EvidenceCoverageV2WorkflowSchema,
+  binding: EvidenceCoverageV2IdentitySchema,
+  integrity: EvidenceCoverageV2IntegritySchema,
+  verified_provenance: z.array(EvidenceCoverageV2ProvenanceSchema),
+  verified_facts: EvidenceCoverageV2VerifiedFactsSchema,
 });
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export const rohitEvidenceCoverageV2OptimizerAdapter: EvidenceCoverageV2OptimizerAdapter =
+  Object.freeze({
+    name: "rohit-evidence-coverage-v2",
+    requiresBoundIdentity: true,
+    normalize: (input: unknown) => {
+      if (record(input) && input.method === "rohit-evidence-coverage"
+        && input.schema_version !== 2) {
+        throw new EvidenceCoverageV2AdapterError(
+          "unsupported-adapter",
+          "The Rohit optimizer assessment uses an unsupported schema version.",
+        );
+      }
+      const parsed = RohitEvidenceCoverageV2Schema.parse(input);
+      return {
+        method: "evidence-coverage-facts-v2",
+        schemaVersion: 2,
+        workflow: parsed.workflow,
+        identity: parsed.binding,
+        integrity: parsed.integrity,
+        provenance: parsed.verified_provenance,
+        facts: parsed.verified_facts,
+      };
+    },
+  });
 
 export class EvidenceCoverageV2AdapterError extends Error {
   override readonly name = "EvidenceCoverageV2AdapterError";
-  readonly code: "invalid-assessment" | "identity-mismatch" | "unknown-citation";
+  readonly code:
+    | "invalid-assessment"
+    | "identity-mismatch"
+    | "unknown-citation"
+    | "unsupported-adapter";
 
   constructor(code: EvidenceCoverageV2AdapterError["code"], message: string, options?: ErrorOptions) {
     super(message, options);
@@ -49,6 +100,82 @@ function sameIdentity(
     && left.preparationDigest === right.preparationDigest;
 }
 
+function sameOccurrence(
+  left: Extract<EvidenceCoverageV2Provenance, {
+    kind: "visible-evidence" | "verified-retrieval";
+  }>["occurrence"],
+  right: EvidenceCoverageV2BindingContext["evidenceOccurrences"][number],
+): boolean {
+  return left.evidenceId === right.evidenceId
+    && left.sourceId === right.sourceId
+    && left.category === right.category
+    && left.hash === right.hash
+    && left.range.utf16.start === right.range.utf16.start
+    && left.range.utf16.end === right.range.utf16.end
+    && left.range.utf8.start === right.range.utf8.start
+    && left.range.utf8.end === right.range.utf8.end;
+}
+
+function sameRequest(
+  left: Extract<EvidenceCoverageV2Provenance, { kind: "request-classification" }>,
+  right: EvidenceCoverageV2BindingContext["request"],
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) {
+    return value;
+  }
+  for (const child of Object.values(value)) {
+    deepFreeze(child);
+  }
+  return Object.freeze(value);
+}
+
+function validateProvenance(
+  assessment: NormalizedEvidenceCoverageV2Assessment,
+  context: EvidenceCoverageV2BindingContext,
+): void {
+  const requestFacts = assessment.provenance.filter(
+    (item): item is Extract<EvidenceCoverageV2Provenance, { kind: "request-classification" }> =>
+      item.kind === "request-classification",
+  );
+  if (requestFacts.length !== 1 || !sameRequest(requestFacts[0]!, context.request)) {
+    throw new EvidenceCoverageV2AdapterError(
+      "identity-mismatch",
+      "The optimizer request/classification provenance does not match the exact prepared request.",
+    );
+  }
+  const currentEvidence = new Map(
+    context.evidenceOccurrences.map((occurrence) => [occurrence.evidenceId, occurrence]),
+  );
+  for (const provenance of assessment.provenance) {
+    if (provenance.kind === "visible-evidence" || provenance.kind === "verified-retrieval") {
+      const current = currentEvidence.get(provenance.occurrence.evidenceId);
+      const valid = current !== undefined && sameOccurrence(provenance.occurrence, current)
+        && (provenance.kind !== "visible-evidence" || current.visible)
+        && (provenance.kind !== "verified-retrieval"
+          || provenance.retrievalHandle === current.retrievalHandle);
+      if (!valid) {
+        throw new EvidenceCoverageV2AdapterError(
+          "unknown-citation",
+          `Verified provenance "${provenance.id}" does not identify an exact current evidence occurrence.`,
+        );
+      }
+    }
+    if (provenance.kind === "authorized-source-resolution") {
+      const unknown = provenance.diagnosticEvidenceIds.find((id) => !currentEvidence.has(id));
+      if (unknown !== undefined) {
+        throw new EvidenceCoverageV2AdapterError(
+          "unknown-citation",
+          `Source resolution "${provenance.id}" cites diagnostic evidence outside the current preparation.`,
+        );
+      }
+    }
+  }
+}
+
 export function normalizeEvidenceCoverageV2Assessment(
   envelope: EvidenceCoverageV2AssessmentEnvelope,
   context: EvidenceCoverageV2BindingContext,
@@ -58,13 +185,14 @@ export function normalizeEvidenceCoverageV2Assessment(
   if (adapter.requiresBoundIdentity === true && envelope.assessedIdentity === undefined) {
     throw new EvidenceCoverageV2AdapterError(
       "identity-mismatch",
-      `Optimizer adapter "${adapter.name}" requires the identity captured when the assessment was produced.`,
+      `Optimizer adapter "${adapter.name}" requires the identity captured when the facts were produced.`,
     );
   }
-  if (envelope.assessedIdentity !== undefined && !sameIdentity(envelope.assessedIdentity, context.identity)) {
+  if (envelope.assessedIdentity !== undefined
+    && !sameIdentity(envelope.assessedIdentity, context.identity)) {
     throw new EvidenceCoverageV2AdapterError(
       "identity-mismatch",
-      "The optimizer assessment was produced for a different preparation identity.",
+      "The optimizer facts were produced for a different preparation identity.",
     );
   }
   let mapped: unknown;
@@ -76,7 +204,7 @@ export function normalizeEvidenceCoverageV2Assessment(
     }
     throw new EvidenceCoverageV2AdapterError(
       "invalid-assessment",
-      `Optimizer adapter "${adapter.name}" could not normalize its assessment.`,
+      `Optimizer adapter "${adapter.name}" could not normalize its verified facts.`,
       { cause: error },
     );
   }
@@ -84,36 +212,27 @@ export function normalizeEvidenceCoverageV2Assessment(
   if (!parsed.success) {
     throw new EvidenceCoverageV2AdapterError(
       "invalid-assessment",
-      `Optimizer adapter "${adapter.name}" returned an invalid normalized assessment.`,
+      `Optimizer adapter "${adapter.name}" returned malformed verified facts.`,
       { cause: parsed.error },
     );
   }
   if (!sameIdentity(parsed.data.identity, context.identity)) {
     throw new EvidenceCoverageV2AdapterError(
       "identity-mismatch",
-      "The optimizer assessment does not identify the exact current case, prepared package, and payload.",
+      "The optimizer facts do not identify the exact current case, prepared package, payload, and preparation epoch.",
     );
   }
-  const currentEvidence = new Set(context.evidenceIds);
-  for (const parameter of parsed.data.parameters) {
-    const unknown = parameter.supportingEvidenceIds.find((id) => !currentEvidence.has(id));
-    if (unknown !== undefined) {
-      throw new EvidenceCoverageV2AdapterError(
-        "unknown-citation",
-        `Parameter "${parameter.id}" cites evidence that does not belong to the current prepared package.`,
-      );
-    }
-  }
+  validateProvenance(parsed.data, context);
   try {
     scoreEvidenceCoverageV2(parsed.data, registry);
   } catch (error) {
     throw new EvidenceCoverageV2AdapterError(
       "invalid-assessment",
-      "The optimizer assessment does not match the selected evidence-coverage profile.",
+      "The verified facts are contradictory, ungrounded, or incompatible with the selected profile.",
       { cause: error },
     );
   }
-  return parsed.data;
+  return deepFreeze(parsed.data);
 }
 
 export function evaluateEvidenceCoverageV2(

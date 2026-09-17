@@ -1,5 +1,5 @@
-import { bugFixFacts, ciFacts, failedGate } from "./logic.js";
-import { evaluateEvidenceCoverageStatus, scoreEvidenceCoverageParameter } from "./status.js";
+import { evaluateVerifiedParameter } from "./logic.js";
+import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
 
 export const evidenceConsistencyParameter = Object.freeze({
@@ -10,26 +10,23 @@ export const evidenceConsistencyParameter = Object.freeze({
     "ci-failure": { weight: 5, applicability: "required" },
     "bug-fix": { weight: 5, applicability: "required" },
   },
-  mandatoryGates: {
-    "ci-failure": [{
-      id: "critical-conflicts-resolved",
-      evaluate: (assessment) => ciFacts(assessment).criticalConflictsResolved ? null : failedGate(
-        "critical-conflicts-resolved",
-        "Critical conflicts",
-        "A critical conflict makes the proposed diagnosis ambiguous.",
-        "Identify the relevant run/revision and resolve or explicitly separate contradictory outcomes.",
-      ),
-    }],
-    "bug-fix": [{
-      id: "critical-conflicts-resolved",
-      evaluate: (assessment) => bugFixFacts(assessment).criticalConflictsResolved ? null : failedGate(
-        "critical-conflicts-resolved",
-        "Critical conflicts",
-        "A critical evidence conflict remains unresolved.",
-        "Resolve the conflicting run, revision, outcome, source, or failure declaration before modifying code.",
-      ),
-    }],
+  evaluate: ({ assessment }) => {
+    const fact = assessment.facts.evidenceConsistency;
+    const unresolved = fact.conflicts.filter(({ resolved }) => !resolved);
+    const status = unresolved.length > 0 ? "conflicting" : "satisfied";
+    return evaluateVerifiedParameter(assessment, {
+      id: "evidence_consistency",
+      status,
+      provenanceIds: fact.provenanceIds,
+      requiredSupport: [["visible-evidence", "verified-retrieval", "run-revision"]],
+      finding: status === "satisfied"
+        ? fact.conflicts.length === 0
+          ? "No contradictory verified evidence is recorded."
+          : `${fact.conflicts.length} verified conflict(s) are explicitly resolved.`
+        : `${unresolved.length} verified conflict(s) remain unresolved.`,
+      nextAction: status === "satisfied" ? null
+        : "Identify the relevant run and revision, then resolve or explicitly separate the contradictory evidence.",
+    });
   },
-  evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
   score: scoreEvidenceCoverageParameter,
 } satisfies EvidenceCoverageV2ParameterStrategy);

@@ -1,5 +1,5 @@
-import { bugFixFacts, ciFacts, failedGate, isUsable, statusFor } from "./logic.js";
-import { evaluateEvidenceCoverageStatus, scoreEvidenceCoverageParameter } from "./status.js";
+import { evaluateVerifiedParameter } from "./logic.js";
+import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
 
 export const observedFailureParameter = Object.freeze({
@@ -10,32 +10,26 @@ export const observedFailureParameter = Object.freeze({
     "ci-failure": { weight: 20, applicability: "required" },
     "bug-fix": { weight: 10, applicability: "required" },
   },
-  mandatoryGates: {
-    "ci-failure": [{
-      id: "concrete-failure-present",
-      evaluate: (assessment) => ciFacts(assessment).concreteFailurePresent
-        && isUsable(statusFor(assessment, "observed_failure"))
-        ? null
-        : failedGate(
-          "concrete-failure-present",
-          "Concrete failure signal",
-          "No concrete failure signal is present.",
-          "Supply the exact failing test, exception, assertion, compiler error, timeout, exit code, crash, or incorrect result.",
-        ),
-    }],
-    "bug-fix": [{
-      id: "observed-failure-present",
-      evaluate: (assessment) => bugFixFacts(assessment).observedFailurePresent
-        && isUsable(statusFor(assessment, "observed_failure"))
-        ? null
-        : failedGate(
-          "observed-failure-present",
-          "Observed failure",
-          "No observed failure is present.",
-          "Supply the exact diagnostic output that records the failure.",
-        ),
-    }],
+  evaluate: ({ assessment }) => {
+    const fact = assessment.facts.observedFailure;
+    const status = fact.conflict ? "conflicting"
+      : fact.provenanceIds.length === 0 ? "absent"
+        : fact.completeSignal ? "satisfied" : "partial";
+    return evaluateVerifiedParameter(assessment, {
+      id: "observed_failure",
+      status,
+      provenanceIds: fact.provenanceIds,
+      requiredSupport: [["visible-evidence", "verified-retrieval"]],
+      finding: status === "satisfied"
+        ? "A complete concrete failure signal is verified in the available evidence."
+        : status === "partial"
+          ? "A failure signal is verified, but an important part of it is incomplete."
+          : status === "conflicting"
+            ? "Verified evidence contains conflicting failure signals."
+            : "No concrete failure signal is verified.",
+      nextAction: status === "satisfied" ? null
+        : "Supply the exact failing test, exception, assertion, compiler error, timeout, exit code, crash, or incorrect result.",
+    });
   },
-  evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
   score: scoreEvidenceCoverageParameter,
 } satisfies EvidenceCoverageV2ParameterStrategy);

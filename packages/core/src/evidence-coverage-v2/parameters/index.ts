@@ -10,8 +10,6 @@ export { primaryFailurePointResolutionParameter } from "./primary-failure-point-
 export { dependencyContextCoverageParameter } from "./dependency-context-coverage.js";
 export { evaluateEvidenceCoverageStatus, scoreEvidenceCoverageParameter } from "./status.js";
 export type {
-  EvidenceCoverageV2GateEvaluation,
-  EvidenceCoverageV2MandatoryGate,
   EvidenceCoverageV2ParameterEvaluation,
   EvidenceCoverageV2ParameterEvaluationContext,
   EvidenceCoverageV2ParameterScore,

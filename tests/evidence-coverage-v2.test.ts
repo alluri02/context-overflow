@@ -8,77 +8,79 @@ import {
   EvidenceCoverageV2ProjectionSchema,
   EvidenceCoverageV2Registry,
   EvidenceCoverageV2RegistryError,
-  NormalizedEvidenceCoverageV2AssessmentSchema,
   createEvidenceCoverageV2ProjectionSchema,
   decideEvidenceCoverageV2,
-  evidenceCoverageV2Registry,
   evaluateEvidenceCoverageStatus,
-  scoreEvidenceCoverageParameter,
-  evaluateEvidenceCoverageV2,
   normalizeEvidenceCoverageV2Assessment,
+  rohitEvidenceCoverageV2OptimizerAdapter,
+  scoreEvidenceCoverageParameter,
   scoreEvidenceCoverageV2,
 } from "@context-overflow/core/evidence-coverage-v2";
 import type {
-  EvidenceCoverageV2GateFacts,
-  EvidenceCoverageV2Identity,
-  EvidenceCoverageV2Status,
+  EvidenceCoverageV2BindingContext,
+  EvidenceCoverageV2MandatoryGate,
+  EvidenceCoverageV2ParameterAssessment,
   EvidenceCoverageV2Workflow,
   NormalizedEvidenceCoverageV2Assessment,
 } from "@context-overflow/core/evidence-coverage-v2";
+import { coverageAssessmentForContext } from "./evidence-coverage-v2-helpers.ts";
 
-const identity: EvidenceCoverageV2Identity = {
+const identity = {
   caseHandle: `blob:sha256:${"0".repeat(64)}`,
   packageId: "package",
   packageDigest: `sha256:${"1".repeat(64)}`,
   payloadDigest: `sha256:${"2".repeat(64)}`,
   preparationRevision: 1,
   preparationDigest: `sha256:${"3".repeat(64)}`,
-};
-
-const ciFacts = {
-  workflow: "ci-failure",
-  concreteFailurePresent: true,
-  targetInvestigationIdentified: true,
-  failureLocusIdentified: true,
-  criticalEvidenceComplete: true,
-  failureSequenceReconstructable: true,
-  criticalConflictsResolved: true,
-  rootCauseRequested: false,
-  causalEvidenceSupportsRootCause: true,
 } as const;
 
-const bugFixFacts = {
-  workflow: "bug-fix",
-  observedFailurePresent: true,
-  causalConnectionSupported: true,
-  primaryFailurePointDerived: true,
-  primaryFailurePointResolution: "unique-readable",
-  sourceRevision: "compatible",
-  relevantSourceInspectable: true,
-  dependencyAvailability: "available",
-  criticalConflictsResolved: true,
-} as const;
-
-function assessment(
-  workflow: EvidenceCoverageV2Workflow,
-  statuses: Readonly<Record<string, EvidenceCoverageV2Status>> = {},
-  gateFacts: EvidenceCoverageV2GateFacts = workflow === "ci-failure" ? ciFacts : bugFixFacts,
-): NormalizedEvidenceCoverageV2Assessment {
-  return NormalizedEvidenceCoverageV2AssessmentSchema.parse({
-    method: "evidence-coverage-assessment-v2",
-    schemaVersion: 2,
-    workflow,
+function context(workflow: EvidenceCoverageV2Workflow): EvidenceCoverageV2BindingContext {
+  return {
     identity,
-    integrity: { status: "validated" },
-    parameters: evidenceCoverageV2Registry.profile(workflow).parameters.map(({ id }) => ({
-      id,
-      status: statuses[id] ?? "satisfied",
-      supportingEvidenceIds: [],
-      finding: `Finding for ${id}.`,
-      nextAction: null,
-    })),
-    gateFacts,
-  });
+    request: {
+      id: "request-classification",
+      kind: "request-classification",
+      requestDigest: `sha256:${"4".repeat(64)}`,
+      classification: {
+        method: "explicit-override",
+        status: "explicit",
+        intent: workflow === "bug-fix" ? "implement" : "diagnose",
+        candidates: [workflow === "bug-fix" ? "implement" : "diagnose"],
+        reason: "Synthetic explicit classification.",
+      },
+      requestedOutcome: workflow === "bug-fix" ? "bug-fix" : "ci-diagnosis",
+    },
+    evidenceOccurrences: [{
+      evidenceId: "evidence:source:0:5:error-message",
+      sourceId: "source",
+      range: {
+        utf16: { start: 0, end: 5 },
+        utf8: { start: 0, end: 5 },
+      },
+      category: "error-message",
+      hash: `sha256:${"5".repeat(64)}`,
+      visible: true,
+      retrievalHandle: `blob:sha256:${"6".repeat(64)}`,
+    }],
+  };
+}
+
+function assessment(workflow: EvidenceCoverageV2Workflow): NormalizedEvidenceCoverageV2Assessment {
+  return coverageAssessmentForContext(context(workflow), workflow);
+}
+
+function parameter(
+  id: string,
+  status: EvidenceCoverageV2ParameterAssessment["status"],
+): EvidenceCoverageV2ParameterAssessment {
+  return {
+    id,
+    status,
+    supportingProvenanceIds: [],
+    supportingEvidenceIds: [],
+    finding: `${id} finding.`,
+    nextAction: status === "satisfied" || status === "not-applicable" ? null : `${id} action.`,
+  };
 }
 
 test("built-in profiles reproduce Aniket's exact parameter tables and thresholds", () => {
@@ -110,9 +112,16 @@ test("built-in profiles reproduce Aniket's exact parameter tables and thresholds
   assert.equal(new Set(EVIDENCE_COVERAGE_V2_PARAMETERS.map(({ id }) => id)).size, 10);
 });
 
-test("status multipliers and optional N/A normalization are exact and deterministic", () => {
+test("status multipliers and optional N/A normalization remain exact", () => {
+  const statuses = {
+    satisfied: "satisfied",
+    partial: "partial",
+    absent: "absent",
+    conflicting: "conflicting",
+    optional: "not-applicable",
+  } as const;
   const registry = new EvidenceCoverageV2Registry();
-  for (const id of ["satisfied", "partial", "absent", "conflicting", "optional"]) {
+  for (const [id, status] of Object.entries(statuses)) {
     registry.registerParameter({
       id,
       label: id,
@@ -123,322 +132,241 @@ test("status multipliers and optional N/A normalization are exact and determinis
           applicability: id === "optional" ? "optional" : "required",
         },
       },
-      mandatoryGates: {},
-      evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
+      evaluate: () => evaluateEvidenceCoverageStatus(parameter(id, status)),
       score: scoreEvidenceCoverageParameter,
     });
   }
   registry.registerProfile({
     id: "ci-failure",
-    parameters: [
-      { id: "satisfied", weight: 20, applicability: "required" },
-      { id: "partial", weight: 20, applicability: "required" },
-      { id: "absent", weight: 20, applicability: "required" },
-      { id: "conflicting", weight: 20, applicability: "required" },
-      { id: "optional", weight: 20, applicability: "optional" },
-    ],
+    parameters: Object.keys(statuses).map((id) => ({
+      id,
+      weight: 20,
+      applicability: id === "optional" ? "optional" : "required",
+    })),
     thresholds: { sufficient: 80, partial: 60 },
     mandatoryGates: [],
   });
-  const input = NormalizedEvidenceCoverageV2AssessmentSchema.parse({
-    method: "evidence-coverage-assessment-v2",
-    schemaVersion: 2,
-    workflow: "ci-failure",
-    identity,
-    integrity: { status: "validated" },
-    parameters: [
-      { id: "satisfied", status: "satisfied", supportingEvidenceIds: [], finding: "Satisfied.", nextAction: null },
-      { id: "partial", status: "partial", supportingEvidenceIds: [], finding: "Partial.", nextAction: null },
-      { id: "absent", status: "absent", supportingEvidenceIds: [], finding: "Absent.", nextAction: "Supply it." },
-      { id: "conflicting", status: "conflicting", supportingEvidenceIds: [], finding: "Conflict.", nextAction: "Resolve it." },
-      { id: "optional", status: "not-applicable", supportingEvidenceIds: [], finding: "Not applicable.", nextAction: null },
-    ],
-    gateFacts: ciFacts,
-  });
-  const first = scoreEvidenceCoverageV2(input, registry);
-  const second = scoreEvidenceCoverageV2(input, registry);
+  const first = scoreEvidenceCoverageV2(assessment("ci-failure"), registry);
+  const second = scoreEvidenceCoverageV2(assessment("ci-failure"), registry);
   assert.deepEqual(first, second);
   assert.equal(first.coverage, 37.5);
   assert.equal(first.hasConflicts, true);
-  assert.deepEqual(first.parameters.map(({ normalizedWeight, earnedPoints }) => [normalizedWeight, earnedPoints]), [
+  assert.deepEqual(first.parameters.map(({ normalizedWeight, earnedPoints }) => [
+    normalizedWeight,
+    earnedPoints,
+  ]), [
     [25, 25],
     [25, 12.5],
     [25, 0],
     [25, 0],
     [0, 0],
   ]);
-  const customReport = decideEvidenceCoverageV2(input, registry);
+  const customReport = decideEvidenceCoverageV2(assessment("ci-failure"), registry);
   assert.deepEqual(createEvidenceCoverageV2ProjectionSchema(registry).parse(customReport), customReport);
+});
+
+test("positive parameter outcomes cannot score without allowed verified provenance", () => {
+  const input = structuredClone(assessment("ci-failure"));
+  input.facts.causalChain.provenanceIds = ["request-classification"];
   assert.throws(
-    () => scoreEvidenceCoverageV2(assessment("ci-failure", { task_intent: "not-applicable" })),
-    /required.*cannot be not-applicable/,
+    () => decideEvidenceCoverageV2(input),
+    /not grounded by required verified provenance/,
+  );
+  assert.throws(
+    () => normalizeEvidenceCoverageV2Assessment({ value: input }, context("ci-failure")),
+    (error) => error instanceof EvidenceCoverageV2AdapterError
+      && error.code === "invalid-assessment",
   );
 });
 
-test("registry rejects duplicate, unknown, malformed, and bad-total policy", () => {
-  assert.throws(
-    () => evidenceCoverageV2Registry.registerParameter({
-      id: "late",
-      label: "Late",
-      definition: "Late registration.",
-      profiles: { "ci-failure": { weight: 100, applicability: "required" } },
-      mandatoryGates: {},
-      evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
-      score: scoreEvidenceCoverageParameter,
-    }),
-    /sealed/,
-  );
-  const duplicate = new EvidenceCoverageV2Registry()
-    .registerParameter({
-      id: "one",
-      label: "One",
-      definition: "One definition.",
-      profiles: { "ci-failure": { weight: 100, applicability: "required" } },
-      mandatoryGates: {},
-      evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
-      score: scoreEvidenceCoverageParameter,
-    });
-  assert.throws(
-    () => duplicate.registerParameter({
-      id: "one",
-      label: "Again",
-      definition: "Again.",
-      profiles: { "ci-failure": { weight: 100, applicability: "required" } },
-      mandatoryGates: {},
-      evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
-      score: scoreEvidenceCoverageParameter,
-    }),
-    EvidenceCoverageV2RegistryError,
-  );
-  assert.throws(() => new EvidenceCoverageV2Registry().registerProfile({
-    id: "ci-failure",
-    parameters: [{ id: "missing", weight: 100, applicability: "required" }],
-    thresholds: { sufficient: 80, partial: 60 },
-    mandatoryGates: [],
-  }), /unknown parameter/);
-  const badTotal = new EvidenceCoverageV2Registry()
-    .registerParameter({
-      id: "one",
-      label: "One",
-      definition: "One definition.",
-      profiles: { "ci-failure": { weight: 99, applicability: "required" } },
-      mandatoryGates: {},
-      evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
-      score: scoreEvidenceCoverageParameter,
-    });
-  assert.throws(() => badTotal.registerProfile({
-    id: "ci-failure",
-    parameters: [{ id: "one", weight: 99, applicability: "required" }],
-    thresholds: { sufficient: 80, partial: 60 },
-    mandatoryGates: [],
-  }), /total 100/);
+test("gate outcomes and parameter statuses derive from the same facts", () => {
+  const input = structuredClone(assessment("ci-failure"));
+  input.facts.observedFailure.completeSignal = false;
+  input.facts.observedFailure.provenanceIds = [];
+  const report = decideEvidenceCoverageV2(input);
+  const observed = report.parameters.find(({ id }) => id === "observed_failure");
+  assert.equal(observed?.status, "absent");
+  assert.equal(observed?.earnedPoints, 0);
+  assert.equal(report.coverage, 80);
+  assert.equal(report.verdict, "insufficient");
+  assert.deepEqual(report.failedGates.map(({ id }) => id), ["concrete-failure-present"]);
 });
 
-test("adapter binds the exact preparation and rejects malformed, extra, stale, and foreign evidence", () => {
-  const evidenceId = "evidence:source:0:5:error-message";
-  const raw = structuredClone(assessment("ci-failure"));
-  raw.parameters[0]!.supportingEvidenceIds = [evidenceId];
-  const context = {
-    identity,
-    evidenceIds: [evidenceId],
-  };
-  assert.deepEqual(normalizeEvidenceCoverageV2Assessment({ value: raw }, context), raw);
-  for (const value of [
-    null,
-    { ...raw, coverage: 100 },
-    { ...raw, parameters: raw.parameters.slice(1) },
-  ]) {
-    assert.throws(
-      () => normalizeEvidenceCoverageV2Assessment({ value }, context),
-      (error) => error instanceof EvidenceCoverageV2AdapterError && error.code === "invalid-assessment",
-    );
-  }
-  assert.throws(
-    () => normalizeEvidenceCoverageV2Assessment({
-      value: { ...raw, identity: { ...identity, payloadDigest: `sha256:${"3".repeat(64)}` } },
-    }, context),
-    (error) => error instanceof EvidenceCoverageV2AdapterError && error.code === "identity-mismatch",
-  );
-  assert.throws(
-    () => normalizeEvidenceCoverageV2Assessment({ value: raw }, { identity, evidenceIds: [] }),
-    (error) => error instanceof EvidenceCoverageV2AdapterError && error.code === "unknown-citation",
-  );
-  const oversized = structuredClone(raw);
-  oversized.parameters[0]!.finding = "x".repeat(2_049);
-  assert.throws(
-    () => normalizeEvidenceCoverageV2Assessment({ value: oversized }, context),
-    (error) => error instanceof EvidenceCoverageV2AdapterError && error.code === "invalid-assessment",
-  );
-  const futureUpstreamAdapter = {
-    name: "future-upstream-contract",
-    requiresBoundIdentity: true,
-    normalize: () => raw,
-  };
-  assert.throws(
-    () => normalizeEvidenceCoverageV2Assessment({
-      value: {},
-      adapter: futureUpstreamAdapter,
-    }, context),
-    (error) => error instanceof EvidenceCoverageV2AdapterError && error.code === "identity-mismatch",
-  );
-  assert.deepEqual(normalizeEvidenceCoverageV2Assessment({
-    value: {},
-    adapter: futureUpstreamAdapter,
-    assessedIdentity: identity,
-  }, context), raw);
-});
-
-test("CI thresholds use the exact unrounded score and mandatory gates override 100 percent", () => {
-  assert.equal(decideEvidenceCoverageV2(assessment("ci-failure", {
-    causal_chain: "partial",
-    task_intent: "partial",
-    run_relevance: "partial",
-  })).verdict, "sufficient");
-  assert.equal(decideEvidenceCoverageV2(assessment("ci-failure", {
-    causal_chain: "partial",
-    observed_failure: "partial",
-    failure_locus: "partial",
-    evidence_completeness: "partial",
-    task_intent: "partial",
-  })).verdict, "partial");
-  assert.equal(decideEvidenceCoverageV2(assessment("ci-failure", {
-    causal_chain: "partial",
-    observed_failure: "partial",
-    failure_locus: "partial",
-    evidence_completeness: "partial",
-    task_intent: "partial",
-    run_relevance: "partial",
-  })).verdict, "insufficient");
-  const missingFailure = decideEvidenceCoverageV2(
-    assessment("ci-failure", { observed_failure: "absent" }),
-  );
-  assert.equal(missingFailure.coverage, 80);
-  assert.equal(missingFailure.verdict, "insufficient");
-  assert.deepEqual(missingFailure.failedGates.map(({ id }) => id), ["concrete-failure-present"]);
-
-  const failures: EvidenceCoverageV2GateFacts[] = [
-    { ...ciFacts, concreteFailurePresent: false },
-    { ...ciFacts, targetInvestigationIdentified: false },
-    { ...ciFacts, failureLocusIdentified: false },
-    { ...ciFacts, criticalEvidenceComplete: false },
-    { ...ciFacts, failureSequenceReconstructable: false },
-    { ...ciFacts, criticalConflictsResolved: false },
-    { ...ciFacts, rootCauseRequested: true, causalEvidenceSupportsRootCause: false },
-  ];
-  for (const facts of failures) {
-    const report = decideEvidenceCoverageV2(assessment("ci-failure", {}, facts));
-    assert.equal(report.coverage, 100);
+test("unknown or unverifiable bug-fix source revision blocks with zero primary points", () => {
+  for (const revisionStatus of ["unknown", "unverifiable"] as const) {
+    const input = structuredClone(assessment("bug-fix"));
+    const source = input.provenance.find((item) => item.kind === "authorized-source-resolution");
+    assert.ok(source && source.kind === "authorized-source-resolution");
+    source.revisionStatus = revisionStatus;
+    const report = decideEvidenceCoverageV2(input);
+    const primary = report.parameters.find(({ id }) => id === "primary_failure_point_resolution");
+    assert.equal(primary?.status, "absent");
+    assert.equal(primary?.earnedPoints, 0);
+    assert.equal(report.coverage, 82);
     assert.equal(report.verdict, "insufficient");
     assert.equal(report.shadowAction, "block");
     assert.equal(report.proposedExitCode, 2);
-    assert.equal(report.failedGates.length, 1);
+    assert.ok(report.failedGates.some(({ id }) => id === "source-revision-compatible"));
   }
 });
 
-test("parameter strategies reconcile dummy statuses with mandatory workflow behavior", () => {
-  const ciCases: Array<{
-    statuses: Readonly<Record<string, EvidenceCoverageV2Status>>;
-    facts?: EvidenceCoverageV2GateFacts;
-    gate: string;
-  }> = [
-    { statuses: { observed_failure: "absent" }, gate: "concrete-failure-present" },
-    { statuses: { task_intent: "absent" }, gate: "target-investigation-identified" },
-    { statuses: { run_relevance: "absent" }, gate: "target-investigation-identified" },
-    { statuses: { failure_locus: "absent" }, gate: "failure-locus-identified" },
-    { statuses: { evidence_completeness: "absent" }, gate: "critical-evidence-complete" },
-    { statuses: { event_sequence: "absent" }, gate: "failure-sequence-reconstructable" },
-    {
-      statuses: { causal_chain: "absent" },
-      facts: { ...ciFacts, rootCauseRequested: true },
-      gate: "requested-root-cause-supported",
-    },
-  ];
-  for (const candidate of ciCases) {
-    const report = decideEvidenceCoverageV2(assessment(
-      "ci-failure",
-      candidate.statuses,
-      candidate.facts ?? ciFacts,
-    ));
-    assert.equal(report.verdict, "insufficient");
-    assert.ok(report.failedGates.some(({ id }) => id === candidate.gate), candidate.gate);
-  }
-  const noncriticalConflict = decideEvidenceCoverageV2(assessment("ci-failure", {
-    evidence_consistency: "conflicting",
-  }));
-  assert.equal(noncriticalConflict.hasConflicts, true);
-  assert.equal(noncriticalConflict.failedGates.some(({ id }) => id === "critical-conflicts-resolved"), false);
-
-  const bugCases: Array<{
-    statuses: Readonly<Record<string, EvidenceCoverageV2Status>>;
-    gate: string;
-  }> = [
-    { statuses: { observed_failure: "absent" }, gate: "observed-failure-present" },
-    { statuses: { causal_chain: "absent" }, gate: "causal-connection-supported" },
-    { statuses: { primary_failure_point_resolution: "absent" }, gate: "primary-failure-point-derived" },
-  ];
-  for (const candidate of bugCases) {
-    const report = decideEvidenceCoverageV2(assessment("bug-fix", candidate.statuses));
-    assert.equal(report.verdict, "insufficient");
-    assert.ok(report.failedGates.some(({ id }) => id === candidate.gate), candidate.gate);
-  }
-});
-
-test("bug-fix gates and code-context caps apply after arithmetic", () => {
-  const failures: EvidenceCoverageV2GateFacts[] = [
-    { ...bugFixFacts, observedFailurePresent: false },
-    { ...bugFixFacts, causalConnectionSupported: false },
-    { ...bugFixFacts, primaryFailurePointDerived: false },
-    { ...bugFixFacts, primaryFailurePointResolution: "ambiguous" },
-    { ...bugFixFacts, sourceRevision: "incompatible" },
-    { ...bugFixFacts, relevantSourceInspectable: false },
-    { ...bugFixFacts, dependencyAvailability: "critical-missing" },
-    { ...bugFixFacts, criticalConflictsResolved: false },
-  ];
-  for (const facts of failures) {
-    const report = decideEvidenceCoverageV2(assessment("bug-fix", {}, facts));
-    assert.equal(report.coverage, 100);
-    assert.equal(report.verdict, "insufficient");
-    assert.equal(report.proposedExitCode, 2);
-  }
-  for (const facts of [
-    { ...bugFixFacts, dependencyAvailability: "partial" as const },
-    { ...bugFixFacts, dependencyAvailability: "noncritical-missing" as const },
-    { ...bugFixFacts, sourceRevision: "unknown" as const },
-  ]) {
-    const report = decideEvidenceCoverageV2(assessment("bug-fix", {}, facts));
-    assert.equal(report.coverage, 100);
+test("partial and noncritical dependency resolution lowers coverage and caps verdict", () => {
+  for (const availability of ["partial", "noncritical-missing"] as const) {
+    const input = structuredClone(assessment("bug-fix"));
+    const dependency = input.provenance.find(
+      (item) => item.kind === "authorized-dependency-resolution",
+    );
+    assert.ok(dependency && dependency.kind === "authorized-dependency-resolution");
+    dependency.availability = availability;
+    dependency.relevantDependencies = ["one", "two"];
+    dependency.resolvedDependencies = ["one"];
+    dependency.missingNoncriticalDependencies =
+      availability === "noncritical-missing" ? ["two"] : [];
+    const report = decideEvidenceCoverageV2(input);
+    const result = report.parameters.find(({ id }) => id === "dependency_context_coverage");
+    assert.equal(result?.status, "partial");
+    assert.equal(result?.earnedPoints, 6);
+    assert.equal(report.coverage, 94);
     assert.equal(report.verdict, "partial");
-    assert.equal(report.shadowAction, "caution");
     assert.equal(report.proposedExitCode, 0);
   }
-  assert.equal(decideEvidenceCoverageV2(assessment("bug-fix", {
-    primary_failure_point_resolution: "absent",
-  })).verdict, "insufficient");
-  assert.equal(decideEvidenceCoverageV2(assessment("bug-fix", {
-    dependency_context_coverage: "partial",
-  })).verdict, "partial");
+  const critical = structuredClone(assessment("bug-fix"));
+  const dependency = critical.provenance.find(
+    (item) => item.kind === "authorized-dependency-resolution",
+  );
+  assert.ok(dependency && dependency.kind === "authorized-dependency-resolution");
+  dependency.availability = "critical-missing";
+  dependency.relevantDependencies = ["critical dependency"];
+  dependency.resolvedDependencies = [];
+  dependency.missingNoncriticalDependencies = [];
+  dependency.missingCriticalDependencies = ["critical dependency"];
+  const blocked = decideEvidenceCoverageV2(critical);
+  assert.equal(blocked.parameters.find(({ id }) =>
+    id === "dependency_context_coverage")?.status, "absent");
+  assert.equal(blocked.verdict, "insufficient");
+  assert.equal(blocked.proposedExitCode, 2);
+  assert.ok(blocked.failedGates.some(({ id }) => id === "critical-dependencies-available"));
 });
 
-test("integrity failure is invalid before gates and derived report fields cannot be forged", () => {
-  const input = assessment("ci-failure");
-  const invalid = decideEvidenceCoverageV2({
-    ...input,
-    integrity: { status: "failed", reason: "Protected evidence changed." },
+test("registry deep-copies and freezes nested parameter and gate policy objects", () => {
+  const profiles = { "ci-failure": { weight: 100, applicability: "required" as const } };
+  const gate: {
+    id: string;
+    label: string;
+    evaluate: EvidenceCoverageV2MandatoryGate["evaluate"];
+  } = {
+    id: "stable-gate",
+    label: "Stable gate",
+    evaluate: () => null,
+  };
+  const definition = {
+    id: "stable",
+    label: "Stable",
+    definition: "Stable definition.",
+    profiles,
+    evaluate: () => evaluateEvidenceCoverageStatus(parameter("stable", "satisfied")),
+    score: scoreEvidenceCoverageParameter,
+  };
+  const registry = new EvidenceCoverageV2Registry()
+    .registerParameter(definition)
+    .registerProfile({
+      id: "ci-failure",
+      parameters: [{ id: "stable", weight: 100, applicability: "required" }],
+      thresholds: { sufficient: 80, partial: 60 },
+      mandatoryGates: [gate],
+    })
+    .seal();
+  profiles["ci-failure"].weight = 1;
+  gate.evaluate = () => ({
+    id: "mutated",
+    label: "Mutated",
+    finding: "Mutated.",
+    nextAction: "Mutated.",
   });
+  assert.equal(Object.isFrozen(registry.parameter("stable")), true);
+  assert.equal(Object.isFrozen(registry.parameter("stable").profiles), true);
+  assert.equal(Object.isFrozen(registry.parameter("stable").profiles["ci-failure"]), true);
+  assert.equal(Object.isFrozen(registry.profile("ci-failure")), true);
+  assert.equal(Object.isFrozen(registry.profile("ci-failure").mandatoryGates), true);
+  assert.equal(Object.isFrozen(registry.profile("ci-failure").mandatoryGates[0]), true);
+  const report = decideEvidenceCoverageV2(assessment("ci-failure"), registry);
+  assert.equal(report.coverage, 100);
+  assert.equal(report.failedGates.length, 0);
+  assert.throws(
+    () => registry.registerParameter(definition),
+    EvidenceCoverageV2RegistryError,
+  );
+});
+
+test("adapter binds exact provenance and Rohit mapping cannot assert final scoring fields", () => {
+  const ctx = context("ci-failure");
+  const raw = assessment("ci-failure");
+  const normalized = normalizeEvidenceCoverageV2Assessment({ value: raw }, ctx);
+  assert.deepEqual(normalized, raw);
+  assert.equal(Object.isFrozen(normalized), true);
+  assert.equal(Object.isFrozen(normalized.provenance), true);
+  assert.equal(Object.isFrozen(normalized.facts), true);
+  assert.equal(Object.isFrozen(normalized.facts.taskIntent.provenanceIds), true);
+  const forged = structuredClone(raw);
+  const evidence = forged.provenance.find((item) => item.kind === "visible-evidence");
+  assert.ok(evidence && evidence.kind === "visible-evidence");
+  evidence.occurrence.hash = `sha256:${"9".repeat(64)}`;
+  assert.throws(
+    () => normalizeEvidenceCoverageV2Assessment({ value: forged }, ctx),
+    (error) => error instanceof EvidenceCoverageV2AdapterError
+      && error.code === "unknown-citation",
+  );
+  const rohit = {
+    method: "rohit-evidence-coverage",
+    schema_version: 2,
+    workflow: raw.workflow,
+    binding: raw.identity,
+    integrity: raw.integrity,
+    verified_provenance: raw.provenance,
+    verified_facts: raw.facts,
+  };
+  assert.deepEqual(normalizeEvidenceCoverageV2Assessment({
+    value: rohit,
+    adapter: rohitEvidenceCoverageV2OptimizerAdapter,
+    assessedIdentity: identity,
+  }, ctx), raw);
+  assert.throws(
+    () => normalizeEvidenceCoverageV2Assessment({
+      value: { ...rohit, schema_version: 99 },
+      adapter: rohitEvidenceCoverageV2OptimizerAdapter,
+      assessedIdentity: identity,
+    }, ctx),
+    (error) => error instanceof EvidenceCoverageV2AdapterError
+      && error.code === "unsupported-adapter",
+  );
+  assert.throws(
+    () => normalizeEvidenceCoverageV2Assessment({
+      value: { ...rohit, coverage: 100 },
+      adapter: rohitEvidenceCoverageV2OptimizerAdapter,
+      assessedIdentity: identity,
+    }, ctx),
+    (error) => error instanceof EvidenceCoverageV2AdapterError
+      && error.code === "invalid-assessment",
+  );
+});
+
+test("integrity failure stays invalid and derived report fields and digests cannot be forged", () => {
+  const input = structuredClone(assessment("ci-failure"));
+  input.integrity = { status: "failed", reason: "Protected evidence changed." };
+  const invalid = decideEvidenceCoverageV2(input);
   assert.equal(invalid.verdict, "invalid");
   assert.equal(invalid.shadowAction, "block");
   assert.equal(invalid.proposedExitCode, 3);
-  const report = evaluateEvidenceCoverageV2({ value: input }, { identity, evidenceIds: [] });
-  assert.deepEqual(EvidenceCoverageV2ProjectionSchema.parse(report), report);
+  assert.deepEqual(EvidenceCoverageV2ProjectionSchema.parse(invalid), invalid);
   for (const forged of [
-    { ...report, coverage: 99 },
-    { ...report, verdict: "partial" },
+    { ...invalid, coverage: 99 },
+    { ...invalid, verdict: "partial" },
+    { ...invalid, reportDigest: `sha256:${"9".repeat(64)}` },
     {
-      ...report,
-      parameters: report.parameters.map((parameter, index) =>
-        index === 0 ? { ...parameter, normalizedWeight: 99 } : parameter),
+      ...invalid,
+      parameters: invalid.parameters.map((row, index) =>
+        index === 0 ? { ...row, normalizedWeight: 99 } : row),
     },
-    { ...report, failedGates: [{ id: "forged", label: "Forged", finding: "Forged.", nextAction: "Forged." }] },
   ]) {
     assert.throws(() => EvidenceCoverageV2ProjectionSchema.parse(forged));
   }

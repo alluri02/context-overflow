@@ -1,4 +1,5 @@
-import { evaluateEvidenceCoverageStatus, scoreEvidenceCoverageParameter } from "./status.js";
+import { evaluateVerifiedParameter, provenanceOfKind } from "./logic.js";
+import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
 
 export const runRelevanceParameter = Object.freeze({
@@ -9,7 +10,29 @@ export const runRelevanceParameter = Object.freeze({
     "ci-failure": { weight: 5, applicability: "required" },
     "bug-fix": { weight: 5, applicability: "required" },
   },
-  mandatoryGates: {},
-  evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
+  evaluate: ({ assessment }) => {
+    const fact = assessment.facts.runRelevance;
+    const revisions = provenanceOfKind(assessment, fact.provenanceIds, "run-revision");
+    const revisionIdentified = revisions.some(({ failingRevision }) => failingRevision !== null);
+    const incompatible = revisions.some(({ compatibility }) => compatibility === "incompatible");
+    const status = fact.conflict || incompatible ? "conflicting"
+      : !fact.targetRunIdentified || !fact.occurrenceMatchesTargetRun ? "absent"
+        : revisionIdentified ? "satisfied" : "partial";
+    return evaluateVerifiedParameter(assessment, {
+      id: "run_relevance",
+      status,
+      provenanceIds: fact.provenanceIds,
+      requiredSupport: [["run-revision"]],
+      finding: status === "satisfied"
+        ? "Verified run and revision identity ties the evidence to the target failure occurrence."
+        : status === "partial"
+          ? "The target run is identified, but its relevant revision is not fully identified."
+          : status === "conflicting"
+            ? "Verified run or revision identity conflicts with the target investigation."
+            : "The evidence cannot be tied to the target failure occurrence.",
+      nextAction: status === "satisfied" ? null
+        : "Supply the target run/job identity and relevant failing revision.",
+    });
+  },
   score: scoreEvidenceCoverageParameter,
 } satisfies EvidenceCoverageV2ParameterStrategy);

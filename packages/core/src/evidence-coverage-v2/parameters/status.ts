@@ -17,12 +17,13 @@ const STATUS_UNITS: Readonly<Record<EvidenceCoverageV2Status, 0 | 1 | 2>> = Obje
 });
 
 export function evaluateEvidenceCoverageStatus(
-  assessment: EvidenceCoverageV2ParameterAssessment,
+  parameter: EvidenceCoverageV2ParameterAssessment,
 ): EvidenceCoverageV2ParameterEvaluation {
   return Object.freeze({
-    applicable: assessment.status !== "not-applicable",
-    multiplierUnits: STATUS_UNITS[assessment.status],
-    conflict: assessment.status === "conflicting",
+    parameter,
+    applicable: parameter.status !== "not-applicable",
+    multiplierUnits: STATUS_UNITS[parameter.status],
+    conflict: parameter.status === "conflicting",
   });
 }
 

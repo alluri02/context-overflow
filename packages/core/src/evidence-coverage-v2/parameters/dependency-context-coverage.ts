@@ -1,5 +1,8 @@
-import { bugFixFacts, failedGate } from "./logic.js";
-import { evaluateEvidenceCoverageStatus, scoreEvidenceCoverageParameter } from "./status.js";
+import {
+  evaluateVerifiedParameter,
+  provenanceOfKind,
+} from "./logic.js";
+import { scoreEvidenceCoverageParameter } from "./status.js";
 import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
 
 export const dependencyContextCoverageParameter = Object.freeze({
@@ -9,19 +12,38 @@ export const dependencyContextCoverageParameter = Object.freeze({
   profiles: {
     "bug-fix": { weight: 12, applicability: "required" },
   },
-  mandatoryGates: {
-    "bug-fix": [{
-      id: "critical-dependencies-available",
-      evaluate: (assessment) => bugFixFacts(assessment).dependencyAvailability !== "critical-missing"
-        ? null
-        : failedGate(
-          "critical-dependencies-available",
-          "Critical dependency context",
-          "A critical dependency required to understand the change is unavailable.",
-          "Provide authorized access to the directly relevant missing dependency.",
-        ),
-    }],
+  evaluate: ({ assessment }) => {
+    if (assessment.facts.workflow !== "bug-fix") {
+      throw new Error("Dependency-context coverage requires bug-fix verified facts.");
+    }
+    const fact = assessment.facts.dependencyContext;
+    const resolutions = provenanceOfKind(
+      assessment,
+      fact.provenanceIds,
+      "authorized-dependency-resolution",
+    );
+    if (resolutions.length > 1) {
+      throw new Error("Dependency-context facts must use one bounded authorized resolution result.");
+    }
+    const resolution = resolutions[0];
+    const status = fact.conflict ? "conflicting"
+      : resolution === undefined || resolution.availability === "critical-missing" ? "absent"
+        : resolution.availability === "available" ? "satisfied" : "partial";
+    return evaluateVerifiedParameter(assessment, {
+      id: "dependency_context_coverage",
+      status,
+      provenanceIds: fact.provenanceIds,
+      requiredSupport: [["authorized-dependency-resolution"]],
+      finding: status === "satisfied"
+        ? `${resolution?.resolvedDependencies.length ?? 0} directly relevant dependency item(s) are verified accessible.`
+        : status === "partial"
+          ? "Some directly relevant dependency context is unavailable, but no critical dependency is missing."
+          : status === "conflicting"
+            ? "Authorized dependency-resolution facts conflict."
+            : "A critical dependency is unavailable or dependency context was not verified.",
+      nextAction: status === "satisfied" ? null
+        : "Provide authorized access to the directly relevant missing dependency context.",
+    });
   },
-  evaluate: ({ parameter }) => evaluateEvidenceCoverageStatus(parameter),
   score: scoreEvidenceCoverageParameter,
 } satisfies EvidenceCoverageV2ParameterStrategy);

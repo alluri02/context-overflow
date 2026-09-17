@@ -1,45 +1,76 @@
 import type {
-  BugFixGateFacts,
-  CiFailureGateFacts,
+  EvidenceCoverageV2ParameterAssessment,
+  EvidenceCoverageV2ParameterId,
+  EvidenceCoverageV2Provenance,
+  EvidenceCoverageV2ProvenanceKind,
   EvidenceCoverageV2Status,
   NormalizedEvidenceCoverageV2Assessment,
 } from "../contracts.js";
-import type { EvidenceCoverageV2GateEvaluation } from "./types.js";
+import { EvidenceCoverageV2ParameterAssessmentSchema } from "../contracts.js";
+import { evaluateEvidenceCoverageStatus } from "./status.js";
+import type { EvidenceCoverageV2ParameterEvaluation } from "./types.js";
 
-export function ciFacts(assessment: NormalizedEvidenceCoverageV2Assessment): CiFailureGateFacts {
-  if (assessment.workflow !== "ci-failure" || assessment.gateFacts.workflow !== "ci-failure") {
-    throw new Error("CI evidence-coverage logic requires a CI assessment.");
-  }
-  return assessment.gateFacts;
-}
-
-export function bugFixFacts(assessment: NormalizedEvidenceCoverageV2Assessment): BugFixGateFacts {
-  if (assessment.workflow !== "bug-fix" || assessment.gateFacts.workflow !== "bug-fix") {
-    throw new Error("Bug-fix evidence-coverage logic requires a bug-fix assessment.");
-  }
-  return assessment.gateFacts;
-}
-
-export function statusFor(
+function provenanceFor(
   assessment: NormalizedEvidenceCoverageV2Assessment,
-  id: string,
-): EvidenceCoverageV2Status {
-  const parameter = assessment.parameters.find((candidate) => candidate.id === id);
-  if (parameter === undefined) {
-    throw new Error(`Evidence-coverage assessment is missing parameter "${id}".`);
+  ids: readonly string[],
+): EvidenceCoverageV2Provenance[] {
+  const byId = new Map(assessment.provenance.map((provenance) => [provenance.id, provenance]));
+  return ids.map((id) => {
+    const provenance = byId.get(id);
+    if (provenance === undefined) {
+      throw new Error(`Verified fact references unknown provenance "${id}".`);
+    }
+    return provenance;
+  });
+}
+
+export function provenanceOfKind<K extends EvidenceCoverageV2ProvenanceKind>(
+  assessment: NormalizedEvidenceCoverageV2Assessment,
+  ids: readonly string[],
+  kind: K,
+): Extract<EvidenceCoverageV2Provenance, { kind: K }>[] {
+  return provenanceFor(assessment, ids)
+    .filter((provenance): provenance is Extract<EvidenceCoverageV2Provenance, { kind: K }> =>
+      provenance.kind === kind);
+}
+
+export function evaluateVerifiedParameter(
+  assessment: NormalizedEvidenceCoverageV2Assessment,
+  input: {
+    readonly id: EvidenceCoverageV2ParameterId;
+    readonly status: EvidenceCoverageV2Status;
+    readonly provenanceIds: readonly string[];
+    readonly requiredSupport?: readonly (readonly EvidenceCoverageV2ProvenanceKind[])[];
+    readonly finding: string;
+    readonly nextAction: string | null;
+  },
+): EvidenceCoverageV2ParameterEvaluation {
+  const provenance = provenanceFor(assessment, input.provenanceIds);
+  if (input.status === "satisfied" || input.status === "partial") {
+    for (const allowedKinds of input.requiredSupport ?? []) {
+      if (!provenance.some(({ kind }) => allowedKinds.includes(kind))) {
+        throw new Error(
+          `Positive parameter "${input.id}" is not grounded by required verified provenance (${allowedKinds.join(" or ")}).`,
+        );
+      }
+    }
   }
-  return parameter.status;
+  const supportingEvidenceIds = [...new Set(provenance.flatMap((item) =>
+    item.kind === "visible-evidence" || item.kind === "verified-retrieval"
+      ? [item.occurrence.evidenceId]
+      : item.kind === "authorized-source-resolution" ? item.diagnosticEvidenceIds : []))];
+  const parameter: EvidenceCoverageV2ParameterAssessment =
+    EvidenceCoverageV2ParameterAssessmentSchema.parse({
+      id: input.id,
+      status: input.status,
+      supportingProvenanceIds: [...input.provenanceIds],
+      supportingEvidenceIds,
+      finding: input.finding,
+      nextAction: input.nextAction,
+    });
+  return evaluateEvidenceCoverageStatus(parameter);
 }
 
-export function isUsable(status: EvidenceCoverageV2Status): boolean {
+export function usable(status: EvidenceCoverageV2Status): boolean {
   return status === "satisfied" || status === "partial";
-}
-
-export function failedGate(
-  id: string,
-  label: string,
-  finding: string,
-  nextAction: string,
-): EvidenceCoverageV2GateEvaluation {
-  return { id, label, finding, nextAction };
 }
