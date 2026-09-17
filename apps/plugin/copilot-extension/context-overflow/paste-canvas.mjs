@@ -368,6 +368,16 @@ textarea {
   </section>
 </main>
 <script nonce="${nonce}">
+const CANVAS_HASH = ${CANVAS_HASH.toString()};
+const CANVAS_HANDLE = ${CANVAS_HANDLE.toString()};
+const CANVAS_UUID = ${CANVAS_UUID.toString()};
+const CANONICAL_PIPELINE_DETECTORS = ${JSON.stringify(CANONICAL_PIPELINE_DETECTORS)};
+const canvasRecord = ${canvasRecord.toString()};
+const canvasText = ${canvasText.toString()};
+const canvasHash = ${canvasHash.toString()};
+const canvasHandle = ${canvasHandle.toString()};
+const canvasBinding = ${canvasBinding.toString()};
+const canvasPipelineSummary = ${canvasPipelineSummary.toString()};
 const validateAutomaticPasteState = ${validateAutomaticPasteState.toString()};
 const token = ${JSON.stringify(token)};
 const byId = (id) => document.getElementById(id);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import vm from "node:vm";
 
 test("pipeline canvas validates versioned binary metadata, envelope binding and separate legacy conflicts", async (context) => {
   const module = await import(new URL("../apps/plugin/copilot-extension/context-overflow/paste-canvas.mjs", import.meta.url).href) as {
@@ -181,4 +182,32 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
   assert.match(html, /Pipeline observations/);
   assert.match(html, /pipeline-verification/);
   assert.match(html, /validateAutomaticPasteState/);
+
+  const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script, "the canvas response must embed a client script.");
+  const stubElement = () => ({
+    set textContent(_value: unknown) {}, get textContent() { return ""; },
+    set className(_value: unknown) {}, set value(_value: unknown) {},
+    replaceChildren() {}, append() {}, addEventListener() {}, querySelectorAll: () => [],
+    classList: { toggle() {} },
+  });
+  const elements = new Map<string, ReturnType<typeof stubElement>>();
+  const sandbox: Record<string, unknown> = {
+    document: {
+      getElementById: (id: string) => {
+        if (!elements.has(id)) elements.set(id, stubElement());
+        return elements.get(id);
+      },
+      createElement: () => stubElement(),
+      querySelectorAll: () => [],
+    },
+    fetch: async () => ({ ok: true, json: async () => state }),
+    Intl, console: { log() {} }, URL,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(script!, sandbox);
+  assert.doesNotThrow(
+    () => vm.runInContext(`render(${JSON.stringify(state)});`, sandbox),
+    "the embedded client script must define every identifier render() depends on (e.g. canvasRecord); a name only reachable server-side throws ReferenceError in the real browser.",
+  );
 });
