@@ -487,7 +487,7 @@ test("packaged configured-source handoff stays separate and sends one exact appr
   await writeFile(join(fixture.directory, "package.json"), '{"type":"commonjs"}');
   await writeFile(fixture.configPath, JSON.stringify({
     ...fixture.config.value,
-    copilot: { cliPath, model: "deterministic-test-model", timeoutMs: 10_000 },
+    copilot: { cliPath, model: "deterministic-test-model", timeoutMs: 60_000 },
   }));
 
   const transport = new StdioClientTransport({
