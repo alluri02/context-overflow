@@ -101,6 +101,13 @@ function evaluateSource(
   }
 
   if (source.status === "unknown") {
+    if (analysis.projection?.sourceMatches.exactContentMatches.some(({ sourceId }) => sourceId === source.sourceId)) {
+      return {
+        outcome: "not-detected",
+        reasonCodes: ["supplied-source-artifact"],
+        references,
+      };
+    }
     const finding = citations.length === 0 ? undefined : FindingSchema.parse({
       findingId: `gap-cq03-${source.sourceId}`,
       detectorId: "CQ-03",
@@ -154,6 +161,13 @@ function defaultObligations(analysis: OriginalAnalysis): readonly GapObligation[
           failureScope: "failure" as const,
           sourceScope: "named-source" as const,
           description: "Expected and received values for each declared assertion.",
+        },
+        {
+          requirementId: "implicated-source",
+          applicability: "when-referenced" as const,
+          failureScope: "failure" as const,
+          sourceScope: "named-source" as const,
+          description: "The source artifact named by each failure.",
         },
       ]
     : [
@@ -235,6 +249,14 @@ function sourceHasNamedArtifact(
 
 function isApplicable(obligation: GapObligation, failures: ReturnType<typeof relevantFailures>): boolean {
   if (obligation.applicability === "optional") return false;
+  if (obligationKind(obligation) === "cause"
+    && failures.length > 0
+    && failures.every((failure) =>
+      failure.assertions.length > 0
+      && failure.nestedCauses.length === 0
+      && !failure.messages.some((message) => /caused by|inner|nested|root cause/i.test(message)))) {
+    return false;
+  }
   if (obligation.applicability === "when-assertion-values-declared") {
     return failures.some((failure) => failure.assertions.length > 0
       || failure.messages.some((message) => /expected|received|actual|assertion|want|got/i.test(message)));
@@ -337,11 +359,19 @@ function evaluateMissingEvidence(
 function obligationsFor(
   analysis: OriginalAnalysis,
   evidenceContract: EvidenceContract | null | undefined,
+  classificationEnvelope: PipelineClassificationEnvelope | undefined,
 ): readonly GapObligation[] {
   if (evidenceContract === undefined || evidenceContract === null) {
     return defaultObligations(analysis);
   }
-  return EvidenceContractSchema.parse(evidenceContract).requirements;
+  const requirements = EvidenceContractSchema.parse(evidenceContract).requirements;
+  if (classificationEnvelope?.routing.kind !== "ci-failure"
+    || analysis.routing !== "ci-failure"
+    || requirements.some(({ requirementId }) => requirementId === "implicated-source")) {
+    return requirements;
+  }
+  const implicatedSource = defaultObligations(analysis).find(({ requirementId }) => requirementId === "implicated-source");
+  return implicatedSource === undefined ? requirements : [...requirements, implicatedSource];
 }
 
 export function evaluateGap(input: GapInput): GapResult {
@@ -352,7 +382,10 @@ export function evaluateGap(input: GapInput): GapResult {
   const completeness = analysis.projection?.completeness;
 
   if (completeness === undefined || completeness.sources.length === 0) {
-    const cq06 = evaluateMissingEvidence(analysis, obligationsFor(analysis, input.evidenceContract));
+    const cq06 = evaluateMissingEvidence(
+      analysis,
+      obligationsFor(analysis, input.evidenceContract, input.classificationEnvelope),
+    );
     return {
       noise,
       observations: [],
@@ -396,7 +429,10 @@ export function evaluateGap(input: GapInput): GapResult {
   const findings = observations.flatMap(({ finding }) => finding === undefined ? [] : [finding]);
   const reasonCodes = [...new Set(observations.flatMap(({ reasonCodes: codes }) => codes))];
   const observedFactReferences = [...new Set(observations.flatMap(({ references }) => references))];
-  const cq06 = evaluateMissingEvidence(analysis, obligationsFor(analysis, input.evidenceContract));
+  const cq06 = evaluateMissingEvidence(
+    analysis,
+    obligationsFor(analysis, input.evidenceContract, input.classificationEnvelope),
+  );
   const result: GapResult = {
     noise,
     observations: sourceObservations,

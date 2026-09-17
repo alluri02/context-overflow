@@ -47,7 +47,7 @@
         }
       ],
       "expected": {
-        "workflow": "unit-test-failure",
+        "workflow": "bug_fix",
         "checkpoint": "noise-only-completed",
         "cq": {
           "CQ-01": "not-detected",
@@ -108,7 +108,7 @@
           {
             "sourceId": "unit-test",
             "lineStart": 1,
-            "lineEnd": 6,
+            "lineEnd": 5,
             "reason": "supplied test source"
           }
         ],
@@ -181,7 +181,7 @@
         }
       ],
       "expected": {
-        "workflow": "ci-failure",
+        "workflow": "ci_failure",
         "checkpoint": "initial-gap-then-follow-up",
         "cq": {
           "CQ-01": "not-detected",
@@ -316,7 +316,7 @@
         }
       ],
       "expected": {
-        "workflow": "runtime-failure",
+        "workflow": "bug_fix",
         "checkpoint": "gap-conflict-completed",
         "cq": {
           "CQ-01": "not-detected",

@@ -90,6 +90,7 @@ test("pipeline pivot fixtures are offline, complete, and mechanically hashed", a
 
   const unit = manifest.scenarios.find(({ id }) => id === "unit-test-noise");
   assert.ok(unit?.expected.failedTests);
+  assert.equal(unit.expected.workflow, "bug_fix");
   assert.equal(unit.expected.failedTests.unit, "tests");
   assert.equal(unit.expected.failedTests.count, 2);
   assert.equal(new Set(unit.expected.failedTests.names).size, 2);
@@ -107,6 +108,7 @@ test("pipeline pivot fixtures are offline, complete, and mechanically hashed", a
 
   const ci = manifest.scenarios.find(({ id }) => id === "ci-noise-gap");
   assert.ok(ci);
+  assert.equal(ci.expected.workflow, "ci_failure");
   const ciLog = await readFile(resolve(fixtureRoot, "ci-noise-gap/ci.log"), "utf8");
   assert.ok((ciLog.match(/^\[\d{3}\] progress:/gm) ?? []).length >= 150);
   assert.match(ciLog, /CI run 804, job build, step compile/);
@@ -121,6 +123,7 @@ test("pipeline pivot fixtures are offline, complete, and mechanically hashed", a
 
   const runtime = manifest.scenarios.find(({ id }) => id === "runtime-gap-conflict");
   assert.ok(runtime);
+  assert.equal(runtime.expected.workflow, "bug_fix");
   const runtimeLog = await readFile(resolve(fixtureRoot, "runtime-gap-conflict/runtime.log"), "utf8");
   assert.ok((runtimeLog.match(/^worker progress /gm) ?? []).length >= 40);
   assert.match(runtimeLog, /run_id=worker-17/);
