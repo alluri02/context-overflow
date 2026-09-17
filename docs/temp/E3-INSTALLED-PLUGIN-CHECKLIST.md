@@ -119,10 +119,10 @@ terminal output into the edited prompt.
 - [ ] Go ahead sends exactly once, and the sent text matches what was
       displayed at the moment of the click.
 
-## 6. Example C - `runtime-gap-conflict` (expected label: `ci_failure`)
+## 6. Example C - `runtime-gap-conflict` (expected label: `ci-failure`)
 
 - [ ] Paste the exact text from `pipeline-demo.mjs paste runtime-gap-conflict`.
-- [ ] The workflow label is `ci_failure` because the task explicitly requests
+- [ ] The workflow label is `ci-failure` because the task explicitly requests
       an explanation; the runtime evidence subtype does not decide the outcome.
 - [ ] The missing inner cause (`worker-inner.txt`) is named as a gap.
 - [ ] Both incompatible `overall result:` declarations (`passed` and
