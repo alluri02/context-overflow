@@ -360,7 +360,7 @@ textarea {
     <h2>Suggested next steps</h2>
     <ol id="suggestions" class="suggestions"></ol>
     <h2>Suggested reduced prompt</h2>
-    <p class="muted prompt-help">Edit the prompt, then rescore or continue. Type <code>@</code> to add a file or terminal capture.</p>
+    <p class="muted prompt-help">Edit the prompt, then rescore before continuing. Type <code>@</code> to add a file or terminal capture.</p>
     <textarea id="suggested-prompt" class="prompt-preview" aria-label="Suggested reduced prompt" spellcheck="false" maxlength="8388608"></textarea>
     <div class="prompt-tools">
       <button id="mention-toggle" type="button">@ Add evidence</button>
@@ -382,7 +382,7 @@ textarea {
     <h2>What would you like to do?</h2>
     <p class="muted">Choose one option. Rescoring uses the edited prompt and opens a fresh evidence review.</p>
     <div class="actions">
-      <button id="go-ahead" class="primary" type="button">Go ahead with edited prompt</button>
+      <button id="go-ahead" class="primary" type="button">Go ahead with assessed prompt</button>
       <button id="rescore" class="primary" type="button">Use edited prompt and rescore</button>
       <button id="go-original" class="original-option" type="button">Go ahead with original prompt</button>
     </div>
@@ -562,8 +562,25 @@ function render(state) {
   if (state.stage === "cancelled") byId("notice").textContent = "The paste was cancelled and was not sent to the agent.";
   if (state.stage === "missing") byId("notice").textContent = "No active automatic paste review is available.";
 }
+async function show(state) {
+  render(state);
+  if (state?.stage !== "awaiting-decision"
+    || state.binding === undefined
+    || state.pipeline?.projectionDigest === undefined) return;
+  try {
+    await request("/api/presented", {
+      method: "POST",
+      body: JSON.stringify({
+        binding: state.binding,
+        projectionDigest: state.pipeline.projectionDigest,
+      }),
+    });
+  } catch {
+    // Audit acknowledgement is optional and must not block the review.
+  }
+}
 async function refresh() {
-  try { render(await request("/api/state")); }
+  try { await show(await request("/api/state")); }
   catch (error) {
     displayedState = null;
     byId("notice").textContent = error instanceof Error ? error.message : "The review response could not be displayed. Refresh the review before continuing.";
@@ -584,7 +601,7 @@ async function continueReview(path, prompt, message) {
       || displayedState.pipeline?.projectionDigest === undefined) {
       throw new Error("Refresh the review before continuing; its displayed projection is not bound.");
     }
-    render(await request(path, {
+    await show(await request(path, {
       method: "POST",
       body: JSON.stringify({
         binding: displayedState.binding,
@@ -599,7 +616,7 @@ byId("go-original").addEventListener("click", async () => {
   await continueReview("/api/original", undefined, "Sending the original prompt…");
 });
 byId("go-ahead").addEventListener("click", async () => {
-  await continueReview("/api/continue", stripHostContext(byId("suggested-prompt").value), "Sending the edited reduced prompt…");
+  await continueReview("/api/continue", stripHostContext(byId("suggested-prompt").value), "Sending the assessed reduced prompt…");
 });
 byId("suggested-prompt").addEventListener("input", () => {
   if (captureMentionRange()) showMentionMenu();
@@ -655,7 +672,7 @@ byId("rescore").addEventListener("click", async () => {
   byId("notice").textContent = "Rescoring the edited prompt…";
   for (const button of document.querySelectorAll("button")) button.disabled = true;
   try {
-    render(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt }) }));
+    await show(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt }) }));
     byId("notice").textContent = "Prompt rescored. Review the updated receipt before continuing.";
   } catch (error) { byId("notice").textContent = error.message; await refresh(); }
 });
@@ -691,6 +708,12 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue }) {
             if (request.method === "GET" && url.pathname === "/api/state") {
                 const state = await workflow.current();
                 sendJson(response, 200, state ?? { stage: "missing", summary: null }, nonce);
+                return;
+            }
+            if (request.method === "POST" && url.pathname === "/api/presented") {
+                const body = await readJson(request);
+                await workflow.recordPresented(body);
+                sendJson(response, 200, { recorded: true }, nonce);
                 return;
             }
             if (request.method === "POST" && url.pathname === "/api/evidence") {

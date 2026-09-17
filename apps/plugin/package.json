@@ -15,6 +15,7 @@
     "@context-overflow/core": "0.1.0",
     "@context-overflow/evidence": "0.1.0",
     "@context-overflow/intake": "0.1.0",
+    "@context-overflow/observability": "0.1.0",
     "@context-overflow/preview": "0.1.0",
     "@context-overflow/reducer": "0.1.0",
     "@context-overflow/retrieval": "0.1.0",

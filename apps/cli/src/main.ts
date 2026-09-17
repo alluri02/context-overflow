@@ -15,6 +15,7 @@ import { ReviewError } from "@context-overflow/review";
 import { PluginError, publicError } from "@context-overflow/plugin/errors";
 import { EvaluationError } from "@context-overflow/eval";
 import { CaseFileError } from "@context-overflow/casefile";
+import { AuditError } from "@context-overflow/observability";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError, readSource } from "./input.js";
 import { prepare, retrieve } from "./preparation.js";
@@ -25,6 +26,9 @@ const HELP = `Context Overflow - the evidence layer for coding agents
 Know whether the answer is even in the context before you trust it.
 
 Usage:
+  context-overflow dashboard --demo [--port <0-65535>] [--json]
+  context-overflow dashboard --audit-root <absolute directory> [--port <0-65535>]
+    [--mode interactive|simulated-test|offline-eval|live-eval] [--json]
   context-overflow ask "<your question>" [--log <file|->] [--autopilot] [--json]
   context-overflow demo [--out <local-directory>] [--json] [--keep-workspace]
   context-overflow attack [--store <directory>] --case <saved-case-handle>
@@ -64,6 +68,12 @@ It scores the evidence, reduces the noise, and prints the prepared prompt. When 
 is absent it sends nothing and exits 2, naming what to supply. --autopilot sends anyway
 with an explicit incomplete-evidence banner prepended, telling the model to name what is
 missing rather than infer it.
+
+dashboard reads versioned session audit files and combines canonical ContextAssessment
+classification, confidence, token reduction, CQ signals and evidence gaps with observed
+offer, decision, gate and submission events. --demo selects explicitly manufactured
+fixtures. --audit-root never falls back to demo data. The local dashboard is read-only,
+has no approval endpoints, and makes no model or remote analytics calls.
 
 Evidence sufficiency is the headline result of prep, review and the plugin. It is adeterministic percentage of the evidence classes a task requires, with an explicit list of
 files the failure names but the context does not contain. It is not a probability, a
@@ -170,6 +180,11 @@ async function main(args: string[]): Promise<void> {
     await handoffCommand(args.slice(1));
     return;
   }
+  if (args[0] === "dashboard") {
+    const { dashboardCommand } = await import("./dashboard.js");
+    await dashboardCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "eval") {
     const { evaluationCommand } = await import("./evaluation.js");
     await evaluationCommand(args.slice(1));
@@ -209,7 +224,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ask, ingest, extract, prep, retrieve, review, preview, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ask, ingest, extract, prep, retrieve, review, preview, dashboard, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),
@@ -249,7 +264,7 @@ try {
   if (process.argv[2] === "handoff") {
     const details = publicError(error);
     message = `[${details.code}] ${details.message}`;
-  } else if (error instanceof PluginError || error instanceof EvaluationError || error instanceof CaseFileError) {
+  } else if (error instanceof PluginError || error instanceof EvaluationError || error instanceof CaseFileError || error instanceof AuditError) {
     message = `[${error.code}] ${error.message}`;
   } else if (error instanceof ContractError) {
     message = error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ");

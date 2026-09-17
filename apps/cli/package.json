@@ -19,6 +19,8 @@
     "@context-overflow/casefile": "0.1.0",
     "@context-overflow/core": "0.1.0",
     "@context-overflow/eval": "0.1.0",
+    "@context-overflow/observability": "0.1.0",
+    "@context-overflow/dashboard": "0.1.0",
     "@context-overflow/intake": "0.1.0",
     "@context-overflow/evidence": "0.1.0",
     "@context-overflow/reducer": "0.1.0",

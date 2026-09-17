@@ -24,10 +24,28 @@ async function automaticWorkflow() {
         automaticWorkflowPromise = (async () => {
             const activeSession = session;
             if (!activeSession) throw new Error("The extension session is not ready.");
+            const sessionDirectory = String(activeSession.sessionId);
+            if (!/^[A-Za-z0-9._-]{1,128}$/.test(sessionDirectory)) {
+                throw new Error("The extension session identifier is not safe for local workflow storage.");
+            }
             const base = activeSession.workspacePath
-                ? resolve(activeSession.workspacePath, "files", "context-overflow-paste")
-                : resolve(tmpdir(), "context-overflow-paste", activeSession.sessionId);
-            return (await runtime()).createAutomaticPasteWorkflow(base);
+                ? resolve(activeSession.workspacePath, "files", "context-overflow-paste", sessionDirectory)
+                : resolve(tmpdir(), "context-overflow-paste", sessionDirectory);
+            const auditRoot = process.env.CONTEXT_OVERFLOW_AUDIT_ROOT;
+            return (await runtime()).createAutomaticPasteWorkflow(base, {
+                ...(auditRoot ? {
+                    telemetry: {
+                        auditRoot,
+                        appVersion: "0.3.0",
+                        host: process.env.CONTEXT_OVERFLOW_AUDIT_HOST === "agency-copilot"
+                            ? "agency-copilot"
+                            : "copilot",
+                        onError: (code) => {
+                            void session.log(`Context Overflow telemetry: [${code}]`, { level: "error" });
+                        },
+                    },
+                } : {}),
+            });
         })().catch((error) => {
             // A failed build or an unready session must not permanently disable the workflow.
             automaticWorkflowPromise = undefined;
@@ -323,6 +341,10 @@ void joinSession({
         }).catch((error) => {
             void session.log(error instanceof Error ? error.message : "Automatic paste cleanup failed.", { level: "error" });
         });
+    });
+    session.on("session.shutdown", () => {
+        if (!automaticWorkflowPromise) return;
+        void automaticWorkflowPromise.then((workflow) => workflow.closeTelemetry(true)).catch(() => undefined);
     });
 }, (error) => {
     process.stderr.write(`Context Overflow extension failed to join the Copilot session: ${error instanceof Error ? error.message : String(error)}\n`);

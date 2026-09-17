@@ -183,6 +183,33 @@ deterministic, because a model asked whether it has enough evidence answers from
 the same distribution that produced the confident wrong answer — it cannot report
 an absence it is unable to perceive.
 
+## Explore the local audit dashboard
+
+After building, run:
+
+```powershell
+npm run dashboard
+```
+
+Open the printed local capability URL. The dashboard derives classification,
+intent confidence, CQ-01 through CQ-07 signal hits, missing-evidence counts,
+accepted-context token reduction, user acceptance, and decision timelines from
+**15 explicitly simulated session recordings**, not hardcoded UI totals. The
+quality and reduction fields come from the pipeline's canonical
+`ContextAssessment`; the dashboard does not score the context again. It is
+read-only and makes no model or remote analytics calls.
+
+To use the team's real metadata instead:
+
+```powershell
+npm run --silent cli -- dashboard --audit-root 'C:\ContextOverflowLocal\telemetry'
+```
+
+Real-root launches default to interactive recordings and never fall back to
+sample data. The selected root must contain
+`sessions\<auditSessionId>.session\session.json` and per-producer JSONL streams
+under its `events` directory. Production plugin capture remains separate work.
+
 ## Score a log in 30 seconds
 
 The fastest way to see what this does. No store, no review, no plugin:

@@ -37,6 +37,8 @@ import type { CopilotPastedTextSource, ExpandedCopilotPastedTextPrompt } from ".
 import { stripCopilotHostContext } from "./paste-attachment.js";
 import type { WriteGateEnforcement } from "./write-gate.js";
 import { preparePipelineReview } from "./pipeline-composition.js";
+import { openAutomaticPasteAudit } from "./telemetry.js";
+import type { AutomaticPasteAuditOptions, AutomaticPasteAuditRecorder } from "./telemetry.js";
 
 export const AUTOMATIC_PASTE_MIN_LINES = 40;
 export const AUTOMATIC_PASTE_MIN_TOKENS = 1_000;
@@ -169,6 +171,7 @@ export interface AutomaticPasteTiming {
 
 export interface AutomaticPasteWorkflowOptions {
   readonly onTiming?: (timing: AutomaticPasteTiming) => void;
+  readonly telemetry?: Omit<AutomaticPasteAuditOptions, "workflowRoot">;
 }
 
 function defaultTimingSink(timing: AutomaticPasteTiming): void {
@@ -547,6 +550,7 @@ export class AutomaticPasteWorkflow {
   #tail: Promise<void> = Promise.resolve();
   #storeInstance: FileSystemStore | undefined;
   readonly #onTiming: (timing: AutomaticPasteTiming) => void;
+  readonly #telemetry: Promise<AutomaticPasteAuditRecorder | null>;
 
   constructor(root: string, options: AutomaticPasteWorkflowOptions = {}) {
     this.#root = root;
@@ -554,6 +558,37 @@ export class AutomaticPasteWorkflow {
     this.#statePath = join(root, "state.json");
     this.#originalPromptPath = join(root, "original-prompt.txt");
     this.#onTiming = options.onTiming ?? defaultTimingSink;
+    this.#telemetry = options.telemetry === undefined
+      ? Promise.resolve(null)
+      : openAutomaticPasteAudit({ ...options.telemetry, workflowRoot: root });
+  }
+
+  async #observe(operation: (telemetry: AutomaticPasteAuditRecorder) => Promise<void>): Promise<void> {
+    const telemetry = await this.#telemetry;
+    if (telemetry !== null) await operation(telemetry);
+  }
+
+  async #prepareWithTelemetry(
+    trigger: "initial" | "evidence-added" | "omission-restored" | "reprepared",
+    operation: () => Promise<ValidatedReview>,
+    addedSourceCount = 0,
+  ): Promise<ValidatedReview> {
+    await this.#observe((telemetry) => telemetry.preparationStarted(trigger));
+    const started = performance.now();
+    try {
+      const review = await operation();
+      await this.#observe((telemetry) => telemetry.preparationCompleted(review, performance.now() - started));
+      if (trigger !== "initial") {
+        await this.#observe((telemetry) => telemetry.evidenceUpdated(
+          trigger === "evidence-added" ? "sources-added" : trigger,
+          addedSourceCount,
+        ));
+      }
+      return review;
+    } catch (error) {
+      await this.#observe((telemetry) => telemetry.preparationFailed(performance.now() - started));
+      throw error;
+    }
   }
 
   async #readOriginalPrompt(state: AutomaticPasteState): Promise<string> {
@@ -661,19 +696,19 @@ export class AutomaticPasteWorkflow {
           const captured = capture === undefined
             ? [anonymousEvidence(`chat-paste-${awaitingState.sourceCount + 1}`, prompt)]
             : sourceCapture(prompt, capture).sources;
-          const review = await mark("add-evidence", async () => {
-            const store = await this.#store();
-            let current = await addAutomaticEvidenceReview(
-              store,
-              awaitingState.anchor,
-              awaitingState.binding,
-              captured[0] as AddedEvidence,
-            );
-            for (const evidence of captured.slice(1)) {
-              current = await addAutomaticEvidenceReview(store, awaitingState.anchor, current.binding, evidence);
-            }
-            return current;
-          });
+          const review = await mark("add-evidence", () => this.#prepareWithTelemetry("evidence-added", async () => {
+              const store = await this.#store();
+              let current = await addAutomaticEvidenceReview(
+                store,
+                awaitingState.anchor,
+                awaitingState.binding,
+                captured[0] as AddedEvidence,
+              );
+              for (const evidence of captured.slice(1)) {
+                current = await addAutomaticEvidenceReview(store, awaitingState.anchor, current.binding, evidence);
+              }
+              return current;
+            }, captured.length));
           const receipt = createReceiptSummary(review);
           const addedLines = captured.reduce((total, evidence) => total + countLines(evidence.content), 0);
           const nextState = {
@@ -719,7 +754,8 @@ export class AutomaticPasteWorkflow {
       const request = captured.request;
       const store = await mark("open-store", () => this.#store(true));
       const intake = await mark("ingest", () => ingestCaptured(request, captured.sources));
-      const review = await mark("prepare-context", () => prepareAutomaticPipelineReview(store, intake));
+      const review = await mark("prepare-context", () =>
+        this.#prepareWithTelemetry("initial", () => prepareAutomaticPipelineReview(store, intake)));
       const startedReview = await mark("start-review", async () => review);
       const receipt = createReceiptSummary(startedReview);
       const summary = summaryFor(receipt, startedReview.preparation, countLines(prompt), captured.sources.length);
@@ -769,7 +805,11 @@ export class AutomaticPasteWorkflow {
         name: filename,
         content,
       });
-      const review = await addAutomaticEvidenceReview(store, this.#state.anchor, this.#state.binding, evidence);
+      const review = await this.#prepareWithTelemetry(
+        "evidence-added",
+        () => addAutomaticEvidenceReview(store, this.#state!.anchor, this.#state!.binding, evidence),
+        1,
+      );
       const receipt = createReceiptSummary(review);
       const lineCount = this.#state.lineCount + countLines(content);
       const state = viewFor({
@@ -805,7 +845,10 @@ export class AutomaticPasteWorkflow {
         this.#state.request,
         [anonymousEvidence("edited-prompt-1", prompt)],
       );
-      const review = await prepareAutomaticPipelineReview(store, intake);
+      const review = await this.#prepareWithTelemetry(
+        "reprepared",
+        () => prepareAutomaticPipelineReview(store, intake),
+      );
       const receipt = createReceiptSummary(review);
       const lineCount = countLines(prompt);
       const state = viewFor({
@@ -828,7 +871,7 @@ export class AutomaticPasteWorkflow {
   async #validateContinuation(
     expected: AutomaticPasteContinueRequest,
     stage: "awaiting-decision" | "active",
-  ): Promise<{ prompt: string; state: AutomaticPasteState }> {
+  ): Promise<{ prompt: string; state: AutomaticPasteState; review: ValidatedReview }> {
     await this.#load(true);
     const state = this.#state;
     if (state?.stage !== stage) {
@@ -852,12 +895,14 @@ export class AutomaticPasteWorkflow {
       || review.binding.pipeline.projection.digest !== state.pipeline.projectionDigest) {
       throw new Error("The automatic paste review changed before dispatch; refresh the review before continuing.");
     }
-    return { state, prompt: state.summary.suggestedPrompt };
+    return { state, prompt: state.summary.suggestedPrompt, review };
   }
 
   async #dispatchContinuation(
     request: AutomaticPasteContinueRequest,
     selectPrompt: (accepted: { state: AutomaticPasteState; prompt: string }) => Promise<string> | string,
+    choice: "accepted" | "rejected",
+    recordSubmission: boolean,
     onContinue?: (prompt: string) => Promise<void>,
   ): Promise<{ prompt: string; state: AutomaticPasteState }> {
     return this.#exclusive(async () => {
@@ -866,15 +911,30 @@ export class AutomaticPasteWorkflow {
       if (prompt.trim().length === 0) {
         throw new Error("The selected prompt is empty; refresh the review before continuing.");
       }
+      if (recordSubmission && hashText(prompt) !== request.projectionDigest) {
+        throw new Error("The edited prompt differs from the assessed projection. Rescore it before continuing.");
+      }
       const state = viewFor({
         ...accepted.state,
         stage: "active",
         decisionAt: new Date().toISOString(),
       });
       await this.#save(state);
+      await this.#observe((telemetry) => telemetry.decided(choice, accepted.review));
       if (onContinue !== undefined) {
         await this.#validateContinuation(request, "active");
-        await onContinue(prompt);
+        const submittedAt = performance.now();
+        if (recordSubmission) {
+          await this.#observe((telemetry) => telemetry.submissionStarted(accepted.review, prompt));
+        }
+        try {
+          await onContinue(prompt);
+          if (recordSubmission) {
+            await this.#observe((telemetry) => telemetry.submissionFinished("submitted", performance.now() - submittedAt));
+          }
+        } catch (error) {
+          throw error;
+        }
       }
       return { state, prompt };
     });
@@ -888,6 +948,8 @@ export class AutomaticPasteWorkflow {
     return this.#dispatchContinuation(
       request,
       (accepted) => stripCopilotHostContext(request.prompt ?? accepted.prompt),
+      "accepted",
+      true,
       onContinue,
     );
   }
@@ -900,6 +962,8 @@ export class AutomaticPasteWorkflow {
     return this.#dispatchContinuation(
       request,
       (accepted) => this.#readOriginalPrompt(accepted.state),
+      "rejected",
+      false,
       onContinue,
     );
   }
@@ -916,6 +980,8 @@ export class AutomaticPasteWorkflow {
         decisionAt: new Date().toISOString(),
       });
       await this.#save(state);
+      const review = await loadReview(await this.#store(), state.anchor, state.binding);
+      await this.#observe((telemetry) => telemetry.decided("cancelled", review));
       return state;
     });
   }
@@ -936,6 +1002,8 @@ export class AutomaticPasteWorkflow {
       await this.#load();
       if (this.#state?.stage !== "active") return;
       if (request?.outcome !== "not-sent") return;
+      await this.#observe((telemetry) => telemetry.submissionFinished("not-submitted", 0));
+      await this.#observe((telemetry) => telemetry.reoffer());
       await this.#save(viewFor({
         ...this.#state,
         stage: "awaiting-decision",
@@ -951,19 +1019,34 @@ export class AutomaticPasteWorkflow {
         return null;
       }
       if (this.#state.stage !== "active") {
+        await this.#observe((telemetry) => telemetry.gate("deny"));
         return {
           decision: "deny",
           message: `Context Overflow is waiting for the user's decision on the ${this.#state.summary.percent}% evidence receipt. Choose an original-prompt handoff, rescore the edited prompt, or continue with the edited prompt before a durable action.`,
         };
       }
       if (this.#state.summary.verdict === "sufficient") {
+        await this.#observe((telemetry) => telemetry.gate("allow"));
         return { decision: "allow" };
       }
+      await this.#observe((telemetry) => telemetry.gate("caution"));
       return {
         decision: "caution",
         message: `The user explicitly chose to continue with ${this.#state.summary.percent}% ${this.#state.summary.verdict} evidence. Keep the recorded gaps explicit and do not infer missing facts.`,
       };
     });
+  }
+
+  async recordPresented(expected: unknown): Promise<void> {
+    await this.#exclusive(async () => {
+      const request = AutomaticPasteContinueRequestSchema.parse(expected);
+      const current = await this.#validateContinuation(request, "awaiting-decision");
+      await this.#observe((telemetry) => telemetry.presented(current.review));
+    });
+  }
+
+  async closeTelemetry(endSession = false): Promise<void> {
+    await this.#observe((telemetry) => telemetry.close(endSession));
   }
 }
 

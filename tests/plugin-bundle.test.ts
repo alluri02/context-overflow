@@ -150,6 +150,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.match(extension, /context-overflow-review/);
   assert.match(extension, /context-overflow-paste-review/);
   assert.match(extension, /expandCopilotPastedTextPrompt/);
+  assert.match(extension, /CONTEXT_OVERFLOW_AUDIT_ROOT/);
   assert.match(extension, /void joinSession\(/);
   assert.doesNotMatch(extension, /await joinSession\(/);
   assert.doesNotMatch(extension, /\bgateActive\b/);
@@ -168,8 +169,9 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
       .runtimeCandidates(join(bundle, "com.github.copilot", "extensions", "context-overflow"))[0],
     join(bundle, "runtime", "extension-runtime.mjs"),
   );
-  assert.match(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "paste-canvas.mjs"), "utf8"),
-    /Go ahead with original prompt/);
+  const pasteCanvas = await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "paste-canvas.mjs"), "utf8");
+  assert.match(pasteCanvas, /Go ahead with original prompt/);
+  assert.match(pasteCanvas, /\/api\/presented/);
   await import(pathToFileURL(join(bundle, "runtime", "extension-runtime.mjs")).href);
   assert.ok(!(await readdir(bundle)).includes(".claude-plugin"));
   assert.ok(!(await readdir(bundle)).includes(".mcp.json"));

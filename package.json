@@ -20,7 +20,9 @@
     "packages/review",
     "packages/casefile",
     "packages/eval",
+    "packages/observability",
     "apps/preview",
+    "apps/dashboard",
     "apps/cli",
     "apps/plugin"
   ],
@@ -28,7 +30,7 @@
     "rolldown": "1.2.7"
   },
   "scripts": {
-    "build": "tsc -b && npm run build:client --workspace=@context-overflow/preview && npm run bundle",
+    "build": "tsc -b && npm run build:client --workspace=@context-overflow/preview && npm run build:client --workspace=@context-overflow/dashboard && npm run bundle",
     "bundle": "node scripts/bundle.mjs",
     "typecheck": "tsc -b && tsc -p tests/tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.ts",
@@ -36,7 +38,8 @@
     "demo": "node apps/cli/bin/context-overflow.js demo",
     "demo:video": "node scripts/demo-video.mjs",
     "eval": "node apps/cli/bin/context-overflow.js eval",
-    "goldens:workflow": "node scripts/workflow-goldens.mjs"
+    "goldens:workflow": "node scripts/workflow-goldens.mjs",
+    "dashboard": "node apps/cli/bin/context-overflow.js dashboard --demo"
   },
   "devDependencies": {
     "@types/node": "24.13.3",

@@ -76,6 +76,35 @@ current terminal environment:
 [Environment]::SetEnvironmentVariable('CONTEXT_OVERFLOW_CONFIG', 'C:\work\context-config.json', 'User')
 ```
 
+To enable the local production audit trail for automatic paste reviews, set a
+separate owner-controlled directory:
+
+```powershell
+[Environment]::SetEnvironmentVariable(
+  'CONTEXT_OVERFLOW_AUDIT_ROOT',
+  'C:\ContextOverflowLocal\telemetry',
+  'User'
+)
+```
+
+Restart the host after changing the variable. The extension then writes
+append-only `.session` metadata under that root. It records the pipeline's
+bounded `ContextAssessment` metrics projection together with offer, decision,
+gate, and prepared-context submission events. It does not store source text,
+prompts, responses, assessment prose, suggested-evidence text, or source paths.
+Recording is optional and failures never weaken or block the plugin's existing
+review and permission behavior.
+
+Inspect the resulting records in another terminal:
+
+```powershell
+npm run --silent cli -- dashboard --audit-root 'C:\ContextOverflowLocal\telemetry'
+```
+
+The current production writer covers the automatic-paste extension flow.
+Configured MCP review and isolated handoff are not yet recorded and therefore
+must not be interpreted as zero usage in the dashboard.
+
 An already-open terminal or VS Code process does not refresh its environment
 from the user profile. When launching Desktop from that process, set the current
 process value explicitly before `Start-Process`:
