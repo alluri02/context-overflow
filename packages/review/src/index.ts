@@ -8,7 +8,8 @@ export type {
 export {
   startReview, restoreReview, reprepareReview, addEvidenceReview, revokeReview, consumeApprovedReview, loadReview,
   readStoredReview, publishPipelineReview, startPipelineReview, intakeWithEvidence,
-  assertPipelineIntegrity, assertStoredPipelineIntegrity,
+  assertEvidenceCoveragePermits, assertPipelineIntegrity,
+  assertStoredEvidenceCoveragePermits, assertStoredPipelineIntegrity,
 } from "./workflow.js";
 export type { PipelineMutationOptions, ValidatedReview } from "./workflow.js";
 export {
@@ -39,14 +40,13 @@ export {
 export type { AssessmentBody, PipelineAssessment } from "./pipeline-assessment.js";
 export type { ProtectStageResult } from "./stages/protect.js";
 export type { VerifyStageResult } from "./stages/verify.js";
-export { passThroughProtect, protectEvidence } from "./stages/protect.js";
-export { passThroughVerify, verifyEvidenceIntegrity } from "./stages/verify.js";
+export { passThroughProtect } from "./stages/protect.js";
+export { passThroughVerify } from "./stages/verify.js";
 export * from "./evidence-coverage-v2/index.js";
 export { scoreWithLegacySufficiency } from "./legacy-score.js";
 export {
   BINARY_PIPELINE_POLICY,
   createReviewPipelineDependencies,
-  evidenceCoverageIdentityFor,
   runReviewPipeline,
   prepareReviewPipeline,
 } from "./pipeline-composition.js";

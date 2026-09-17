@@ -1,11 +1,9 @@
 import {
   adaptBinaryWorkflowClassification,
   BinaryWorkflowClassificationSchema,
-  hashText,
   type AuthorizedSourceComparison,
   type ClassificationInput,
   type ExplicitSourceScope,
-  type EvidenceCoverageV2Identity,
   type IntakeOutput,
   type OriginalAnalysis,
   type ProjectionBinding,
@@ -29,40 +27,24 @@ import {
   type ContextPipelineProjectionFactory,
 } from "./context-pipeline.js";
 import type { ValidatedReview } from "./workflow.js";
-import { protectEvidence } from "./stages/protect.js";
-import { verifyEvidenceIntegrity } from "./stages/verify.js";
+import { passThroughProtect } from "./stages/protect.js";
+import { passThroughVerify } from "./stages/verify.js";
 import { scoreWithLegacySufficiency } from "./legacy-score.js";
+import type { EvidenceCoverageV2Ports } from "./evidence-coverage-v2/index.js";
 
 export const BINARY_PIPELINE_POLICY = PipelinePolicyIdentitySchema.parse({
   classifierVersion: "binary-workflow-rules-v2",
   analysisVersion: "analysis-v1",
   reductionPolicy: { id: "reversible", version: "v1" },
-  protectionVersion: "evidence-protection-v1",
-  verificationVersion: "evidence-integrity-v1",
+  protectionVersion: "passthrough-v1",
+  verificationVersion: "passthrough-v1",
 });
-
-export async function evidenceCoverageIdentityFor(
-  store: ReviewStore,
-  preparation: ValidatedPreparation,
-): Promise<EvidenceCoverageV2Identity> {
-  const head = await store.readJournal("preparation", preparation.caseHandle);
-  if (head === null || head.digest === null || head.revision < 1) {
-    throw new TypeError("A persisted preparation epoch is required for Evidence Coverage v2.");
-  }
-  return {
-    caseHandle: preparation.caseHandle,
-    packageId: preparation.document.context.id,
-    packageDigest: hashText(JSON.stringify(preparation.document)),
-    payloadDigest: hashText(preparation.document.context.preparedText),
-    preparationRevision: head.revision,
-    preparationDigest: head.digest,
-  };
-}
 
 export interface ReviewPipelineDependencyOptions {
   readonly scope?: ExplicitSourceScope;
   readonly classification?: BinaryWorkflowClassification;
   readonly preparation?: ValidatedPreparation;
+  readonly evidenceCoverage?: EvidenceCoverageV2Ports;
 }
 
 export function createReviewPipelineDependencies(
@@ -145,8 +127,8 @@ export function createReviewPipelineDependencies(
         return { ...result, originalAnalysis: input.originalAnalysis };
       },
     },
-    protector: { protect: protectEvidence },
-    verifier: { verify: verifyEvidenceIntegrity },
+    protector: { protect: passThroughProtect },
+    verifier: { verify: passThroughVerify },
     score: { score: scoreWithLegacySufficiency },
   };
 }
@@ -159,6 +141,7 @@ export interface ReviewPipelinePreparationOptions {
   readonly scope?: ExplicitSourceScope;
   readonly reductionOptions?: ReductionOptions;
   readonly anchorCaseHandle?: string;
+  readonly evidenceCoverage?: EvidenceCoverageV2Ports;
 }
 
 export interface ReviewPipelinePreparationInput {
@@ -211,7 +194,6 @@ export async function runReviewPipeline(
     {
       classificationInput,
       currentPolicy: BINARY_PIPELINE_POLICY,
-      evidenceCoverageIdentity: await evidenceCoverageIdentityFor(input.store, preparation),
       ...(input.options.projection === undefined ? {} : { projection: input.options.projection }),
       ...(input.options.projectionFactory === undefined
         ? {}
@@ -232,5 +214,11 @@ export async function prepareReviewPipeline(
 ): Promise<ValidatedReview> {
   const { assessment } = await runReviewPipeline(input);
   const { startPipelineReview } = await import("./workflow.js");
-  return startPipelineReview(input.store, assessment, input.signal, input.options.anchorCaseHandle);
+  return startPipelineReview(
+    input.store,
+    assessment,
+    input.signal,
+    input.options.anchorCaseHandle,
+    input.options.evidenceCoverage,
+  );
 }

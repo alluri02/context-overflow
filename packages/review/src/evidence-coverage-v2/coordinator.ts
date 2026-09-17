@@ -50,8 +50,22 @@ export async function calculatePipelineEvidenceCoverageV2(
   if (input.identity === undefined) {
     return unavailableEvidenceCoverageV2("optimizer-assessment-missing");
   }
+  const envelope = input.assessment.body.classificationEnvelope;
+  if (envelope === undefined) {
+    return unavailableEvidenceCoverageV2("optimizer-assessment-malformed");
+  }
+  if (input.assessment.body.preparation.caseHandle !== input.preparation.caseHandle
+    || input.assessment.body.preparation.preparedTextHash
+      !== input.identity.payloadDigest) {
+    return unavailableEvidenceCoverageV2("optimizer-assessment-stale-identity");
+  }
   const context = await adaptPipelineEvidenceCoverageInput({
-    ...input,
+    intake: input.preparation.root.intake,
+    envelope,
+    optimization: input.assessment.body.optimization,
+    preparation: input.preparation,
+    ...(input.ports === undefined ? {} : { ports: input.ports }),
+    ...(input.signal === undefined ? {} : { signal: input.signal }),
     identity: input.identity,
   });
   const shared = {
@@ -64,7 +78,7 @@ export async function calculatePipelineEvidenceCoverageV2(
     runRelevance: providerRegistry.provider("run_relevance").derive(context),
     eventSequence: providerRegistry.provider("event_sequence").derive(context),
   };
-  const facts = input.envelope.routing.kind === "ci-failure" ? {
+  const facts = envelope.routing.kind === "ci-failure" ? {
     workflow: "ci-failure",
     ...shared,
   } : {

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   AssessmentBodySchema,
-  EvidenceCoverageV2IdentitySchema,
   AuthorizedSourceComparisonSchema,
   BinaryWorkflowClassificationSchema,
   ClassificationInputSchema,
@@ -34,8 +33,6 @@ import {
   type SufficiencyReport,
   type VerificationInput,
   type VerificationResult,
-  type EvidenceCoverageV2Projection,
-  type EvidenceCoverageV2Identity,
 } from "@context-overflow/core";
 import { analyzeOriginalSources } from "@context-overflow/evidence";
 import type { OriginalAnalysisInput } from "@context-overflow/evidence";
@@ -48,7 +45,6 @@ import type {
   VerifierPort,
   WorkflowClassifierPort,
 } from "./pipeline-ports.js";
-import { calculatePipelineEvidenceCoverageV2 } from "./evidence-coverage-v2/index.js";
 
 export type ContextPipelineAssessment = PipelineAssessment;
 
@@ -79,7 +75,6 @@ export interface ContextPipelineInput {
   readonly baseReviewBinding?: AssessmentBody["baseReviewBinding"];
   readonly exactSourceBlocks?: readonly string[];
   readonly authorizedSourceComparisons?: readonly AuthorizedSourceComparison[];
-  readonly evidenceCoverageIdentity?: EvidenceCoverageV2Identity;
 }
 
 export interface ContextPipelineProjectionContext {
@@ -90,7 +85,6 @@ export interface ContextPipelineProjectionContext {
   readonly contextAssessment: ContextAssessment;
   readonly protection: ProtectionResult;
   readonly verification: VerificationResult;
-  readonly evidenceCoverageV2: EvidenceCoverageV2Projection;
   readonly legacyScore: SufficiencyReport;
 }
 
@@ -134,8 +128,6 @@ function validateInput(input: ContextPipelineInput): ContextPipelineInput {
   const exactSourceBlocks = input.exactSourceBlocks?.map((block) => TextSchema.parse(block));
   const authorizedSourceComparisons = input.authorizedSourceComparisons?.map((comparison) =>
     AuthorizedSourceComparisonSchema.parse(comparison));
-  const evidenceCoverageIdentity = input.evidenceCoverageIdentity === undefined
-    ? undefined : EvidenceCoverageV2IdentitySchema.parse(input.evidenceCoverageIdentity);
   return {
     ...input,
     classificationInput,
@@ -143,7 +135,6 @@ function validateInput(input: ContextPipelineInput): ContextPipelineInput {
     ...(projection === undefined ? {} : { projection }),
     ...(exactSourceBlocks === undefined ? {} : { exactSourceBlocks }),
     ...(authorizedSourceComparisons === undefined ? {} : { authorizedSourceComparisons }),
-    ...(evidenceCoverageIdentity === undefined ? {} : { evidenceCoverageIdentity }),
   };
 }
 
@@ -245,17 +236,6 @@ export async function runContextPipeline(
   assertSamePayload(protection, verification.input, "Verify");
   throwIfCancelled(cancellation);
 
-  const evidenceCoverageV2 = await calculatePipelineEvidenceCoverageV2({
-    intake: input.classificationInput.intake,
-    envelope,
-    optimization,
-    verification,
-    ...(input.evidenceCoverageIdentity === undefined
-      ? {} : { identity: input.evidenceCoverageIdentity }),
-    signal: cancellation.signal,
-  });
-  throwIfCancelled(cancellation);
-
   const scored = await dependencies.score.score(
     legacyScoreInput(input, optimization),
     cancellation,
@@ -272,7 +252,6 @@ export async function runContextPipeline(
         contextAssessment,
         protection,
         verification,
-        evidenceCoverageV2,
         legacyScore: score,
       }));
   if (projection === undefined) {
@@ -292,10 +271,8 @@ export async function runContextPipeline(
     contextAssessment,
     protection,
     verification,
-    evidenceCoverageV2,
     legacyScore: score,
-    scoreSource: evidenceCoverageV2.status === "available"
-      ? "evidence-coverage-v2" : "legacy-sufficiency-v1",
+    scoreSource: "legacy-sufficiency-v1",
     projection,
     baseReviewBinding,
   });

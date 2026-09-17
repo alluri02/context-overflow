@@ -51,7 +51,7 @@ const BinaryPipelineClassificationIdentitySchema = z.strictObject({
   }
 });
 
-const PipelineIdentitySchema = z.strictObject({
+const PipelineIdentityV2Schema = z.strictObject({
   assessment: z.strictObject({ handle: RetrievalHandleSchema, digest: HashSchema, schemaVersion: z.literal(1) }),
   projection: z.strictObject({ digest: HashSchema, schemaVersion: z.literal(1), kind: z.enum(["automatic-conversation", "configured-handoff", "manual"]) }),
   task: HashSchema.nullable(),
@@ -63,17 +63,42 @@ const PipelineIdentitySchema = z.strictObject({
   policy: z.strictObject({ classifierVersion: IdentifierSchema, analysisVersion: IdentifierSchema, reductionPolicyVersion: IdentifierSchema }),
 });
 
-export const PipelineReviewBindingSchema = z.strictObject({
+const PipelineReviewBindingV2Schema = z.strictObject({
   schemaVersion: z.literal(2),
   anchorCaseHandle: RetrievalHandleSchema,
   caseHandle: RetrievalHandleSchema,
   generation: z.uuid(),
   revision: RevisionSchema,
   ...ReviewSubjectSchema.shape,
-  pipeline: PipelineIdentitySchema,
+  pipeline: PipelineIdentityV2Schema,
 });
 
-export const ReviewBindingSchema = z.union([LegacyReviewBindingSchema, PipelineReviewBindingSchema]);
+const EvidenceCoverageSidecarIdentitySchema = z.strictObject({
+  handle: RetrievalHandleSchema,
+  digest: HashSchema,
+  schemaVersion: z.literal(2),
+  deliveryDigest: HashSchema,
+});
+
+const PipelineIdentityV3Schema = PipelineIdentityV2Schema.extend({
+  evidenceCoverage: EvidenceCoverageSidecarIdentitySchema,
+});
+
+export const PipelineReviewBindingSchema = z.strictObject({
+  schemaVersion: z.literal(3),
+  anchorCaseHandle: RetrievalHandleSchema,
+  caseHandle: RetrievalHandleSchema,
+  generation: z.uuid(),
+  revision: RevisionSchema,
+  ...ReviewSubjectSchema.shape,
+  pipeline: PipelineIdentityV3Schema,
+});
+
+export const ReviewBindingSchema = z.union([
+  LegacyReviewBindingSchema,
+  PipelineReviewBindingV2Schema,
+  PipelineReviewBindingSchema,
+]);
 export type ReviewBinding = z.infer<typeof ReviewBindingSchema>;
 export type ReviewSubject = z.infer<typeof ReviewSubjectSchema>;
 
@@ -102,7 +127,7 @@ const LegacyReviewStateSchema = z.strictObject({
   }
 });
 
-export const PipelineReviewStateSchema = z.strictObject({
+const PipelineReviewStateV2Schema = z.strictObject({
   schemaVersion: z.literal(2),
   anchorCaseHandle: RetrievalHandleSchema,
   caseHandle: RetrievalHandleSchema,
@@ -112,7 +137,7 @@ export const PipelineReviewStateSchema = z.strictObject({
   reason: z.enum(["opened", "restoring", "reprepared", "evidence-added", "approved", "rejected", "revoked", "validation-failed"]),
   subject: ReviewSubjectSchema.nullable(),
   decision: DecisionSchema.nullable(),
-  pipeline: PipelineIdentitySchema.nullable(),
+  pipeline: PipelineIdentityV2Schema.nullable(),
 }).superRefine((state, context) => {
   if ((state.status === "invalidated") !== (state.subject === null)
     || (state.status === "approved") !== (state.decision !== null)
@@ -124,9 +149,35 @@ export const PipelineReviewStateSchema = z.strictObject({
   }
 });
 
-export const ReviewStateSchema = z.union([LegacyReviewStateSchema, PipelineReviewStateSchema]);
+export const PipelineReviewStateSchema = z.strictObject({
+  schemaVersion: z.literal(3),
+  anchorCaseHandle: RetrievalHandleSchema,
+  caseHandle: RetrievalHandleSchema,
+  revision: RevisionSchema,
+  generation: z.uuid(),
+  status: z.enum(["pending", "approved", "rejected", "invalidated"]),
+  reason: z.enum(["opened", "restoring", "reprepared", "evidence-added", "approved", "rejected", "revoked", "validation-failed"]),
+  subject: ReviewSubjectSchema.nullable(),
+  decision: DecisionSchema.nullable(),
+  pipeline: PipelineIdentityV3Schema.nullable(),
+}).superRefine((state, context) => {
+  if ((state.status === "invalidated") !== (state.subject === null)
+    || (state.status === "approved") !== (state.decision !== null)
+    || (state.decision !== null && state.decision.reviewedRevision !== state.revision - 2)) {
+    context.addIssue({ code: "custom", message: "Inconsistent pipeline review status, subject or decision revision." });
+  }
+  if (state.status === "pending" && state.pipeline === null) {
+    context.addIssue({ code: "custom", path: ["pipeline"], message: "A v3 pending review requires pipeline and Evidence Coverage metadata." });
+  }
+});
+
+export const ReviewStateSchema = z.union([
+  LegacyReviewStateSchema,
+  PipelineReviewStateV2Schema,
+  PipelineReviewStateSchema,
+]);
 export type ReviewState = z.infer<typeof ReviewStateSchema>;
-export type PipelineIdentity = z.infer<typeof PipelineIdentitySchema>;
+export type PipelineIdentity = z.infer<typeof PipelineIdentityV3Schema>;
 
 export const AddedEvidenceSchema = z.strictObject({
   id: IdentifierSchema,

@@ -5,14 +5,23 @@ import { fileURLToPath } from "node:url";
 import { hashText, type EvidenceCoverageV2Report } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
 import { FileSystemStore } from "@context-overflow/retrieval";
-import { runReviewPipeline } from "@context-overflow/review";
+import {
+  createEvidenceCoverageRecord,
+  runReviewPipeline,
+  type EvidenceCoverageRecord,
+} from "@context-overflow/review";
 
 const fixtureRoot = fileURLToPath(new URL("../fixtures/pipeline-pivot/", import.meta.url));
 
-export async function prepareGoldenCoverage(
+export async function prepareGoldenPipeline(
   context: TestContext,
   scenario: "ci-noise-gap" | "unit-test-noise",
-): Promise<EvidenceCoverageV2Report> {
+): Promise<{
+  readonly store: FileSystemStore;
+  readonly assessment: Awaited<ReturnType<typeof runReviewPipeline>>["assessment"];
+  readonly preparation: Awaited<ReturnType<typeof runReviewPipeline>>["preparation"];
+  readonly record: EvidenceCoverageRecord;
+}> {
   const sources = scenario === "ci-noise-gap"
     ? [{ id: "ci-log", path: "ci-noise-gap/ci.log" }]
     : [
@@ -32,7 +41,7 @@ export async function prepareGoldenCoverage(
   const directory = await mkdtemp(join(process.cwd(), ".evidence-coverage-golden-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
   const store = await FileSystemStore.open(join(directory, "store"));
-  const { assessment } = await runReviewPipeline({
+  const { assessment, preparation } = await runReviewPipeline({
     store,
     intake,
     options: {
@@ -50,11 +59,19 @@ export async function prepareGoldenCoverage(
       },
     },
   });
-  const coverage = assessment.body.evidenceCoverageV2;
-  if (coverage?.status !== "available") {
-    throw new Error("Expected an available Evidence Coverage v2 report.");
-  }
-  return coverage;
+  const record = await createEvidenceCoverageRecord({
+    store,
+    assessment,
+    preparation,
+  });
+  return { store, assessment, preparation, record };
+}
+
+export async function prepareGoldenCoverage(
+  context: TestContext,
+  scenario: "ci-noise-gap" | "unit-test-noise",
+): Promise<EvidenceCoverageV2Report> {
+  return (await prepareGoldenPipeline(context, scenario)).record.body.result;
 }
 
 export function parameterResults(report: EvidenceCoverageV2Report) {

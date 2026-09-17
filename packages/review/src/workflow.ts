@@ -20,12 +20,18 @@ import type { AddedEvidence, ReviewBinding, ReviewState, ReviewSubject } from ".
 import {
   BINARY_PIPELINE_POLICY,
   createReviewPipelineDependencies,
-  evidenceCoverageIdentityFor,
 } from "./pipeline-composition.js";
 import { runContextPipeline } from "./context-pipeline.js";
 import type { ContextPipelineProjectionFactory } from "./context-pipeline.js";
 import { getPipelineAssessment, putPipelineAssessment, publishPipelineReviewReference } from "./pipeline-assessment.js";
 import type { PipelineAssessment } from "@context-overflow/core";
+import {
+  createEvidenceCoverageRecord,
+  getEvidenceCoverageRecord,
+  putEvidenceCoverageRecord,
+  type EvidenceCoverageRecord,
+  type EvidenceCoverageV2Ports,
+} from "./evidence-coverage-v2/index.js";
 
 // One active review per trusted store. A second CLI/server supersedes the first,
 // even when it opens a restored case under a different anchor.
@@ -39,6 +45,7 @@ export interface ValidatedReview extends StoredReview {
   binding: ReviewBinding;
   preparation: ValidatedPreparation;
   pipeline?: PipelineAssessment;
+  evidenceCoverage?: EvidenceCoverageRecord;
 }
 
 function version(head: JournalHead | null): JournalVersion {
@@ -91,7 +98,7 @@ function invalidated(previous: ReviewState, reason: ReviewState["reason"]): Revi
     subject: null,
     decision: null,
   };
-  if (next.schemaVersion === 2) {
+  if (next.schemaVersion === 2 || next.schemaVersion === 3) {
     next.pipeline = null;
   }
   return next;
@@ -110,13 +117,20 @@ export function bindingFor(state: ReviewState): ReviewBinding {
   if (state.subject === null) {
     throw stale();
   }
-  const binding = state.schemaVersion === 2 && state.pipeline !== null
+  const binding = state.schemaVersion === 3 && state.pipeline !== null
     ? {
-        schemaVersion: 2 as const,
+        schemaVersion: 3 as const,
         anchorCaseHandle: state.anchorCaseHandle, caseHandle: state.caseHandle,
         generation: state.generation, revision: state.revision, ...state.subject,
         pipeline: state.pipeline,
       }
+    : state.schemaVersion === 2 && state.pipeline !== null
+      ? {
+          schemaVersion: 2 as const,
+          anchorCaseHandle: state.anchorCaseHandle, caseHandle: state.caseHandle,
+          generation: state.generation, revision: state.revision, ...state.subject,
+          pipeline: state.pipeline,
+        }
     : {
         anchorCaseHandle: state.anchorCaseHandle, caseHandle: state.caseHandle,
         generation: state.generation, revision: state.revision, ...state.subject,
@@ -168,7 +182,7 @@ export async function loadReview(store: ReviewStore, expectedAnchor: string, exp
     throw stale();
   }
   await assertCurrent(store, stored);
-  if (state.schemaVersion !== 2 || state.pipeline === null) {
+  if ((state.schemaVersion !== 2 && state.schemaVersion !== 3) || state.pipeline === null) {
     return { ...stored, preparation };
   }
   const pipeline = await getPipelineAssessment(store, state.pipeline.assessment.handle);
@@ -178,7 +192,30 @@ export async function loadReview(store: ReviewStore, expectedAnchor: string, exp
     || pipeline.body.projection.kind !== state.pipeline.projection.kind) {
     throw new ReviewError("invalid-review", "The pipeline assessment no longer matches the current review binding.");
   }
-  return { ...stored, preparation, pipeline };
+  if (state.schemaVersion === 2) {
+    return { ...stored, preparation, pipeline };
+  }
+  const subject = state.subject;
+  if (subject === null) {
+    throw stale();
+  }
+  const evidenceCoverage = await getEvidenceCoverageRecord(
+    store,
+    state.pipeline.evidenceCoverage.handle,
+  );
+  if (evidenceCoverage.digest !== state.pipeline.evidenceCoverage.digest
+    || evidenceCoverage.body.assessmentDigest !== pipeline.digest
+    || evidenceCoverage.body.caseHandle !== preparation.caseHandle
+    || evidenceCoverage.body.preparedTextHash !== subject.payloadDigest
+    || evidenceCoverage.body.preparationRevision !== subject.casePreparation.revision
+    || evidenceCoverage.body.preparationDigest !== subject.casePreparation.digest
+    || evidenceCoverage.body.deliveryDigest !== state.pipeline.evidenceCoverage.deliveryDigest) {
+    throw new ReviewError(
+      "invalid-review",
+      "The Evidence Coverage sidecar no longer matches the assessment, preparation, or delivery binding.",
+    );
+  }
+  return { ...stored, preparation, pipeline, evidenceCoverage };
 }
 
 export async function publishPipelineReview(
@@ -186,6 +223,7 @@ export async function publishPipelineReview(
   assessment: PipelineAssessment,
   signal?: AbortSignal,
   anchorCaseHandle?: string,
+  evidenceCoveragePorts?: EvidenceCoverageV2Ports,
 ): Promise<ValidatedReview> {
   const anchor = anchorCaseHandle ?? assessment.body.preparation.caseHandle;
   const previous = await readStoredReview(store);
@@ -199,10 +237,23 @@ export async function publishPipelineReview(
     : await writeReview(store, previous, invalidated(previous.state, "opened"));
   signal?.throwIfAborted();
 
-  return publishPipelineAssessment(store, assessment, anchor, changing, "opened", signal);
+  return publishPipelineAssessment(
+    store,
+    assessment,
+    anchor,
+    changing,
+    "opened",
+    signal,
+    evidenceCoveragePorts,
+  );
 }
 
-function pipelineIdentityFor(assessmentHandle: string, assessment: PipelineAssessment) {
+function pipelineIdentityFor(
+  assessmentHandle: string,
+  assessment: PipelineAssessment,
+  evidenceCoverageHandle: string,
+  evidenceCoverage: EvidenceCoverageRecord,
+) {
   const envelope = assessment.body.classificationEnvelope;
   if (envelope === undefined) {
     throw new ReviewError("invalid-review", "A pipeline review requires the binary classification envelope.");
@@ -226,6 +277,12 @@ function pipelineIdentityFor(assessmentHandle: string, assessment: PipelineAsses
       analysisVersion: assessment.body.policy.analysisVersion,
       reductionPolicyVersion: assessment.body.policy.reductionPolicy.version,
     },
+    evidenceCoverage: {
+      handle: evidenceCoverageHandle,
+      digest: evidenceCoverage.digest,
+      schemaVersion: 2 as const,
+      deliveryDigest: evidenceCoverage.body.deliveryDigest,
+    },
   } as const;
 }
 
@@ -236,13 +293,22 @@ async function publishPipelineAssessment(
   changing: StoredReview | null,
   reason: ReviewState["reason"],
   signal?: AbortSignal,
+  evidenceCoveragePorts?: EvidenceCoverageV2Ports,
 ): Promise<ValidatedReview> {
   const assessmentHandle = await putPipelineAssessment(store, assessment);
   signal?.throwIfAborted();
   const preparation = await loadPreparedContext(store, assessment.body.preparation.caseHandle);
   const subject = await subjectFor(store, anchor, preparation);
-  const state: Extract<ReviewState, { schemaVersion: 2 }> = {
-    schemaVersion: 2,
+  const evidenceCoverage = await createEvidenceCoverageRecord({
+    store,
+    assessment,
+    preparation,
+    ...(evidenceCoveragePorts === undefined ? {} : { ports: evidenceCoveragePorts }),
+    ...(signal === undefined ? {} : { signal }),
+  });
+  const evidenceCoverageHandle = await putEvidenceCoverageRecord(store, evidenceCoverage);
+  const state: Extract<ReviewState, { schemaVersion: 3 }> = {
+    schemaVersion: 3,
     anchorCaseHandle: anchor,
     caseHandle: assessment.body.preparation.caseHandle,
     revision: (changing?.state.revision ?? 0) + 1,
@@ -251,7 +317,12 @@ async function publishPipelineAssessment(
     reason,
     subject,
     decision: null,
-    pipeline: pipelineIdentityFor(assessmentHandle, assessment),
+    pipeline: pipelineIdentityFor(
+      assessmentHandle,
+      assessment,
+      evidenceCoverageHandle,
+      evidenceCoverage,
+    ),
   };
   signal?.throwIfAborted();
   await publishPipelineReviewReference(store, version(changing?.head ?? null), state);
@@ -265,8 +336,17 @@ export async function publishPipelineMutationReview(
   changing: StoredReview,
   reason: Extract<ReviewState["reason"], "opened" | "evidence-added" | "restoring" | "reprepared">,
   signal?: AbortSignal,
+  evidenceCoveragePorts?: EvidenceCoverageV2Ports,
 ): Promise<ValidatedReview> {
-  return publishPipelineAssessment(store, assessment, anchor, changing, reason, signal);
+  return publishPipelineAssessment(
+    store,
+    assessment,
+    anchor,
+    changing,
+    reason,
+    signal,
+    evidenceCoveragePorts,
+  );
 }
 
 export async function startPipelineReview(
@@ -274,8 +354,15 @@ export async function startPipelineReview(
   assessment: PipelineAssessment,
   signal?: AbortSignal,
   anchorCaseHandle?: string,
+  evidenceCoveragePorts?: EvidenceCoverageV2Ports,
 ): Promise<ValidatedReview> {
-  return publishPipelineReview(store, assessment, signal, anchorCaseHandle);
+  return publishPipelineReview(
+    store,
+    assessment,
+    signal,
+    anchorCaseHandle,
+    evidenceCoveragePorts,
+  );
 }
 
 export async function beginReviewChange(store: ReviewStore, expectedAnchor: string, binding: ReviewBinding, reason: ReviewState["reason"]) {
@@ -305,6 +392,7 @@ export interface PipelineMutationOptions {
   readonly exactSourceBlocks?: readonly string[];
   readonly authorizedSourceComparisons?: readonly AuthorizedSourceComparison[];
   readonly signal?: AbortSignal;
+  readonly evidenceCoverage?: EvidenceCoverageV2Ports;
 }
 
 function pipelineClassificationInput(intake: ValidatedPreparation["root"]["intake"]) {
@@ -328,7 +416,9 @@ async function reevaluatePipelineReview(
   options: PipelineMutationOptions = {},
   intakeOverride?: ValidatedPreparation["root"]["intake"],
 ): Promise<ValidatedReview> {
-  if (candidate.pipeline === undefined || candidate.state.schemaVersion !== 2 || candidate.state.pipeline === null) {
+  if (candidate.pipeline === undefined
+    || (candidate.state.schemaVersion !== 2 && candidate.state.schemaVersion !== 3)
+    || candidate.state.pipeline === null) {
     throw new ReviewError("invalid-review", "Pipeline reevaluation requires a validated pipeline-backed review.");
   }
   const intake = intakeOverride ?? preparation.root.intake;
@@ -375,7 +465,6 @@ async function reevaluatePipelineReview(
       currentReview: baseReviewBinding,
       baseReviewBinding,
       currentPolicy: BINARY_PIPELINE_POLICY,
-      evidenceCoverageIdentity: await evidenceCoverageIdentityFor(store, rebuilt),
       projectionFactory,
       ...(options.exactSourceBlocks === undefined ? {} : { exactSourceBlocks: options.exactSourceBlocks }),
       ...(options.authorizedSourceComparisons === undefined
@@ -394,6 +483,7 @@ async function reevaluatePipelineReview(
     changing,
     reason,
     options.signal,
+    options.evidenceCoverage,
   );
 }
 
@@ -402,7 +492,7 @@ export async function startReview(store: ReviewStore, expectedAnchor: string): P
     throw new ReviewError("invalid-request", "Starting a review requires an independently selected case handle.");
   }
   const previous = await readStoredReview(store);
-  if (previous?.state.schemaVersion === 2
+  if ((previous?.state.schemaVersion === 2 || previous?.state.schemaVersion === 3)
     && previous.state.pipeline !== null
     && previous.state.anchorCaseHandle === expectedAnchor) {
     const candidate = await loadReview(store, expectedAnchor, bindingFor(previous.state));
@@ -548,16 +638,37 @@ export function assertPipelineIntegrity(
   code: "unsafe-readiness" | "not-approved",
 ): void {
   if (review.pipeline === undefined) return;
-  const verification = review.pipeline.body.verification;
-  if (verification.implementation !== "evidence-integrity-v1"
-    || verification.decision !== "passed") {
+  if (review.preparation.integrity !== "validated") {
     throw new ReviewError(
       code,
-      verification.implementation === "passthrough-v1"
-        ? "This pipeline assessment predates real evidence-integrity verification. Reprepare it before approval or handoff."
-        : "Protected evidence integrity verification failed. Reprepare from trusted source evidence before approval or handoff.",
+      "Validated preparation integrity is unavailable. Reprepare from trusted source evidence before approval or handoff.",
     );
   }
+  if (review.state.schemaVersion !== 3 || review.evidenceCoverage === undefined) {
+    throw new ReviewError(
+      code,
+      "This pipeline review has no current Evidence Coverage sidecar. Re-prepare through the current pipeline.",
+    );
+  }
+}
+
+export function assertEvidenceCoveragePermits(
+  review: ValidatedReview,
+  code: "unsafe-readiness" | "not-approved",
+): EvidenceCoverageRecord | undefined {
+  if (review.pipeline === undefined) return undefined;
+  assertPipelineIntegrity(review, code);
+  const sidecar = review.evidenceCoverage!;
+  if (sidecar.body.gate.decision !== "proceed"
+    || sidecar.body.deliveryProjection.status !== "sendable") {
+    throw new ReviewError(
+      code,
+      sidecar.body.result.verdict === "invalid"
+        ? "Evidence Coverage is invalid. Re-prepare from the validated source evidence."
+        : "Evidence Coverage is insufficient. Add the reported evidence and re-prepare before continuing.",
+    );
+  }
+  return sidecar;
 }
 
 export async function assertStoredPipelineIntegrity(
@@ -565,19 +676,44 @@ export async function assertStoredPipelineIntegrity(
   state: ReviewState,
   code: "unsafe-readiness" | "not-approved",
 ): Promise<void> {
-  if (state.schemaVersion !== 2 || state.pipeline === null) return;
+  if (state.schemaVersion !== 2 && state.schemaVersion !== 3) return;
+  if (state.pipeline === null) return;
+  if (state.schemaVersion === 2) {
+    throw new ReviewError(
+      code,
+      "This pipeline review has no current Evidence Coverage sidecar. Re-prepare through the current pipeline.",
+    );
+  }
   const assessment = await getPipelineAssessment(store, state.pipeline.assessment.handle);
   if (assessment.digest !== state.pipeline.assessment.digest) {
     throw new ReviewError(code, "The persisted pipeline assessment no longer matches the review.");
   }
-  const verification = assessment.body.verification;
-  if (verification.implementation !== "evidence-integrity-v1"
-    || verification.decision !== "passed") {
+  const sidecar = await getEvidenceCoverageRecord(store, state.pipeline.evidenceCoverage.handle);
+  if (sidecar.digest !== state.pipeline.evidenceCoverage.digest
+    || sidecar.body.assessmentDigest !== assessment.digest
+    || sidecar.body.deliveryDigest !== state.pipeline.evidenceCoverage.deliveryDigest) {
     throw new ReviewError(
       code,
-      verification.implementation === "passthrough-v1"
-        ? "This pipeline assessment predates real evidence-integrity verification. Reprepare it before approval or handoff."
-        : "Protected evidence integrity verification failed. Reprepare from trusted source evidence before approval or handoff.",
+      "The Evidence Coverage sidecar no longer matches the current pipeline review.",
+    );
+  }
+}
+
+export async function assertStoredEvidenceCoveragePermits(
+  store: ReviewStore,
+  state: ReviewState,
+  code: "unsafe-readiness" | "not-approved",
+): Promise<void> {
+  await assertStoredPipelineIntegrity(store, state, code);
+  if (state.schemaVersion !== 3 || state.pipeline === null) return;
+  const sidecar = await getEvidenceCoverageRecord(store, state.pipeline.evidenceCoverage.handle);
+  if (sidecar.body.gate.decision !== "proceed"
+    || sidecar.body.deliveryProjection.status !== "sendable") {
+    throw new ReviewError(
+      code,
+      sidecar.body.result.verdict === "invalid"
+        ? "Evidence Coverage is invalid. Re-prepare from the validated source evidence."
+        : "Evidence Coverage is insufficient. Add the reported evidence and re-prepare before continuing.",
     );
   }
 }
@@ -589,7 +725,7 @@ export async function consumeApprovedReview(store: ReviewStore, expectedAnchor: 
       && review.preparation.document.context.readiness.status !== "ready")) {
     throw new ReviewError("not-approved", "There is no current user-issued approval for this exact review and payload. Nothing was handed off.");
   }
-  assertPipelineIntegrity(review, "not-approved");
+  const evidenceCoverage = assertEvidenceCoveragePermits(review, "not-approved");
   const subject = await subjectFor(store, expectedAnchor, review.preparation);
   if (!isDeepStrictEqual(subject, review.state.subject)) {
     throw stale();
@@ -604,6 +740,10 @@ export async function consumeApprovedReview(store: ReviewStore, expectedAnchor: 
     integrity: "validated" as const,
     approval: Object.freeze({ ...review.state.decision, binding }),
     caseHandle: review.state.caseHandle,
-    preparedText: review.preparation.document.context.preparedText,
+    preparedText: evidenceCoverage?.body.deliveryProjection.text
+      ?? review.preparation.document.context.preparedText,
+    ...(evidenceCoverage === undefined
+      ? {}
+      : { deliveryDigest: evidenceCoverage.body.deliveryDigest }),
   });
 }

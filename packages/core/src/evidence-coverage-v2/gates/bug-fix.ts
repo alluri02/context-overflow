@@ -70,8 +70,9 @@ export const BUG_FIX_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Object.
     label: "Primary failure-point resolution",
     evaluate: (context: EvidenceCoverageV2GateContext) => {
       const resolutions = sourceResolution(context);
-      return resolutions.length === 1 && resolutions[0]?.candidateCount === 1
-        && resolutions[0].readable ? null : failedGate(
+      return resolutions.length === bugFixFacts(context).primaryFailurePoint.failures.length
+        && resolutions.every((resolution) =>
+          resolution.candidateCount === 1 && resolution.readable) ? null : failedGate(
           "primary-failure-point-resolved",
           "Primary failure-point resolution",
           "The derived failure point does not resolve uniquely to readable source within the authorized scope.",
@@ -83,11 +84,12 @@ export const BUG_FIX_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Object.
     id: "source-revision-compatible",
     label: "Source revision compatibility",
     evaluate: (context: EvidenceCoverageV2GateContext) => {
-      const revision = sourceResolution(context)[0]?.revisionStatus;
-      return revision === "compatible" ? null : failedGate(
+      const revisions = sourceResolution(context).map(({ revisionStatus }) => revisionStatus);
+      return revisions.length === bugFixFacts(context).primaryFailurePoint.failures.length
+        && revisions.every((revision) => revision === "compatible") ? null : failedGate(
         "source-revision-compatible",
         "Source revision compatibility",
-        revision === "incompatible"
+        revisions.includes("incompatible")
           ? "The resolved source belongs to an incompatible revision."
           : "The resolved source revision is unknown or unverifiable.",
         "Checkout or supply source that can be verified against the failing run's relevant revision.",
@@ -98,7 +100,9 @@ export const BUG_FIX_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Object.
     id: "relevant-source-inspectable",
     label: "Relevant source inspection",
     evaluate: (context: EvidenceCoverageV2GateContext) =>
-      sourceResolution(context)[0]?.inspectable === true ? null : failedGate(
+      sourceResolution(context).length
+        === bugFixFacts(context).primaryFailurePoint.failures.length
+      && sourceResolution(context).every(({ inspectable }) => inspectable) ? null : failedGate(
       "relevant-source-inspectable",
       "Relevant source inspection",
       "The relevant symbol or source section cannot be inspected.",

@@ -32,3 +32,17 @@ export {
   jenkinsRunIdentityProvider,
   resolveRunIdentity,
 } from "./run-identity/index.js";
+export {
+  EvidenceCoverageDeliveryProjectionSchema,
+  PARTIAL_EVIDENCE_WARNING,
+  createEvidenceCoverageDeliveryProjection,
+} from "./delivery.js";
+export type { EvidenceCoverageDeliveryProjection } from "./delivery.js";
+export {
+  EvidenceCoverageRecordSchema,
+  createEvidenceCoverageRecord,
+  evidenceCoverageIdentityFor,
+  getEvidenceCoverageRecord,
+  putEvidenceCoverageRecord,
+} from "./store.js";
+export type { EvidenceCoverageRecord } from "./store.js";

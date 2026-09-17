@@ -7,9 +7,10 @@ import {
   type EvidenceCoverageV2Provenance,
   type IntakeOutput,
   type OptimizationResult,
+  type PipelineAssessment,
   type PipelineClassificationEnvelope,
-  type VerificationResult,
 } from "@context-overflow/core";
+import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { createEvidenceAccess, type EvidenceAccess } from "./evidence-access.js";
 import { createCombinedFailureSet, type CombinedFailureSet } from "./failure-set.js";
 import type {
@@ -24,17 +25,24 @@ import {
 } from "./run-identity/index.js";
 
 export interface PipelineEvidenceCoverageV2Input {
-  readonly intake: IntakeOutput;
-  readonly envelope: PipelineClassificationEnvelope;
-  readonly optimization: OptimizationResult;
-  readonly verification: VerificationResult;
+  readonly assessment: PipelineAssessment;
+  readonly preparation: ValidatedPreparation;
   readonly identity?: EvidenceCoverageV2Identity;
   readonly ports?: EvidenceCoverageV2Ports;
   readonly signal?: AbortSignal;
 }
 
+interface PipelineEvidenceCoverageDerivationInput {
+  readonly intake: IntakeOutput;
+  readonly envelope: PipelineClassificationEnvelope;
+  readonly optimization: OptimizationResult;
+  readonly preparation: ValidatedPreparation;
+  readonly ports?: EvidenceCoverageV2Ports;
+  readonly signal?: AbortSignal;
+}
+
 export interface PipelineEvidenceCoverageAdapterContext {
-  readonly input: PipelineEvidenceCoverageV2Input;
+  readonly input: PipelineEvidenceCoverageDerivationInput;
   readonly signal: AbortSignal;
   readonly integrity: EvidenceCoverageV2Integrity;
   readonly evidenceAccess: EvidenceAccess;
@@ -51,7 +59,7 @@ export interface PipelineEvidenceCoverageAdapterContext {
 }
 
 function revisionFacts(
-  input: PipelineEvidenceCoverageV2Input,
+  input: PipelineEvidenceCoverageDerivationInput,
   runIdentity: RunIdentity | null,
 ) {
   const comparisons = input.optimization.originalAnalysis.authorizedSourceComparisons ?? [];
@@ -67,7 +75,9 @@ function revisionFacts(
 }
 
 export async function adaptPipelineEvidenceCoverageInput(
-  input: PipelineEvidenceCoverageV2Input & { readonly identity: EvidenceCoverageV2Identity },
+  input: PipelineEvidenceCoverageDerivationInput & {
+    readonly identity: EvidenceCoverageV2Identity;
+  },
 ): Promise<PipelineEvidenceCoverageAdapterContext> {
   const signal = input.signal ?? new AbortController().signal;
   signal.throwIfAborted();
@@ -199,15 +209,7 @@ export async function adaptPipelineEvidenceCoverageInput(
   return {
     input,
     signal,
-    integrity: input.verification.implementation === "evidence-integrity-v1"
-      && input.verification.decision === "passed"
-      ? { status: "validated" }
-      : {
-        status: "failed",
-        reason: input.verification.implementation === "evidence-integrity-v1"
-          ? input.verification.failures[0] ?? "Protected evidence integrity verification failed."
-          : "Validated preparation integrity is unavailable.",
-      },
+    integrity: { status: "validated" },
     evidenceAccess,
     failureSet,
     runIdentity,

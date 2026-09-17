@@ -29,6 +29,7 @@ import { assertCurrent, loadReview } from "./workflow.js";
 import type { ValidatedReview } from "./workflow.js";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { classifyWorkflow } from "@context-overflow/classifiers";
+import type { EvidenceCoverageRecord } from "./evidence-coverage-v2/index.js";
 
 export interface SourceSummary {
   id: string;
@@ -477,6 +478,7 @@ function pipelineClassification(assessment: PipelineAssessment): BinaryWorkflowC
 function pipelineProjectionSummary(
   assessment: PipelineAssessment,
   assessmentHandle: string,
+  evidenceCoverage?: EvidenceCoverageRecord,
 ): PipelineReceiptSummary {
   const projection = assessment.body.originalAnalysis.projection;
   if (projection === undefined) {
@@ -484,14 +486,8 @@ function pipelineProjectionSummary(
   }
   const classification = pipelineClassification(assessment);
   const evaluations = canonicalEvaluations(assessment.body.optimization);
-  const verification = assessment.body.verification.implementation === "passthrough-v1" ? {
+  const verification = {
     source: "verification-placeholder-v1" as const,
-    implementation: assessment.body.verification.implementation,
-    status: assessment.body.verification.status,
-    decision: assessment.body.verification.decision,
-    verificationScore: assessment.body.verification.verificationScore,
-  } : {
-    source: "evidence-integrity-v1" as const,
     implementation: assessment.body.verification.implementation,
     status: assessment.body.verification.status,
     decision: assessment.body.verification.decision,
@@ -518,7 +514,7 @@ function pipelineProjectionSummary(
     },
     policy: assessment.body.policy,
     legacySufficiency: { source: "legacy-sufficiency-v1", report: assessment.body.legacyScore },
-    evidenceCoverageV2: assessment.body.evidenceCoverageV2
+    evidenceCoverageV2: evidenceCoverage?.body.result
       ?? unavailableEvidenceCoverageV2("optimizer-assessment-missing"),
     verification,
     cq: {
@@ -757,6 +753,7 @@ function createReceiptSummaryInternal(review: ValidatedReview, assessment?: Pipe
     : pipelineProjectionSummary(
         assessment,
         "pipeline" in review.binding ? review.binding.pipeline.assessment.handle : assessment.digest,
+        review.evidenceCoverage,
       );
   return {
     kind: "local-context-receipt", schemaVersion: 1, binding: review.binding,

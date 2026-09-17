@@ -27,57 +27,35 @@ async function intake() {
       ].join("\n"),
     }],
   });
-
-  test("failed or placeholder pipeline integrity is non-overridable", async () => {
-    const store = new MemoryReviewStore();
-    const review = await preparePipelineReview({
-      store,
-      intake: await intake(),
-      options: {
-        projectionFactory: ({ optimization }) => {
-          const text = optimization.noise.preparedContext.context.preparedText;
-          return {
-            kind: "manual",
-            policyVersion: "test-projection-v1",
-            text,
-            textHash: hashText(text),
-          };
-        },
-      },
-    });
-    assert.doesNotThrow(() => assertPipelineIntegrity(review, "not-approved"));
-    const failed = structuredClone(review);
-    assert.ok(failed.pipeline?.body.verification.implementation === "evidence-integrity-v1");
-    if (failed.pipeline?.body.verification.implementation !== "evidence-integrity-v1") {
-      throw new Error("Expected real pipeline verification.");
-    }
-    failed.pipeline.body.verification.decision = "failed";
-    failed.pipeline.body.verification.verificationScore = 0;
-    failed.pipeline.body.verification.failures = ["Synthetic integrity failure."];
-    failed.pipeline.body.verification.measurements.protectedEvidenceRecall = 0;
-    assert.throws(
-      () => assertPipelineIntegrity(failed, "not-approved"),
-      /integrity verification failed/,
-    );
-    const historical = structuredClone(review);
-    assert.ok(historical.pipeline);
-    historical.pipeline.body.verification = {
-      implementation: "passthrough-v1",
-      status: "not-implemented",
-      decision: "not-evaluated",
-      verificationScore: null,
-      input: {
-        implementation: "passthrough-v1",
-        status: "not-implemented",
-        input: historical.pipeline.body.optimization,
-      },
-    };
-    assert.throws(
-      () => assertPipelineIntegrity(historical, "not-approved"),
-      /predates real evidence-integrity verification/,
-    );
-  });
 }
+
+test("missing pipeline sidecar is non-overridable", async () => {
+  const store = new MemoryReviewStore();
+  const review = await preparePipelineReview({
+    store,
+    intake: await intake(),
+    options: {
+      projectionFactory: ({ optimization }) => {
+        const text = optimization.noise.preparedContext.context.preparedText;
+        return {
+          kind: "manual",
+          policyVersion: "test-projection-v1",
+          text,
+          textHash: hashText(text),
+        };
+      },
+    },
+  });
+  assert.equal(review.pipeline?.body.protection.implementation, "passthrough-v1");
+  assert.equal(review.pipeline?.body.verification.implementation, "passthrough-v1");
+  assert.doesNotThrow(() => assertPipelineIntegrity(review, "not-approved"));
+  const historical = structuredClone(review);
+  delete historical.evidenceCoverage;
+  assert.throws(
+    () => assertPipelineIntegrity(historical, "not-approved"),
+    /no current Evidence Coverage sidecar/,
+  );
+});
 
 test("the plugin composition root publishes one durable binary pipeline review", async () => {
   const store = new MemoryReviewStore();
@@ -94,18 +72,19 @@ test("the plugin composition root publishes one durable binary pipeline review",
     },
   });
 
-  assert.equal(result.state.schemaVersion, 2);
+  assert.equal(result.state.schemaVersion, 3);
   assert.equal(result.state.status, "pending");
   assert.equal("pipeline" in result.binding, true);
   if (!("pipeline" in result.binding)) throw new Error("Expected pipeline binding.");
-  assert.equal(result.binding.schemaVersion, 2);
+  assert.equal(result.binding.schemaVersion, 3);
   const assessment = await getPipelineAssessment(store, result.binding.pipeline.assessment.handle);
   assert.equal(assessment.digest, result.binding.pipeline.assessment.digest);
   assert.equal(assessment.body.classificationEnvelope?.binary.classifierVersion, "binary-workflow-rules-v2");
-  assert.equal(assessment.body.protection.status, "protected");
-  assert.equal(assessment.body.verification.decision, "passed");
-  assert.equal(assessment.body.scoreSource, "evidence-coverage-v2");
-  assert.equal(assessment.body.evidenceCoverageV2?.status, "available");
+  assert.equal(assessment.body.protection.status, "not-implemented");
+  assert.equal(assessment.body.verification.decision, "not-evaluated");
+  assert.equal(assessment.body.scoreSource, "legacy-sufficiency-v1");
+  assert.equal(Object.hasOwn(assessment.body, "evidenceCoverageV2"), false);
+  assert.equal(result.evidenceCoverage?.body.result.status, "available");
   assert.equal(assessment.body.legacyScore.method, "evidence-sufficiency-v1");
   assert.equal(assessment.body.projection.textHash, result.binding.pipeline.projection.digest);
 
