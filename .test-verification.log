@@ -1,0 +1,263 @@
+Ô£û automatic paste canvas asks one decision and drives evidence and Go ahead callbacks (202.5057ms)
+Ô£ö automatic paste detection requires both forty lines and developer evidence (5.6933ms)
+Ô£ö a large paste is withheld until Continue and only the reduced context is released (597.7937ms)
+Ô£ö mixed diagnostic and log evidence still reduces exact repetition (322.8115ms)
+Ô£ö automatic paste timing is opt-in and reports one aggregate record (367.7686ms)
+Ô£ö additional pasted evidence is added locally and rescored before continuation (900.918ms)
+Ô£ö Go ahead with incomplete evidence permits normal actions with an uncertainty caution (430.4806ms)
+Ô£ö cancelling an automatic paste removes the write gate without releasing content (337.8576ms)
+Ô£ö source checkout does not auto-discover the built-plugin extension (4.567ms)
+Ô£ö portable bundle initializes/calls/restarts over real stdio outside the checkout, with source/dev imports denied (2980.0239ms)
+Ô£ö bundled CLI fallback, SDK worker import, manifests and licenses work without sibling sources or node_modules (1885.4933ms)
+Ô£ö complete packaged MCP-to-approved-handoff uses the real bundled SDK with a labeled deterministic provider only (2232.4268ms)
+Ôä╣ tests 12
+Ôä╣ suites 0
+Ôä╣ pass 11
+Ôä╣ fail 1
+Ôä╣ cancelled 0
+Ôä╣ skipped 0
+Ôä╣ todo 0
+Ôä╣ duration_ms 7984.8177
+
+Ô£û failing tests:
+
+test at tests\paste-canvas.test.ts:25:1
+Ô£û automatic paste canvas asks one decision and drives evidence and Go ahead callbacks (202.5057ms)
+  AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression /signal-status/. Input:
+  
+  '<!doctype html>\n' +
+    '<html lang="en">\n' +
+    '<head>\n' +
+    '<meta charset="utf-8">\n' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+    '<title>Context Overflow paste review</title>\n' +
+    '<style>\n' +
+    ':root { color-scheme: light dark; }\n' +
+    '* { box-sizing: border-box; }\n' +
+    'body {\n' +
+    '  margin: 0;\n' +
+    '  background: var(--background-color-default, #0d1117);\n' +
+    '  color: var(--text-color-default, #f0f6fc);\n' +
+    '  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);\n' +
+    '  font-size: var(--text-body-medium, 14px);\n' +
+    '  line-height: var(--leading-body-medium, 20px);\n' +
+    '}\n' +
+    'main { max-width: 840px; margin: 0 auto; padding: 24px; }\n' +
+    'h1 { margin: 0 0 6px; font-size: var(--text-title-large, 26px); line-height: var(--leading-title-large, 32px); }\n' +
+    'h2 { margin: 22px 0 8px; font-size: 16px; }\n' +
+    'p { margin: 8px 0; }\n' +
+    '.muted { color: var(--text-color-muted, #8b949e); }\n' +
+    '.card {\n' +
+    '  margin-top: 18px;\n' +
+    '  padding: 18px;\n' +
+    '  border: 1px solid var(--border-color-default, #30363d);\n' +
+    '  border-radius: 10px;\n' +
+    '  background: var(--background-color-muted, #161b22);\n' +
+    '}\n' +
+    '.score-row { display: flex; align-items: end; justify-content: space-between; gap: 16px; }\n' +
+    '.score { font-size: 42px; line-height: 1; font-weight: var(--font-weight-semibold, 600); }\n' +
+    '.badge {\n' +
+    '  display: inline-flex;\n' +
+    '  padding: 3px 9px;\n' +
+    '  border-radius: 999px;\n' +
+    '  border: 1px solid var(--border-color-default, #30363d);\n' +
+    '  font-weight: var(--font-weight-semibold, 600);\n' +
+    '}\n' +
+    '.sufficient { color: var(--true-color-green, #3fb950); }\n' +
+    '.partial { color: var(--true-color-yellow, #d29922); }\n' +
+    '.insufficient { color: var(--true-color-red, #f85149); }\n' +
+    '.present { color: var(--true-color-green, #3fb950); }\n' +
+    '.absent { color: var(--true-color-red, #f85149); }\n' +
+    '.not-applicable { color: var(--text-color-muted, #8b949e); }\n' +
+    '.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }\n' +
+    '.metric { padding: 12px; border: 1px solid var(--border-color-default, #30363d); border-radius: 8px; }\n' +
+    '.metric strong { display: block; margin-top: 4px; font-size: 20px; }\n' +
+    '.token-flow {\n' +
+    '  display: flex;\n' +
+    '  flex-wrap: wrap;\n' +
+    '  align-items: baseline;\n' +
+    '  gap: 8px;\n' +
+    '  margin-top: 16px;\n' +
+    '  padding: 14px;\n' +
+    '  border: 1px solid var(--border-color-default, #30363d);\n' +
+    '  border-radius: 8px;\n' +
+    '}\n' +
+    '.token-number { font-size: 24px; font-weight: var(--font-weight-semibold, 600); }\n' +
+    '.token-arrow { color: var(--text-color-muted, #8b949e); font-weight: var(--font-weight-semibold, 600); }\n' +
+    'ul { padding-left: 20px; }\n' +
+    '.signal-list { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }\n' +
+    '.signal-row { display: grid; grid-template-columns: minmax(170px, .7fr) minmax(0, 1.3fr); gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--border-color-muted, #21262d); }\n' +
+    '.signal-row:first-child { border-top: 0; }\n' +
+    '.signal-name { font-weight: var(--font-weight-semibold, 600); }\n' +
+    '.signal-status { margin-left: 7px; font-size: 12px; text-transform: uppercase; }\n' +
+    '.signal-finding { color: var(--text-color-muted, #8b949e); }\n' +
+    '.suggestions { margin-bottom: 18px; }\n' +
+    'button {\n' +
+    '  appearance: none;\n' +
+    '  border: 1px solid var(--border-color-default, #30363d);\n' +
+    '  border-radius: 7px;\n' +
+    '  padding: 8px 12px;\n' +
+    '  background: var(--button-default-bgColor-rest, #21262d);\n' +
+    '  color: var(--text-color-default, #f0f6fc);\n' +
+    '  font: inherit;\n' +
+    '  font-weight: var(--font-weight-semibold, 600);\n' +
+    '  cursor: pointer;\n' +
+    '}\n' +
+    'button.primary { background: var(--button-primary-bgColor-rest, #238636); color: var(--color-white, #fff); }\n' +
+    'button:disabled { cursor: not-allowed; opacity: .55; }\n' +
+    '.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }\n' +
+    '.evidence { margin-top: 14px; }\n' +
+    'textarea {\n' +
+    '  width: 100%;\n' +
+    '  min-height: 180px;\n' +
+    '  resize: vertical;\n' +
+    '  padding: 10px;\n' +
+    '  border: 1px solid var(--border-color-default, #30363d);\n' +
+    '  border-radius: 7px;\n' +
+    '  background: var(--background-color-default, #0d1117);\n' +
+    '  color: var(--text-color-default, #f0f6fc);\n' +
+    '  font-family: var(--font-mono, Consolas, monospace);\n' +
+    '}\n' +
+    '.hidden { display: none; }\n' +
+    '.notice { margin-top: 12px; min-height: 20px; }\n' +
+    '@media (max-width: 620px) { .metrics { grid-template-columns: 1fr; } .signal-row { grid-template-columns: 1fr; gap: 3px; } }\n' +
+    '</style>\n' +
+    '</head>\n' +
+    '<body>\n' +
+    '<main>\n' +
+    '  <h1>Context Overflow</h1>\n' +
+    '  <p class="muted">The large paste was intercepted before it entered model context.</p>\n' +
+    '  <section class="card" aria-live="polite">\n' +
+    '    <div class="score-row">\n' +
+    '      <div><div class="muted">Evidence sufficiency</div><div id="score" class="score">--%</div></div>\n' +
+    '      <span id="verdict" class="badge">Loading</span>\n' +
+    '    </div>\n' +
+    '    <p id="statement"></p>\n' +
+    '    <h2>Estimated context</h2>\n' +
+    '    <div class="token-flow">\n' +
+    '      <span id="original" class="token-number">--</span>\n' +
+    '      <span class="token-arrow">-&gt;</span>\n' +
+    '      <span id="prepared" class="token-number">--</span>\n' +
+    '      <span class="muted">estimated tokens</span>\n' +
+    '    </div>\n' +
+    '    <div class="metric"><span class="muted">Reduced</span><strong id="saved">--</strong></div>\n' +
+    '    <p id="estimator" class="muted"></p>\n' +
+    '    <h2>Selected context action</h2>\n' +
+    '    <ul id="signals" class="signal-list"></ul>\n' +
+    '    <h2>Missing or incomplete evidence</h2>\n' +
+    '    <ul id="gaps"></ul>\n' +
+    '    <h2>Suggested next steps</h2>\n' +
+    '    <ol id="suggestions" class="suggestions"></ol>\n' +
+    '    <h2>What would you like to do?</h2>\n' +
+    '    <p class="muted">Choose one option. You can rescore after adding evidence.</p>\n' +
+    '    <div class="actions">\n' +
+    '      <button id="update" type="button">Update evidence</button>\n' +
+    '      <button id="go-ahead" type="button">Go ahead with this evidence</button>\n' +
+    '    </div>\n' +
+    '    <form id="evidence-form" class="evidence hidden">\n' +
+    '      <label for="evidence"><strong>Additional evidence</strong></label>\n' +
+    '      <p class="muted">Paste the missing trace, test output, source excerpt, or reproduction command. It is processed locally before the agent sees it.</p>\n' +
+    '      <textarea id="evidence" required maxlength="1048576"></textarea>\n' +
+    '      <div class="actions">\n' +
+    '        <button class="primary" type="submit">Add and rescore</button>\n' +
+    '        <button id="hide-evidence" type="button">Close</button>\n' +
+    '      </div>\n' +
+    '    </form>\n' +
+    '    <p id="notice" class="notice muted"></p>\n' +
+    '  </section>\n' +
+    '</main>\n' +
+    '<script nonce="vjF+urqEkPR9PoHmPOD56e56">\n' +
+    'const token = "4fabba9630459b70a4b2c7de17a061b667c5a371b9672281";\n' +
+    'const byId = (id) => document.getElementById(id);\n' +
+    'const format = (value) => new Intl.NumberFormat().format(value);\n' +
+    'async function request(path, options = {}) {\n' +
+    '  const response = await fetch(path, {\n' +
+    '    ...options,\n' +
+    '    headers: { "content-type": "application/json", "x-context-overflow-token": token, ...(options.headers || {}) },\n' +
+    '  });\n' +
+    '  const payload = await response.json();\n' +
+    '  if (!response.ok) throw new Error(payload.error || "Request failed.");\n' +
+    '  return payload;\n' +
+    '}\n' +
+    'function render(state) {\n' +
+    '  const summary = state.summary;\n' +
+    '  byId("score").textContent = summary ? summary.percent + "%" : "--%";\n' +
+    '  byId("score").className = "score " + (summary?.verdict || "");\n' +
+    '  byId("verdict").textContent = summary ? summary.verdict + " ┬À " + summary.decision : state.stage;\n' +
+    '  byId("verdict").className = "badge " + (summary?.verdict || "");\n' +
+    '  byId("statement").textContent = summary?.statement || "No active automatic paste review.";\n' +
+    '  byId("original").textContent = summary ? format(summary.originalTokens) : "--";\n' +
+    '  byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";\n' +
+    '  byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";\n' +
+    '  byId("estimator").textContent = summary\n' +
+    '    ? "Estimated with " + summary.tokenizer + " (" + summary.tokenMethod + "); these are context estimates, not actual model usage."\n' +
+    '    : "";\n' +
+    '  const gaps = byId("gaps");\n' +
+    '  gaps.replaceChildren();\n' +
+    '  const items = summary?.missing?.length ? summary.missing : ["No evidence-class gaps were detected."];\n' +
+    '  for (const item of items) {\n' +
+    '    const li = document.createElement("li");\n' +
+    '    li.textContent = item;\n' +
+    '    gaps.append(li);\n' +
+    '  }\n' +
+    '  for (const name of summary?.namedButAbsent || []) {\n' +
+    '    const li = document.createElement("li");\n' +
+    '    li.textContent = "Named but absent: " + name;\n' +
+    '    gaps.append(li);\n' +
+    '  }\n' +
+    '  const signals = byId("signals");\n' +
+    '  signals.replaceChildren();\n' +
+    '  const selected = summary?.selectedSignal;\n' +
+    '  if (selected) {\n' +
+    '    const row = document.createElement("li");\n' +
+    '    row.className = "signal-row";\n' +
+    '    const heading = document.createElement("div");\n' +
+    '    heading.className = "signal-name";\n' +
+    '    heading.textContent = selected.id + " ┬À " + selected.label;\n' +
+    '    const finding = document.createElement("div");\n' +
+    '    finding.className = "signal-finding";\n' +
+    '    finding.textContent = selected.finding;\n' +
+    '    row.append(heading, finding);\n' +
+    '    signals.append(row);\n' +
+    '  } else {\n' +
+    '    const row = document.createElement("li");\n' +
+    '    row.className = "signal-finding";\n' +
+    '    row.textContent = "No context intervention was selected.";\n' +
+    '    signals.append(row);\n' +
+    '  }\n' +
+    '  const suggestions = byId("suggestions");\n' +
+    '  suggestions.replaceChildren();\n' +
+    '  for (const suggestion of summary?.suggestions || []) {\n' +
+    '    const li = document.createElement("li");\n' +
+    '    li.textContent = suggestion;\n' +
+    '    suggestions.append(li);\n' +
+    '  }\n' +
+    '  const pending = state.stage === "awaiting-decision";\n' +
+    '  byId("update").disabled = !pending;\n' +
+    '  byId("go-ahead").disabled = !pending;\n' +
+    '  byId("update").classList.toggle("primary", pending && summary?.verdict !== "sufficient");\n' +
+    '  byId("go-ahead").classList.toggle("primary", pending && summary?.verdict === "sufficient");\n' +
+    '  if (!pending) byId("evidence-form").classList.add("hidden");\n' +
+    '  if (state.stage === "active") byId("notice").textContent = "Reduced context was sent to the current conversation.";\n' +
+    '  if (state.stage === "completed") byId("notice").textContent = "The approved turn completed.";\n' +
+    '  if (state.stage === "cancelled") byId("notice").textContent = "The paste was cancelled and was not sent to the agent.";\n' +
+    '}\n' +
+    'async function refresh() {\n' +
+    '  try { render(await request("/api/state")); }\n' +
+    '  catch (error) { byId("notice").textContent = error.message; }\n' +
+    '}\n' +
+    'byId("go-ahead").addEventListener("click", async () => {\n' +
+    '  byId("notice").textContent = "Sending reduced contextÔÇª";\n' +
+    '  fo'... 1081 more characters
+  
+      at TestContext.<anonymous> (file:///C:/repos/hackathon/context-overflow/tests/paste-canvas.test.ts:94:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Context Overflow paste review</title>\n<style>\n:root { color-scheme: light dark; }\n* { box-sizing: border-box; }\nbody {\n  margin: 0;\n  background: var(--background-color-default, #0d1117);\n  color: var(--text-color-default, #f0f6fc);\n  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);\n  font-size: var(--text-body-medium, 14px);\n  line-height: var(--leading-body-medium, 20px);\n}\nmain { max-width: 840px; margin: 0 auto; padding: 24px; }\nh1 { margin: 0 0 6px; font-size: var(--text-title-large, 26px); line-height: var(--leading-title-large, 32px); }\nh2 { margin: 22px 0 8px; font-size: 16px; }\np { margin: 8px 0; }\n.muted { color: var(--text-color-muted, #8b949e); }\n.card {\n  margin-top: 18px;\n  padding: 18px;\n  border: 1px solid var(--border-color-default, #30363d);\n  border-radius: 10px;\n  background: var(--background-color-muted, #161b22);\n}\n.score-row { display: flex; align-items: end; justify-content: space-between; gap: 16px; }\n.score { font-size: 42px; line-height: 1; font-weight: var(--font-weight-semibold, 600); }\n.badge {\n  display: inline-flex;\n  padding: 3px 9px;\n  border-radius: 999px;\n  border: 1px solid var(--border-color-default, #30363d);\n  font-weight: var(--font-weight-semibold, 600);\n}\n.sufficient { color: var(--true-color-green, #3fb950); }\n.partial { color: var(--true-color-yellow, #d29922); }\n.insufficient { color: var(--true-color-red, #f85149); }\n.present { color: var(--true-color-green, #3fb950); }\n.absent { color: var(--true-color-red, #f85149); }\n.not-applicable { color: var(--text-color-muted, #8b949e); }\n.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }\n.metric { padding: 12px; border: 1px solid var(--border-color-default, #30363d); border-radius: 8px; }\n.metric strong { display: block; margin-top: 4px; font-size: 20px; }\n.token-flow {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: baseline;\n  gap: 8px;\n  margin-top: 16px;\n  padding: 14px;\n  border: 1px solid var(--border-color-default, #30363d);\n  border-radius: 8px;\n}\n.token-number { font-size: 24px; font-weight: var(--font-weight-semibold, 600); }\n.token-arrow { color: var(--text-color-muted, #8b949e); font-weight: var(--font-weight-semibold, 600); }\nul { padding-left: 20px; }\n.signal-list { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }\n.signal-row { display: grid; grid-template-columns: minmax(170px, .7fr) minmax(0, 1.3fr); gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--border-color-muted, #21262d); }\n.signal-row:first-child { border-top: 0; }\n.signal-name { font-weight: var(--font-weight-semibold, 600); }\n.signal-status { margin-left: 7px; font-size: 12px; text-transform: uppercase; }\n.signal-finding { color: var(--text-color-muted, #8b949e); }\n.suggestions { margin-bottom: 18px; }\nbutton {\n  appearance: none;\n  border: 1px solid var(--border-color-default, #30363d);\n  border-radius: 7px;\n  padding: 8px 12px;\n  background: var(--button-default-bgColor-rest, #21262d);\n  color: var(--text-color-default, #f0f6fc);\n  font: inherit;\n  font-weight: var(--font-weight-semibold, 600);\n  cursor: pointer;\n}\nbutton.primary { background: var(--button-primary-bgColor-rest, #238636); color: var(--color-white, #fff); }\nbutton:disabled { cursor: not-allowed; opacity: .55; }\n.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }\n.evidence { margin-top: 14px; }\ntextarea {\n  width: 100%;\n  min-height: 180px;\n  resize: vertical;\n  padding: 10px;\n  border: 1px solid var(--border-color-default, #30363d);\n  border-radius: 7px;\n  background: var(--background-color-default, #0d1117);\n  color: var(--text-color-default, #f0f6fc);\n  font-family: var(--font-mono, Consolas, monospace);\n}\n.hidden { display: none; }\n.notice { margin-top: 12px; min-height: 20px; }\n@media (max-width: 620px) { .metrics { grid-template-columns: 1fr; } .signal-row { grid-template-columns: 1fr; gap: 3px; } }\n</style>\n</head>\n<body>\n<main>\n  <h1>Context Overflow</h1>\n  <p class="muted">The large paste was intercepted before it entered model context.</p>\n  <section class="card" aria-live="polite">\n    <div class="score-row">\n      <div><div class="muted">Evidence sufficiency</div><div id="score" class="score">--%</div></div>\n      <span id="verdict" class="badge">Loading</span>\n    </div>\n    <p id="statement"></p>\n    <h2>Estimated context</h2>\n    <div class="token-flow">\n      <span id="original" class="token-number">--</span>\n      <span class="token-arrow">-&gt;</span>\n      <span id="prepared" class="token-number">--</span>\n      <span class="muted">estimated tokens</span>\n    </div>\n    <div class="metric"><span class="muted">Reduced</span><strong id="saved">--</strong></div>\n    <p id="estimator" class="muted"></p>\n    <h2>Selected context action</h2>\n    <ul id="signals" class="signal-list"></ul>\n    <h2>Missing or incomplete evidence</h2>\n    <ul id="gaps"></ul>\n    <h2>Suggested next steps</h2>\n    <ol id="suggestions" class="suggestions"></ol>\n    <h2>What would you like to do?</h2>\n    <p class="muted">Choose one option. You can rescore after adding evidence.</p>\n    <div class="actions">\n      <button id="update" type="button">Update evidence</button>\n      <button id="go-ahead" type="button">Go ahead with this evidence</button>\n    </div>\n    <form id="evidence-form" class="evidence hidden">\n      <label for="evidence"><strong>Additional evidence</strong></label>\n      <p class="muted">Paste the missing trace, test output, source excerpt, or reproduction command. It is processed locally before the agent sees it.</p>\n      <textarea id="evidence" required maxlength="1048576"></textarea>\n      <div class="actions">\n        <button class="primary" type="submit">Add and rescore</button>\n        <button id="hide-evidence" type="button">Close</button>\n      </div>\n    </form>\n    <p id="notice" class="notice muted"></p>\n  </section>\n</main>\n<script nonce="vjF+urqEkPR9PoHmPOD56e56">\nconst token = "4fabba9630459b70a4b2c7de17a061b667c5a371b9672281";\nconst byId = (id) => document.getElementById(id);\nconst format = (value) => new Intl.NumberFormat().format(value);\nasync function request(path, options = {}) {\n  const response = await fetch(path, {\n    ...options,\n    headers: { "content-type": "application/json", "x-context-overflow-token": token, ...(options.headers || {}) },\n  });\n  const payload = await response.json();\n  if (!response.ok) throw new Error(payload.error || "Request failed.");\n  return payload;\n}\nfunction render(state) {\n  const summary = state.summary;\n  byId("score").textContent = summary ? summary.percent + "%" : "--%";\n  byId("score").className = "score " + (summary?.verdict || "");\n  byId("verdict").textContent = summary ? summary.verdict + " ┬À " + summary.decision : state.stage;\n  byId("verdict").className = "badge " + (summary?.verdict || "");\n  byId("statement").textContent = summary?.statement || "No active automatic paste review.";\n  byId("original").textContent = summary ? format(summary.originalTokens) : "--";\n  byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";\n  byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";\n  byId("estimator").textContent = summary\n    ? "Estimated with " + summary.tokenizer + " (" + summary.tokenMethod + "); these are context estimates, not actual model usage."\n    : "";\n  const gaps = byId("gaps");\n  gaps.replaceChildren();\n  const items = summary?.missing?.length ? summary.missing : ["No evidence-class gaps were detected."];\n  for (const item of items) {\n    const li = document.createElement("li");\n    li.textContent = item;\n    gaps.append(li);\n  }\n  for (const name of summary?.namedButAbsent || []) {\n    const li = document.createElement("li");\n    li.textContent = "Named but absent: " + name;\n    gaps.append(li);\n  }\n  const signals = byId("signals");\n  signals.replaceChildren();\n  const selected = summary?.selectedSignal;\n  if (selected) {\n    const row = document.createElement("li");\n    row.className = "signal-row";\n    const heading = document.createElement("div");\n    heading.className = "signal-name";\n    heading.textContent = selected.id + " ┬À " + selected.label;\n    const finding = document.createElement("div");\n    finding.className = "signal-finding";\n    finding.textContent = selected.finding;\n    row.append(heading, finding);\n    signals.append(row);\n  } else {\n    const row = document.createElement("li");\n    row.className = "signal-finding";\n    row.textContent = "No context intervention was selected.";\n    signals.append(row);\n  }\n  const suggestions = byId("suggestions");\n  suggestions.replaceChildren();\n  for (const suggestion of summary?.suggestions || []) {\n    const li = document.createElement("li");\n    li.textContent = suggestion;\n    suggestions.append(li);\n  }\n  const pending = state.stage === "awaiting-decision";\n  byId("update").disabled = !pending;\n  byId("go-ahead").disabled = !pending;\n  byId("update").classList.toggle("primary", pending && summary?.verdict !== "sufficient");\n  byId("go-ahead").classList.toggle("primary", pending && summary?.verdict === "sufficient");\n  if (!pending) byId("evidence-form").classList.add("hidden");\n  if (state.stage === "active") byId("notice").textContent = "Reduced context was sent to the current conversation.";\n  if (state.stage === "completed") byId("notice").textContent = "The approved turn completed.";\n  if (state.stage === "cancelled") byId("notice").textContent = "The paste was cancelled and was not sent to the agent.";\n}\nasync function refresh() {\n  try { render(await request("/api/state")); }\n  catch (error) { byId("notice").textContent = error.message; }\n}\nbyId("go-ahead").addEventListener("click", async () => {\n  byId("notice").textContent = "Sending reduced contextÔÇª";\n  fo'... 1081 more characters,
+    expected: /signal-status/,
+    operator: 'doesNotMatch',
+    diff: 'simple'
+  }

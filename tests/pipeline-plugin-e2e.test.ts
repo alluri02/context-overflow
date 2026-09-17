@@ -1,0 +1,548 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { cp, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import test, { type TestContext } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { FileSystemStore } from "@context-overflow/retrieval";
+import { loadPreparedContext } from "@context-overflow/reducer";
+import { recordUserDecision } from "@context-overflow/review/interactive";
+import { ReceiptSchema } from "../apps/plugin/dist/contracts.js";
+import { pluginFixture } from "./plugin-helpers.ts";
+import { temporaryDirectory } from "./cli-helpers.ts";
+
+interface FixtureSource {
+  id: string;
+  displayName: string;
+  path: string;
+  role: string;
+}
+
+interface FixtureScenario {
+  id: string;
+  task: { text: string };
+  sources: FixtureSource[];
+  expected: { workflow: string };
+}
+
+interface FixtureManifest {
+  scenarios: FixtureScenario[];
+}
+
+interface AutomaticState {
+  stage: string;
+  binding: Record<string, unknown>;
+  summary: {
+    suggestedPrompt: string;
+    workflow?: { label: string };
+  };
+  pipeline?: { projectionDigest: string };
+}
+
+interface RuntimeLocator {
+  resolveExtensionRuntime(
+    extensionDirectory: string,
+    importModule: (path: string) => Promise<unknown>,
+  ): Promise<unknown>;
+}
+
+interface CapturedProviderRow {
+  kind?: string;
+  method?: string;
+  params?: Record<string, unknown>;
+}
+
+interface DriverResponse {
+  ok: boolean;
+  result?: unknown;
+  opened?: { canvasId: string; instanceId: string; result: { url?: string } };
+  sends?: Array<{ prompt: string }>;
+  error?: string;
+}
+
+const fixtureRoot = fileURLToPath(new URL("../fixtures/pipeline-pivot/", import.meta.url));
+
+async function loadManifest(): Promise<FixtureManifest> {
+  return JSON.parse(await readFile(join(fixtureRoot, "manifest.json"), "utf8")) as FixtureManifest;
+}
+
+async function readSource(source: FixtureSource): Promise<string> {
+  return readFile(join(fixtureRoot, source.path), "utf8");
+}
+
+async function copyBundle(context: TestContext, label: string): Promise<{ directory: string; bundle: string }> {
+  const directory = await temporaryDirectory(context);
+  const bundle = join(directory, label);
+  await cp(new URL("../dist/context-overflow", import.meta.url), bundle, { recursive: true });
+  return { directory, bundle };
+}
+
+function assertExactBytes(actual: string, expected: string): void {
+  const actualBytes = Buffer.from(actual, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+  assert.equal(actualBytes.byteLength, expectedBytes.byteLength);
+  assert.equal(actualBytes.compare(expectedBytes), 0);
+}
+
+function initialSources(scenario: FixtureScenario): FixtureSource[] {
+  if (scenario.id === "unit-test-noise") {
+    return scenario.sources.filter(({ role }) => role !== "task");
+  }
+  return scenario.sources.filter(({ role }) => role.startsWith("captured-"));
+}
+
+async function inlinePrompt(scenario: FixtureScenario): Promise<string> {
+  const sources = await Promise.all(initialSources(scenario).map(async (source) => {
+    const content = await readSource(source);
+    return `${source.displayName}\n${content}`;
+  }));
+  return `${scenario.task.text.trim()}\n\n${sources.join("\n\n")}`;
+}
+
+async function captureRows(path: string): Promise<CapturedProviderRow[]> {
+  try {
+    const text = await readFile(path, "utf8");
+    if (text.trim().length === 0) return [];
+    return text.trim().split("\n").map((line) => JSON.parse(line) as CapturedProviderRow);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+function methodRows(rows: readonly CapturedProviderRow[], method: string): CapturedProviderRow[] {
+  return rows.filter((row) => row.kind === "request" && row.method === method);
+}
+
+const fakeExtensionSdk = String.raw`export class CanvasError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "CanvasError";
+    this.code = code;
+  }
+}
+
+export function createCanvas(options) {
+  return options;
+}
+
+export async function joinSession(config = {}) {
+  const listeners = new Map();
+  const state = { sends: [], opened: [], closed: [], logs: [], canvases: config.canvases || [] };
+  const session = {
+    sessionId: "fake-extension-session",
+    workspacePath: process.env.CONTEXT_OVERFLOW_HOST_WORKSPACE,
+    async send(input) {
+      state.sends.push({ prompt: input.prompt });
+    },
+    async log(message, options) {
+      state.logs.push({ message, options });
+    },
+    on(name, handler) {
+      listeners.set(name, handler);
+    },
+    rpc: {
+      canvas: {
+        async open(input) {
+          const canvas = state.canvases.find((candidate) => candidate.id === input.canvasId);
+          if (!canvas) throw new Error("Unknown fake canvas.");
+          const result = await canvas.open({ instanceId: input.instanceId, input: input.input });
+          state.opened.push({ canvasId: input.canvasId, instanceId: input.instanceId, result });
+          return result;
+        },
+        async close(input) {
+          state.closed.push(input);
+        },
+      },
+    },
+  };
+  globalThis.__contextOverflowFakeHost = { config, state, session, listeners };
+  return session;
+}
+`;
+
+const extensionDriver = String.raw`import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+async function waitFor(predicate) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await sleep(10);
+  }
+  throw new Error("Timed out waiting for the fake host canvas.");
+}
+function host() {
+  const value = globalThis.__contextOverflowFakeHost;
+  if (!value) throw new Error("The fake extension host is not ready.");
+  return value;
+}
+function respond(value) {
+  process.stdout.write(JSON.stringify(value) + "\n");
+}
+
+await import(pathToFileURL(process.env.CONTEXT_OVERFLOW_EXTENSION).href);
+await new Promise((resolve) => setImmediate(resolve));
+respond({ ok: true, kind: "ready" });
+
+const input = createInterface({ input: process.stdin });
+for await (const line of input) {
+  try {
+    const command = JSON.parse(line);
+    if (command.kind === "prompt") {
+      const current = host();
+      const opened = current.state.opened.length;
+      const result = await current.config.hooks.onUserPromptSubmitted({ prompt: command.prompt });
+      await waitFor(() => current.state.opened.length > opened);
+      respond({ ok: true, result, opened: current.state.opened.at(-1) });
+    } else if (command.kind === "cancel") {
+      const current = host();
+      const opened = current.state.opened.at(-1);
+      if (!opened) throw new Error("No fake canvas is open.");
+      const canvas = current.state.canvases.find((candidate) => candidate.id === opened.canvasId);
+      if (!canvas || !canvas.onClose) throw new Error("The fake canvas has no close handler.");
+      await canvas.onClose({ instanceId: opened.instanceId });
+      respond({ ok: true });
+    } else if (command.kind === "capture") {
+      respond({ ok: true, sends: host().state.sends });
+    } else if (command.kind === "exit") {
+      respond({ ok: true });
+      process.exit(0);
+    } else {
+      throw new Error("Unknown fake driver command.");
+    }
+  } catch (error) {
+    respond({ ok: false, error: error instanceof Error ? error.message : String(error) });
+  }
+}
+`;
+
+const extensionGuard = String.raw`import { registerHooks } from "node:module";
+import { join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const bundle = resolve(process.env.CONTEXT_OVERFLOW_TEST_BUNDLE);
+const root = pathToFileURL(bundle + sep).href;
+const fakeSdk = pathToFileURL(join(bundle, "fake-sdk-extension.mjs")).href;
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === "@github/copilot-sdk/extension") {
+      return { url: fakeSdk, shortCircuit: true };
+    }
+    const result = next(specifier, context);
+    if (!result.url.startsWith("node:") && !result.url.startsWith(root)) {
+      throw new Error("External bundle attempted to load a checkout or development dependency.");
+    }
+    return result;
+  },
+});
+`;
+
+async function startPackagedExtension(
+  context: TestContext,
+  bundle: string,
+  directory: string,
+  extraEnvironment: Record<string, string> = {},
+): Promise<{ command(input: Record<string, unknown>): Promise<DriverResponse>; close(): Promise<void> }> {
+  const fakeSdk = join(bundle, "fake-sdk-extension.mjs");
+  const driver = join(bundle, "extension-driver.mjs");
+  const guard = join(directory, "extension-guard.mjs");
+  await writeFile(fakeSdk, fakeExtensionSdk, "utf8");
+  await writeFile(driver, extensionDriver, "utf8");
+  await writeFile(guard, extensionGuard, "utf8");
+  const child = spawn(process.execPath, ["--import", pathToFileURL(guard).href, driver], {
+    cwd: directory,
+    env: {
+      ...process.env,
+      CONTEXT_OVERFLOW_TEST_BUNDLE: bundle,
+      CONTEXT_OVERFLOW_EXTENSION: join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"),
+      CONTEXT_OVERFLOW_HOST_WORKSPACE: join(directory, "host workspace"),
+      ...extraEnvironment,
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  assert.ok(child.stdin);
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
+  const stdin = child.stdin;
+  const lines = createInterface({ input: child.stdout });
+  const iterator = lines[Symbol.asyncIterator]();
+  const diagnostics: string[] = [];
+  child.stderr.on("data", (chunk: Buffer) => diagnostics.push(chunk.toString()));
+  let closed = false;
+  const next = async (): Promise<DriverResponse & { kind?: string }> => {
+    const item = await iterator.next();
+    if (item.done) {
+      throw new Error(`Packaged extension driver exited: ${diagnostics.join("")}`);
+    }
+    return JSON.parse(item.value) as DriverResponse & { kind?: string };
+  };
+  const ready = await next();
+  assert.equal(ready.ok, true, ready.error);
+  assert.equal(ready.kind, "ready");
+  async function close(): Promise<void> {
+    if (closed) return;
+    closed = true;
+    if (child.exitCode === null) {
+      stdin.write(`${JSON.stringify({ kind: "exit" })}\n`);
+      await new Promise<void>((resolve) => child.once("close", () => resolve()));
+    }
+    lines.close();
+  }
+  context.after(close);
+  return {
+    async command(input) {
+      if (closed) throw new Error("The packaged extension driver is closed.");
+      stdin.write(`${JSON.stringify(input)}\n`);
+      return next();
+    },
+    close,
+  };
+}
+
+test("packaged extension registration drives all three fixtures through a fake host session", async (context) => {
+  const manifest = await loadManifest();
+  const traversed = new Set<string>();
+
+  for (const scenario of manifest.scenarios) {
+    const { directory, bundle } = await copyBundle(context, `packaged extension ${scenario.id}`);
+    let prompt: string;
+    const extraEnvironment: Record<string, string> = {};
+    if (scenario.id === "runtime-gap-conflict") {
+      const copilotHome = join(directory, "copilot home");
+      const attachmentDirectory = join(copilotHome, "workspaces", "host-session", "attachments");
+      const attachmentPath = join(
+        attachmentDirectory,
+        "pasted-text-9b0c1f2d-4e5a-4b6c-8d7e-0f1a2b3c4d5e.txt",
+      );
+      const content = await readSource(initialSources(scenario)[0]!);
+      await mkdir(attachmentDirectory, { recursive: true });
+      await writeFile(attachmentPath, content, "utf8");
+      prompt = [
+        scenario.task.text.trim(),
+        "",
+        `Attached file: ${content.split(/\r\n|\n|\r/).length} lines (${attachmentPath})`,
+        "",
+        "<canvas-context>",
+        "- synthetic host context",
+        "</canvas-context>",
+      ].join("\n");
+      extraEnvironment.COPILOT_HOME = copilotHome;
+    } else {
+      prompt = await inlinePrompt(scenario);
+    }
+
+    const driver = await startPackagedExtension(context, bundle, directory, extraEnvironment);
+    try {
+      const opened = await driver.command({ kind: "prompt", prompt });
+      assert.equal(opened.ok, true, opened.error);
+      assert.equal((opened.result as { suppressOutput?: boolean } | undefined)?.suppressOutput, true);
+      assert.equal((opened.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt, "");
+      assert.equal((opened.result as { additionalContext?: string } | undefined)?.additionalContext, undefined);
+      assert.doesNotMatch(JSON.stringify(opened.result), /CONTEXT OVERFLOW|system_reminder|Go ahead with original prompt|Use edited prompt and rescore|Go ahead with edited prompt/);
+      assert.ok(opened.opened?.result.url);
+      const location = new URL(opened.opened.result.url);
+      const token = location.hash.slice(1);
+      const page = await fetch(location.origin);
+      assert.equal(page.status, 200);
+      const pageText = await page.text();
+      assert.match(pageText, /displayedState\.binding/);
+      assert.match(pageText, /projectionDigest/);
+      const getState = async (): Promise<AutomaticState> => {
+        const response = await fetch(`${location.origin}/api/state`, {
+          headers: { "x-context-overflow-token": token },
+        });
+        assert.equal(response.status, 200);
+        return await response.json() as AutomaticState;
+      };
+      const post = (path: string, body: Record<string, unknown>) => fetch(`${location.origin}${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-context-overflow-token": token,
+          origin: location.origin,
+        },
+        body: JSON.stringify(body),
+      });
+
+      const displayed = await getState();
+      assert.equal(displayed.stage, "awaiting-decision");
+      assert.equal(displayed.summary.workflow?.label, scenario.expected.workflow);
+      if (scenario.id === "runtime-gap-conflict") {
+        assert.match(displayed.summary.suggestedPrompt, /worker\.ts:18:9/);
+        assert.doesNotMatch(displayed.summary.suggestedPrompt, /pasted-text-|canvas-context/);
+      }
+      const beforeDecision = await driver.command({ kind: "capture" });
+      assert.deepEqual(beforeDecision.sends, []);
+
+      if (scenario.id === "unit-test-noise") {
+        const stale = await post("/api/continue", {
+          binding: displayed.binding,
+          projectionDigest: `sha256:${"0".repeat(64)}`,
+        });
+        assert.equal(stale.status, 422);
+        assert.match(await stale.text(), /stale|changed|refresh/i);
+        assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
+      }
+
+      let accepted = displayed;
+      if (scenario.id === "ci-noise-gap") {
+        const followUp = scenario.sources.find(({ role }) => role === "follow-up-capture");
+        assert.ok(followUp);
+        const updated = await post("/api/evidence", { content: await readSource(followUp) });
+        assert.equal(updated.status, 200);
+        accepted = await updated.json() as AutomaticState;
+        assert.equal(accepted.stage, "awaiting-decision");
+        assert.notEqual(accepted.pipeline?.projectionDigest, displayed.pipeline?.projectionDigest);
+        assert.match(accepted.summary.suggestedPrompt, /Diagnostic detail: buildValue/);
+        assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
+      }
+
+      const continued = await post("/api/continue", {
+        binding: accepted.binding,
+        projectionDigest: accepted.pipeline?.projectionDigest,
+      });
+      assert.equal(continued.status, 200);
+      assert.equal((await continued.json() as AutomaticState).stage, "active");
+      const captured = await driver.command({ kind: "capture" });
+      assert.equal(captured.sends?.length, 1);
+      assertExactBytes(captured.sends?.[0]?.prompt ?? "", accepted.summary.suggestedPrompt);
+
+      const duplicate = await post("/api/continue", {
+        binding: accepted.binding,
+        projectionDigest: accepted.pipeline?.projectionDigest,
+      });
+      assert.equal(duplicate.status, 422);
+      assert.equal((await driver.command({ kind: "capture" })).sends?.length, 1);
+      traversed.add(scenario.id);
+    } finally {
+      await driver.close();
+    }
+  }
+
+  assert.deepEqual([...traversed].sort(), manifest.scenarios.map(({ id }) => id).sort());
+});
+
+test("packaged extension canvas cancellation keeps the decision unsent", async (context) => {
+  const manifest = await loadManifest();
+  const scenario = manifest.scenarios.find(({ id }) => id === "unit-test-noise");
+  assert.ok(scenario);
+  const { directory, bundle } = await copyBundle(context, "packaged cancellation flow");
+  const driver = await startPackagedExtension(context, bundle, directory);
+  try {
+    const opened = await driver.command({ kind: "prompt", prompt: await inlinePrompt(scenario) });
+    assert.equal(opened.ok, true, opened.error);
+    assert.ok(opened.opened?.result.url);
+    assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
+    const cancelled = await driver.command({ kind: "cancel" });
+    assert.equal(cancelled.ok, true, cancelled.error);
+    assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
+    const reopened = await driver.command({ kind: "prompt", prompt: await inlinePrompt(scenario) });
+    assert.equal(reopened.ok, true, reopened.error);
+    assert.ok(reopened.opened?.result.url);
+    assert.notEqual(reopened.opened?.instanceId, opened.opened?.instanceId);
+    assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
+  } finally {
+    await driver.close();
+  }
+});
+
+test("packaged runtime reports missing and broken startup separately", async (context) => {
+  const { directory, bundle } = await copyBundle(context, "packaged runtime startup");
+  const locator = await import(
+    pathToFileURL(join(bundle, "com.github.copilot", "extensions", "context-overflow", "runtime-locator.mjs")).href
+  ) as RuntimeLocator;
+  const extensionDirectory = join(directory, "broken", "com.github.copilot", "extensions", "context-overflow");
+  await assert.rejects(
+    () => locator.resolveExtensionRuntime(extensionDirectory, async () => ({})),
+    /npm run build/,
+  );
+  await mkdir(join(directory, "broken", "runtime"), { recursive: true });
+  await writeFile(
+    join(directory, "broken", "runtime", "extension-runtime.mjs"),
+    'throw new Error("PACKAGED_RUNTIME_STARTUP_FAILURE");\n',
+    "utf8",
+  );
+  await assert.rejects(
+    () => locator.resolveExtensionRuntime(
+      extensionDirectory,
+      (path) => import(pathToFileURL(path).href),
+    ),
+    /PACKAGED_RUNTIME_STARTUP_FAILURE/,
+  );
+});
+
+test("packaged configured-source handoff stays separate and sends one exact approved payload", async (context) => {
+  const fixture = await pluginFixture(context);
+  const { bundle } = await copyBundle(context, "packaged configured handoff");
+  const guard = join(fixture.directory, "bundle-guard.mjs");
+  await copyFile(new URL("./fixtures/bundle-guard.mjs", import.meta.url), guard);
+  const cliPath = join(fixture.directory, "fake-success.js");
+  await copyFile(new URL("./fixtures/fake-copilot.cjs", import.meta.url), cliPath);
+  await writeFile(join(fixture.directory, "package.json"), '{"type":"commonjs"}');
+  await writeFile(fixture.configPath, JSON.stringify({
+    ...fixture.config.value,
+    copilot: { cliPath, model: "deterministic-test-model", timeoutMs: 10_000 },
+  }));
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", pathToFileURL(guard).href, join(bundle, "runtime", "mcp.mjs")],
+    cwd: fixture.directory,
+    env: {
+      CONTEXT_OVERFLOW_CONFIG: fixture.configPath,
+      CONTEXT_OVERFLOW_TEST_BUNDLE: bundle,
+    },
+    stderr: "pipe",
+  });
+  const diagnostics: string[] = [];
+  transport.stderr?.on("data", (chunk: Buffer) => diagnostics.push(chunk.toString()));
+  const client = new Client({ name: "packaged-configured-handoff", version: "1.0.0" });
+  let connected = false;
+  try {
+    await client.connect(transport);
+    connected = true;
+    const pendingResult = await client.callTool({
+      name: "context_prepare",
+      arguments: { sourceIds: ["selected"], intent: "diagnose", options: { neighborLines: 0 } },
+    });
+    const pending = ReceiptSchema.parse(pendingResult.structuredContent);
+    const capturePath = join(fixture.directory, "capture.jsonl");
+    assert.equal(methodRows(await captureRows(capturePath), "session.send").length, 0);
+
+    const store = await FileSystemStore.open(fixture.config.value.store, { create: false });
+    const approved = await recordUserDecision(store, pending.binding.anchorCaseHandle, pending.binding, "approve");
+    assert.ok(approved.state.decision);
+    assert.equal(methodRows(await captureRows(capturePath), "session.send").length, 0);
+
+    const result = await client.callTool({
+      name: "context_handoff",
+      arguments: {
+        anchor: pending.binding.anchorCaseHandle,
+        binding: approved.binding,
+        decisionId: approved.state.decision.id,
+      },
+    });
+    assert.equal(result.isError, undefined, JSON.stringify(result));
+    const response = result.structuredContent as { response?: { text?: unknown } };
+    assert.equal(response.response?.text, "Deterministic stdio fake response; no model invoked.");
+
+    const rows = await captureRows(capturePath);
+    const sends = methodRows(rows, "session.send");
+    assert.equal(sends.length, 1);
+    const prepared = await loadPreparedContext(store, pending.binding.anchorCaseHandle);
+    const transmitted = sends[0]?.params?.prompt;
+    assert.equal(typeof transmitted, "string");
+    if (typeof transmitted !== "string") throw new Error("The packaged provider did not receive a prompt.");
+    assertExactBytes(transmitted, prepared.document.context.preparedText);
+    assert.equal(methodRows(rows, "session.create").length, 1);
+    assert.equal(diagnostics.join(""), "");
+  } finally {
+    if (connected) await client.close();
+  }
+});

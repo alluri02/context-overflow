@@ -142,6 +142,104 @@ test("runner failures, compiler/runtime IDs, qualified exceptions and Windows/Un
   }
 });
 
+test("Vitest assertion details remain protected as exact diagnostic evidence", () => {
+  const content = [
+    "FAIL tests/auth.test.ts > authentication > rejects stale token",
+    "AssertionError [ERR_AUTH_STALE]: expected actual-token to be valid-token",
+    "Expected: valid-token",
+    "Received: actual-token",
+    "    at tests/auth.test.ts:12:3",
+  ].join("\n");
+  const result = extractEvidence(intakeOf([{ id: "vitest", content }]));
+  assert.deepEqual(result.evidence.filter((span) => span.category === "error-message").map((span) => span.content), [
+    "AssertionError [ERR_AUTH_STALE]: expected actual-token to be valid-token",
+    "Expected: valid-token",
+    "Received: actual-token",
+  ]);
+  assert.ok(result.evidence.some((span) => span.category === "failing-test"
+    && span.content === "FAIL tests/auth.test.ts > authentication > rejects stale token"));
+  assert.ok(result.evidence.some((span) => span.category === "exception-type" && span.content === "AssertionError"));
+  assert.ok(result.evidence.some((span) => span.category === "identifier" && span.content === "ERR_AUTH_STALE"));
+  assert.ok(result.evidence.some((span) => span.category === "stack-frame"
+    && span.content === "    at tests/auth.test.ts:12:3"));
+  for (const span of result.evidence) {
+    assertOriginalProvenance(content, span);
+  }
+});
+
+test("Vitest failure summaries remain protected as diagnostic evidence", () => {
+  const content = [
+    "Test Files  2 failed | 0 passed | 2 total",
+    "Tests  2 failed | 0 passed | 2 total",
+    "Duration  1.23s (transform 100ms, setup 50ms)",
+  ].join("\n");
+  const result = extractEvidence(intakeOf([{ id: "vitest-summary", content }]));
+  assert.deepEqual(result.evidence.filter((span) => span.category === "error-message").map((span) => span.content), [
+    "Test Files  2 failed | 0 passed | 2 total",
+    "Tests  2 failed | 0 passed | 2 total",
+  ]);
+  assert.ok(!result.evidence.some((span) => span.content === "Duration  1.23s (transform 100ms, setup 50ms)"));
+  for (const span of result.evidence) {
+    assertOriginalProvenance(content, span);
+  }
+});
+
+test("Rust panic headers remain protected as diagnostic evidence", () => {
+  const content = "thread 'worker' panicked at src/lib.rs:17:5:\nassertion failed: left == right";
+  const result = extractEvidence(intakeOf([{ id: "rust-panic", content }]));
+  assert.ok(result.evidence.some((span) => span.category === "error-message"
+    && span.content === "thread 'worker' panicked at src/lib.rs:17:5:"));
+  assert.ok(result.evidence.some((span) => span.category === "path" && span.content === "src/lib.rs"));
+  assert.ok(result.evidence.some((span) => span.category === "line-number" && span.content === "17"));
+  assert.ok(result.evidence.some((span) => span.category === "error-message"
+    && span.content === "assertion failed: left == right"));
+  for (const span of result.evidence) {
+    assertOriginalProvenance(content, span);
+  }
+});
+
+test("JVM and .NET exception families retain exact messages, codes, paths and frames", () => {
+  const content = [
+    "Exception in thread \"main\" java.lang.IllegalStateException: cache is closed",
+    "\tat app.Cache.read(Cache.java:42)",
+    "System.InvalidOperationException: request is already completed",
+    "   at Demo.Request.Send() in C:\\work\\Demo.cs:line 7",
+  ].join("\n");
+  const result = extractEvidence(intakeOf([{ id: "managed-families", content }]));
+  for (const value of ["java.lang.IllegalStateException", "System.InvalidOperationException"]) {
+    assert.ok(result.evidence.some((span) => span.category === "exception-type" && span.content === value), value);
+  }
+  for (const value of ["Cache.java", "C:\\work\\Demo.cs"]) {
+    assert.ok(result.evidence.some((span) => span.category === "path" && span.content === value), value);
+  }
+  for (const value of ["42", "7"]) {
+    assert.ok(result.evidence.some((span) => span.category === "line-number" && span.content === value), value);
+  }
+  assert.equal(result.evidence.filter((span) => span.category === "stack-frame").length, 2);
+  assert.equal(result.evidence.filter((span) => span.category === "error-message").length, 2);
+  for (const span of result.evidence) {
+    assertOriginalProvenance(content, span);
+  }
+});
+
+test("C++ assertion failures remain protected as diagnostic evidence", () => {
+  const content = [
+    "Program received signal SIGABRT, Aborted.",
+    "Assertion `size > 0' failed.",
+    "#0  0x00007ffff7a334e5 in raise () from /lib/x86_64-linux-gnu/libc.so.6",
+  ].join("\n");
+  const result = extractEvidence(intakeOf([{ id: "cpp-assertion", content }]));
+  assert.ok(result.evidence.some((span) => span.category === "error-message"
+    && span.content === "Program received signal SIGABRT, Aborted."));
+  assert.ok(result.evidence.some((span) => span.category === "error-message"
+    && span.content === "Assertion `size > 0' failed."));
+  assert.ok(result.evidence.some((span) => span.category === "stack-frame"
+    && span.content === "#0  0x00007ffff7a334e5 in raise () from /lib/x86_64-linux-gnu/libc.so.6"));
+  for (const span of result.evidence) {
+    assertOriginalProvenance(content, span);
+  }
+});
+
 test("ANSI at diagnostic token boundaries cannot hide failures or change original captures", () => {
   const lines = [
     "\u001b[31mERROR\u001b[0m failed",
@@ -246,6 +344,25 @@ test("truncated frames, elisions, missing traceback terminal messages and unclos
   }
   const complete = extractEvidence(intakeOf([{ id: "complete", content: "Traceback (most recent call last):\n  File \"demo.py\", line 1, in run\nValueError: synthetic\n" }]));
   assert.equal(complete.warnings.filter((warning) => warning.code === "truncated-stack-trace").length, 0);
+});
+
+test("explicit diagnostic capture truncation markers block completeness without inventing missing bytes", () => {
+  const markers = [
+    "[output truncated]",
+    "output was truncated",
+    "stack trace truncated",
+    "... omitted",
+  ];
+  const content = markers.join("\n");
+  const result = extractEvidence(intakeOf([{ id: "capture-truncation", content }]));
+  assert.deepEqual(
+    result.evidence.filter((span) => span.category === "stack-frame").map((span) => span.content),
+    markers,
+  );
+  assert.equal(result.warnings.filter((warning) => warning.code === "truncated-stack-trace").length, markers.length);
+  for (const span of result.evidence) {
+    assertOriginalProvenance(content, span);
+  }
 });
 
 test("fenced code/diffs retain exact newlines, hunk overlap, count mismatches and unsupported headers", () => {

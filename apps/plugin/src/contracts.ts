@@ -3,10 +3,13 @@ import {
   ArtifactTypeSchema, ContextWarningSchema, EvidenceCoverageSchema, EvidencePrioritySchema,
   EvidenceSpanSchema, HashSchema, IdentifierSchema, INTAKE_LIMITS, IntakeRequestSchema, IntentSchema,
   EvidenceGateSchema, PREPARATION_LIMITS, ReductionOptionsSchema, RestorationChoiceSchema, RetrievalHandleSchema,
-  SourceMappingSchema, SourceRangeSchema, TextSchema, TokenChangeSchema, TransformationRecordSchema,
+  ScopedRangeRoleSchema, SourceMappingSchema, SourceRangeSchema, TextSchema, TokenChangeSchema, TransformationRecordSchema,
+  DeveloperSignalMatrixSchema, MissingFactsReportSchema, ModelFitFactsSchema, ReductionFactsSchema,
+  RepetitionCandidatesSchema, SourceMatchesReportSchema,
 } from "@context-overflow/core";
 import {
-  DecisionSchema, PageRequestSchema, ReviewBindingSchema, REVIEW_LIMITS, TextRequestSchema,
+  DecisionSchema, PageRequestSchema, PipelineFactsSummarySchema, PipelineReceiptProjectionSchema, ReviewBindingSchema, REVIEW_LIMITS, TextRequestSchema,
+  projectPipelineSummary,
 } from "@context-overflow/review";
 import type { ReceiptSummary } from "@context-overflow/review";
 
@@ -29,6 +32,32 @@ export const PrepareSchema = z.strictObject({
   request: IntakeRequestSchema.nullable().default(null),
   intent: IntentSchema.optional(),
   options: ReductionOptionsSchema.default({ neighborLines: 2 }),
+});
+export const ScopedPrepareSchema = z.strictObject({
+  sourceIds: z.array(IdentifierSchema).min(1).max(INTAKE_LIMITS.maxSources)
+    .refine((ids) => new Set(ids).size === ids.length, "Select each source ID once."),
+  request: IntakeRequestSchema.nullable().default(null),
+  intent: IntentSchema.optional(),
+  options: ReductionOptionsSchema.default({ neighborLines: 2 }),
+  ranges: z.array(z.strictObject({
+    sourceId: IdentifierSchema,
+    start: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    end: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    role: ScopedRangeRoleSchema,
+  })).min(1).max(PREPARATION_LIMITS.maxMappings),
+}).superRefine((input, context) => {
+  const selected = new Set(input.sourceIds);
+  for (const [position, range] of input.ranges.entries()) {
+    if (!selected.has(range.sourceId)) {
+      context.addIssue({ code: "custom", path: ["ranges", position, "sourceId"], message: "Every scoped range must name a selected source ID." });
+    }
+    if (range.end <= range.start) {
+      context.addIssue({ code: "custom", path: ["ranges", position], message: "Scoped ranges must be nonempty and end after start." });
+    }
+  }
+  if (!input.ranges.some((range) => range.role === "selected")) {
+    context.addIssue({ code: "custom", path: ["ranges"], message: "At least one selected range is required." });
+  }
 });
 export const InspectSchema = z.strictObject({
   ...BoundSchema.shape,
@@ -78,15 +107,30 @@ export const ReceiptSchema = z.strictObject({
     utf8Bytes: Count.max(INTAKE_LIMITS.maxSourceBytes), utf16Units: Count.max(INTAKE_LIMITS.maxSourceBytes),
     evidenceCount: Count, omissionCount: Count,
   })).max(INTAKE_LIMITS.maxSources),
+  pipeline: PipelineReceiptProjectionSchema.optional(),
+});
+
+export const FactsSchema = z.strictObject({
+  kind: z.literal("context-overflow-facts"),
+  signals: DeveloperSignalMatrixSchema,
+  sourceMatches: SourceMatchesReportSchema,
+  repetitionCandidates: RepetitionCandidatesSchema,
+  missingFacts: MissingFactsReportSchema,
+  reduction: ReductionFactsSchema,
+  modelFit: ModelFitFactsSchema,
+  pipeline: PipelineFactsSummarySchema.optional(),
 });
 
 export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptSchema> {
   return ReceiptSchema.parse({
     kind: "context-overflow-receipt", binding: receipt.binding, status: receipt.status, decision: receipt.decision,
-    readiness: receipt.readiness.status, gate: receipt.gate, tokenChange: receipt.tokenChange,
+    readiness: receipt.readiness.status,
+    gate: { ...receipt.gate, reasons: receipt.gate.reasons.slice(0, 2) },
+    tokenChange: receipt.tokenChange,
     original: receipt.original, prepared: receipt.prepared, counts: receipt.counts, warningCounts: receipt.warningCounts,
     sources: receipt.sources.map(({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount }) =>
       ({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount })),
+    ...(receipt.pipeline === undefined ? {} : { pipeline: projectPipelineSummary(receipt.pipeline) }),
   });
 }
 
@@ -120,6 +164,28 @@ export const OpenReviewSchema = z.strictObject({
   // Link text for the human-clickable review link, so the score is visible before the
   // panel is opened. A label is not a decision: clicking it still only opens a review.
   label: z.string().min(1).max(64),
+});
+export const FreshnessSchema = z.strictObject({
+  kind: z.literal("context-overflow-freshness"),
+  status: z.enum(["match", "mismatch", "unavailable"]),
+  receipt: ReceiptSchema,
+  sources: z.array(z.strictObject({
+    id: IdentifierSchema,
+    status: z.enum(["match", "mismatch", "unavailable"]),
+    capturedHash: HashSchema,
+    currentHash: HashSchema.nullable(),
+  })).max(INTAKE_LIMITS.maxSources),
+  comparison: z.strictObject({
+    captured: ReviewBindingSchema,
+    current: ReviewBindingSchema,
+    comparedFields: z.array(z.enum(["package-digest", "payload-digest", "anchor-revision", "case-revision", "source-content-hash"])).max(5),
+    differences: z.array(z.strictObject({
+      field: z.literal("source-content-hash"),
+      sourceId: IdentifierSchema,
+      capturedValue: HashSchema,
+      currentValue: HashSchema.nullable(),
+    })).max(INTAKE_LIMITS.maxSources),
+  }),
 });
 export const RevokedSchema = z.strictObject({ status: z.literal("invalidated"), anchor: RetrievalHandleSchema });
 export const HandoffResultSchema = z.strictObject({

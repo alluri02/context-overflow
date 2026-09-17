@@ -14,8 +14,18 @@ interface CanvasState {
     savedPercent: number;
     missing: string[];
     namedButAbsent: string[];
+    signals: Array<{ id: string; label: string; status: string; finding: string }>;
+    selectedSignal: { id: string; label: string; status: string; finding: string } | null;
+    suggestedPrompt: string;
+    suggestions: string[];
     tokenizer: string;
     tokenMethod: string;
+    workflow: {
+      label: "ci_failure" | "bug_fix";
+      confidence: number;
+      ambiguous: boolean;
+      reason: string;
+    };
   };
 }
 
@@ -25,8 +35,16 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
       workflow: {
         current(): Promise<CanvasState>;
         addEvidence(content: string): Promise<CanvasState>;
-        continueWithPreparedContext(): Promise<{ prompt: string; state: CanvasState }>;
-        retryAfterSendFailure(): Promise<void>;
+        rescoreEditedPrompt(prompt: string): Promise<CanvasState>;
+        continueWithPreparedContext(
+          expected: unknown,
+          onContinue?: (prompt: string) => Promise<void>,
+        ): Promise<{ prompt: string; state: CanvasState }>;
+        continueWithOriginalPrompt(
+          expected: unknown,
+          onContinue?: (prompt: string) => Promise<void>,
+        ): Promise<{ prompt: string; state: CanvasState }>;
+        retryAfterSendFailure(request?: { outcome: "not-sent" }): Promise<void>;
       };
       onContinue(prompt: string): Promise<void>;
     }): Promise<{ url: string; close(): Promise<void> }>;
@@ -44,12 +62,24 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
       savedPercent: 97,
       missing: ["The reproduction command is absent."],
       namedButAbsent: ["RateTable.cs"],
+      signals: [{ id: "CQ-06", label: "Specific missing facts", status: "present", finding: "One exact source is missing." }],
+      selectedSignal: { id: "CQ-06", label: "Specific missing facts", status: "present", finding: "One exact source is missing." },
+      suggestedPrompt: "Diagnose settlement.\n\nEvidence:\nFailure at RateTable.cs:87",
+      suggestions: ["Add the exact RateTable.cs source captured by this run."],
       tokenizer: "utf8-bytes-div-4 v1",
       tokenMethod: "estimate",
+      workflow: {
+        label: "ci_failure",
+        confidence: 0.73,
+        ambiguous: false,
+        reason: "CI provider and failed-run evidence are decisive.",
+      },
     },
   };
   let state = base;
   let continued = "";
+  let continueRequest: unknown;
+  let originalRequest: unknown;
   const opened = await module.startAutomaticPasteCanvas({
     workflow: {
       async current() { return state; },
@@ -58,9 +88,22 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
         state = { ...base, summary: { ...base.summary, percent: 72 } };
         return state;
       },
-      async continueWithPreparedContext() {
+      async rescoreEditedPrompt(prompt) {
+        assert.equal(prompt, "edited prompt");
+        state = { ...state, summary: { ...state.summary, suggestedPrompt: prompt, percent: 81 } };
+        return state;
+      },
+      async continueWithPreparedContext(expected, dispatch) {
+        continueRequest = expected;
         state = { ...state, stage: "active" };
+        if (dispatch !== undefined) await dispatch("prepared prompt");
         return { prompt: "prepared prompt", state };
+      },
+      async continueWithOriginalPrompt(expected, dispatch) {
+        originalRequest = expected;
+        state = { ...state, stage: "active" };
+        if (dispatch !== undefined) await dispatch("original prompt");
+        return { prompt: "original prompt", state };
       },
       async retryAfterSendFailure() {
         state = { ...state, stage: "awaiting-decision" };
@@ -81,19 +124,44 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.equal(page.status, 200);
   const pageText = await page.text();
   assert.match(pageText, /What would you like to do\?/);
-  assert.match(pageText, /Update evidence/);
-  assert.match(pageText, /Go ahead with this evidence/);
+  assert.match(pageText, /Go ahead with original prompt/);
+  assert.match(pageText, /Use edited prompt and rescore/);
+  assert.match(pageText, /Go ahead with edited prompt/);
   assert.match(pageText, /estimated tokens/);
-  assert.match(pageText, /No safe whole-line reduction was available/);
-  assert.match(pageText, /Prepared context was sent/);
-  assert.doesNotMatch(pageText, />Cancel</);
+  assert.match(pageText, /Selected context action/);
+  assert.match(pageText, /Workflow classification/);
+  assert.match(pageText, /id="workflow-label"/);
+  assert.match(pageText, /workflow-label.*\.textContent/s);
+  assert.match(pageText, /Suggested reduced prompt/);
+  assert.match(pageText, /id="suggested-prompt"[^>]*spellcheck="false"/);
+  assert.doesNotMatch(pageText, /id="suggested-prompt"[^>]*readonly/);
+  assert.doesNotMatch(pageText, /Pipeline observations/);
+  assert.doesNotMatch(pageText, /pipeline-verification/);
+  assert.match(pageText, /displayedState\.binding/);
+  assert.match(pageText, /projectionDigest/);
+  assert.doesNotMatch(pageText, /signal-status/);
+  assert.match(pageText, /Suggested next steps/);
+  assert.match(pageText, /id="cancel-terminal"/);
+  assert.match(pageText, /id="mention-menu"/);
+  assert.match(pageText, /id="file-input"/);
+  assert.match(pageText, /id="terminal-input"/);
+  const editedIndex = pageText.indexOf('id="go-ahead"');
+  const rescoreIndex = pageText.indexOf('id="rescore"');
+  const originalIndex = pageText.indexOf('id="go-original"');
+  assert.ok(editedIndex >= 0 && editedIndex < rescoreIndex && rescoreIndex < originalIndex);
+  assert.match(pageText, /id="go-ahead" class="primary"/);
+  assert.match(pageText, /id="rescore" class="primary"/);
+  assert.match(pageText, /id="go-original" class="original-option"/);
+  assert.match(pageText, /\.card > \.actions > button \{ flex: 1 1 100%; width: 100%; \}/);
   assert.equal((await fetch(`${location.origin}/api/state`)).status, 403);
 
   const initial = await fetch(`${location.origin}/api/state`, {
     headers: { "x-context-overflow-token": token },
   });
   assert.equal(initial.status, 200);
-  assert.equal((await initial.json() as CanvasState).summary.savedPercent, 97);
+  const initialState = await initial.json() as CanvasState;
+  assert.equal(initialState.summary.savedPercent, 97);
+  assert.equal(initialState.summary.workflow.label, "ci_failure");
 
   const evidence = await fetch(`${location.origin}/api/evidence`, {
     method: "POST",
@@ -103,11 +171,29 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.equal(evidence.status, 200);
   assert.equal((await evidence.json() as CanvasState).summary.percent, 72);
 
+  const rescored = await fetch(`${location.origin}/api/rescore`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ prompt: "edited prompt" }),
+  });
+  assert.equal(rescored.status, 200);
+  assert.equal((await rescored.json() as CanvasState).summary.percent, 81);
+
   const continuedResponse = await fetch(`${location.origin}/api/continue`, {
     method: "POST",
     headers,
-    body: "{}",
+    body: JSON.stringify({ binding: { generation: "canvas-test" }, projectionDigest: "digest" }),
   });
   assert.equal(continuedResponse.status, 200);
   assert.equal(continued, "prepared prompt");
+  assert.deepEqual(continueRequest, { binding: { generation: "canvas-test" }, projectionDigest: "digest" });
+
+  const original = await fetch(`${location.origin}/api/original`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ binding: { generation: "canvas-test" }, projectionDigest: "digest" }),
+  });
+  assert.equal(original.status, 200);
+  assert.equal(continued, "original prompt");
+  assert.deepEqual(originalRequest, { binding: { generation: "canvas-test" }, projectionDigest: "digest" });
 });

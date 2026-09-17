@@ -5,6 +5,12 @@ import { Collector } from "./collector.js";
 import type { Budget } from "./collector.js";
 
 export { EvidenceLimitError } from "./collector.js";
+export { parseDiagnosticFacts, DiagnosticFactsSchema, DiagnosticFailureSchema } from "./diagnostics.js";
+export type { DiagnosticFacts, DiagnosticFailure } from "./diagnostics.js";
+export { assessCompleteness, CompletenessReportSchema, CompletenessSourceSchema } from "./completeness.js";
+export type { CompletenessReport, CompletenessSource } from "./completeness.js";
+export { analyzeOriginalSources } from "./pipeline-analysis.js";
+export type { OriginalAnalysisInput, PipelineAnalysis } from "./pipeline-analysis.js";
 
 const basePriority: Readonly<Record<EvidenceCategory, number>> = {
   "error-message": 95, "exception-type": 90, "stack-frame": 85, "failing-test": 95,
@@ -30,14 +36,18 @@ function priorityFor(span: EvidenceSpan, intent: Intent | null): EvidencePriorit
   };
 }
 
-export function extractEvidence(input: IntakeOutput): EvidenceLedger {
+export interface EvidenceExtractionOptions {
+  readonly preserveOutcomeDeclarations?: boolean;
+}
+
+export function extractEvidence(input: IntakeOutput, options: EvidenceExtractionOptions = {}): EvidenceLedger {
   const intake = ExtractionInputSchema.parse(input);
   const evidence: EvidenceSpan[] = [];
   const warnings: EvidenceLedger["warnings"] = [];
   const budget: Budget = { spans: 0, bytes: 0, warnings: 0 };
   for (const source of intake.sources) {
     const collector = new Collector(source, budget);
-    extractSource(collector);
+    extractSource(collector, options.preserveOutcomeDeclarations === true);
     if (source.classification.status !== "recognized") {
       collector.warn(0, source.artifact.content.length, "unclassified-source",
         "The source family is mixed or unknown. All extractors still scan its original content; unsupported evidence may remain unrecognized.");

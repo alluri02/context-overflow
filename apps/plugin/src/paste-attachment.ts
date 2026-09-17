@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { sourceLines } from "@context-overflow/core";
 import { LocalFileScope, loadSources } from "@context-overflow/intake";
 
 const PASTED_TEXT_NAME = /^pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt$/i;
@@ -9,12 +10,24 @@ const SAFE_DIRECTORY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export interface ExpandedCopilotPastedTextPrompt {
   readonly prompt: string;
+  readonly request: string | null;
+  readonly sources: readonly CopilotPastedTextSource[];
   readonly sourceCount: number;
   readonly lineCount: number;
 }
 
+export interface CopilotPastedTextSource {
+  readonly id: string;
+  readonly name: string;
+  readonly content: string;
+}
+
 export interface CopilotPastedTextOptions {
   readonly copilotHome?: string;
+}
+
+export function stripCopilotHostContext(prompt: string): string {
+  return prompt.replace(HOST_CONTEXT_BLOCK, "").trim();
 }
 
 function pathKey(path: string): string {
@@ -40,20 +53,37 @@ function pastedTextPath(line: string): string | null {
 
 function referencesIn(prompt: string): string[] {
   const unique = new Map<string, string>();
-  for (const line of prompt.split(/\r\n|\n|\r/)) {
-    const path = pastedTextPath(line);
+  for (const line of sourceLines(prompt)) {
+    const path = pastedTextPath(line.text);
     if (path !== null) unique.set(pathKey(path), path);
   }
   return [...unique.values()];
 }
 
 function requestText(prompt: string): string {
-  return prompt
-    .replace(HOST_CONTEXT_BLOCK, "")
-    .split(/\r\n|\n|\r/)
-    .filter((line) => pastedTextPath(line) === null)
-    .join("\n")
-    .trim();
+  const removed: Array<{ start: number; end: number }> = [];
+  for (const match of prompt.matchAll(HOST_CONTEXT_BLOCK)) {
+    const start = match.index ?? 0;
+    removed.push({ start, end: start + match[0].length });
+  }
+  for (const line of sourceLines(prompt)) {
+    if (pastedTextPath(line.text) !== null) {
+      removed.push({ start: line.start, end: line.next });
+    }
+  }
+  removed.sort((left, right) => left.start - right.start || left.end - right.end);
+  let cursor = 0;
+  let result = "";
+  for (const range of removed) {
+    if (range.start < cursor) {
+      if (range.end > cursor) cursor = range.end;
+      continue;
+    }
+    result += prompt.slice(cursor, range.start);
+    cursor = range.end;
+  }
+  result += prompt.slice(cursor);
+  return result.trim();
 }
 
 function countLines(text: string): number {
@@ -110,12 +140,14 @@ export async function expandCopilotPastedTextPrompt(
   }));
   const scope = await LocalFileScope.open(attachmentRoot);
   const inputs = await loadSources(sources, process.stdin, { fileScope: scope });
-  const contents = inputs.map((input) => input.content);
   const request = requestText(prompt);
-  const content = contents.join("\n\n");
+  const captured = inputs.map(({ id, name, content }) => ({ id, name, content }));
+  const content = captured.map((input) => input.content).join("\n\n");
   return {
     prompt: request.length === 0 ? content : `${request}\n\n${content}`,
-    sourceCount: contents.length,
-    lineCount: contents.reduce((total, value) => total + countLines(value), 0),
+    request: request.length === 0 ? null : request,
+    sources: captured,
+    sourceCount: captured.length,
+    lineCount: captured.reduce((total, value) => total + countLines(value.content), 0),
   };
 }

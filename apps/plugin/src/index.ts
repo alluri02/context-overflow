@@ -6,3 +6,12 @@ export { HandoffSchema, HandoffResultSchema } from "./contracts.js";
 export { CopilotAdapter } from "./copilot.js";
 export { COPILOT_MEASUREMENT_SUPPORT } from "./measurement.js";
 export type { CopilotMeasuredResult, CopilotUsage, CopilotUsageUnavailableReason } from "./measurement.js";
+export {
+  BINARY_PIPELINE_POLICY,
+  createPluginPipelineDependencies,
+  preparePipelineReview,
+} from "./pipeline-composition.js";
+export type {
+  PluginPipelinePreparationInput,
+  PluginPipelinePreparationOptions,
+} from "./pipeline-composition.js";

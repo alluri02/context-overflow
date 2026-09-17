@@ -1,7 +1,187 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 
-const MAX_REQUEST_BYTES = 1024 * 1024 + 4096;
+const MAX_REQUEST_BYTES = 8 * 1024 * 1024 + 4096;
+const CANVAS_HASH = /^sha256:[0-9a-f]{64}$/;
+const CANVAS_HANDLE = /^blob:sha256:[0-9a-f]{64}$/;
+const CANVAS_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const CANONICAL_PIPELINE_DETECTORS = [
+    "CQ-01", "CQ-02", "CQ-04", "CQ-05", "CQ-03", "CQ-06", "CQ-07", "legacy-conflict",
+];
+
+function canvasRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function canvasText(value) {
+    return typeof value === "string" && value.length > 0;
+}
+
+function canvasHash(value) {
+    return typeof value === "string" && CANVAS_HASH.test(value);
+}
+
+function canvasHandle(value) {
+    return typeof value === "string" && CANVAS_HANDLE.test(value);
+}
+
+function stripHostContext(value) {
+    return value.replace(/<(canvas-context|system_reminder)>[\s\S]*?<\/\1>/gi, "").trim();
+}
+
+function canvasBinding(value) {
+    if (!canvasRecord(value) || !canvasHandle(value.anchorCaseHandle) || !canvasHandle(value.caseHandle)
+        || !CANVAS_UUID.test(value.generation) || !Number.isSafeInteger(value.revision) || value.revision < 1
+        || !canvasHash(value.packageDigest) || !canvasHash(value.payloadDigest)
+        || !canvasRecord(value.anchorPreparation) || !canvasRecord(value.casePreparation)
+        || !canvasRecord(value.pipeline) || value.schemaVersion !== 2) return false;
+    const epoch = (item) => Number.isSafeInteger(item.revision) && item.revision >= 0
+        && (item.revision === 0 ? item.digest === null : canvasHash(item.digest));
+    const pipeline = value.pipeline;
+    const classification = pipeline.classification;
+    return epoch(value.anchorPreparation) && epoch(value.casePreparation)
+        && canvasRecord(pipeline.assessment) && canvasHandle(pipeline.assessment.handle)
+        && canvasHash(pipeline.assessment.digest) && pipeline.assessment.schemaVersion === 1
+        && canvasRecord(pipeline.projection) && canvasHash(pipeline.projection.digest)
+        && pipeline.projection.schemaVersion === 1
+        && ["automatic-conversation", "configured-handoff", "manual"].includes(pipeline.projection.kind)
+        && (pipeline.task === null || canvasHash(pipeline.task))
+        && Array.isArray(pipeline.sources)
+        && pipeline.sources.every((source) => canvasRecord(source)
+            && canvasText(source.sourceId) && canvasHash(source.hash))
+        && canvasRecord(classification)
+        && (classification.label === "ci_failure" || classification.label === "bug_fix")
+        && classification.routing === (classification.label === "ci_failure" ? "ci-failure" : "bug-fix")
+        && classification.classifierVersion === "binary-workflow-rules-v2"
+        && canvasRecord(pipeline.policy)
+        && canvasText(pipeline.policy.classifierVersion)
+        && canvasText(pipeline.policy.analysisVersion)
+        && canvasText(pipeline.policy.reductionPolicyVersion);
+}
+
+function canvasPipelineSummary(summary) {
+    if (!canvasRecord(summary) || !canvasRecord(summary.assessment)
+        || !canvasRecord(summary.projection) || !canvasRecord(summary.classification)
+        || !canvasRecord(summary.policy) || !canvasRecord(summary.legacySufficiency)
+        || !canvasRecord(summary.verification) || !canvasRecord(summary.cq)) return false;
+    const assessment = summary.assessment;
+    const projection = summary.projection;
+    const classification = summary.classification;
+    const verification = summary.verification;
+    const cq = summary.cq;
+    const evaluations = cq.evaluations;
+    const compression = cq.compression;
+    return canvasHandle(assessment.handle) && canvasHash(assessment.digest) && assessment.schemaVersion === 1
+        && canvasHash(projection.digest) && projection.schemaVersion === 1
+        && ["automatic-conversation", "configured-handoff", "manual"].includes(projection.kind)
+        && canvasText(projection.policyVersion)
+        && (classification.label === "ci_failure" || classification.label === "bug_fix")
+        && classification.routing === (classification.label === "ci_failure" ? "ci-failure" : "bug-fix")
+        && classification.classifierVersion === "binary-workflow-rules-v2"
+        && Number.isFinite(classification.confidence) && classification.confidence >= 0 && classification.confidence <= 1
+        && typeof classification.ambiguous === "boolean" && canvasText(classification.reason)
+        && summary.legacySufficiency.source === "legacy-sufficiency-v1"
+        && Number.isSafeInteger(summary.legacySufficiency.percent)
+        && ["insufficient", "partial", "sufficient"].includes(summary.legacySufficiency.verdict)
+        && verification.source === "verification-placeholder-v1"
+        && verification.implementation === "passthrough-v1"
+        && verification.status === "not-implemented"
+        && verification.decision === "not-evaluated"
+        && verification.verificationScore === null
+        && Array.isArray(evaluations) && evaluations.length === CANONICAL_PIPELINE_DETECTORS.length
+        && evaluations.every((evaluation, index) => canvasRecord(evaluation)
+            && evaluation.detectorId === CANONICAL_PIPELINE_DETECTORS[index]
+            && canvasText(evaluation.category) && canvasText(evaluation.outcome))
+        && Array.isArray(cq.findings)
+        && Number.isSafeInteger(cq.findingCount) && cq.findingCount === cq.findings.length
+        && canvasRecord(compression) && compression.schemaVersion === 1
+        && canvasRecord(compression.bytes) && Number.isSafeInteger(compression.bytes.before)
+        && Number.isSafeInteger(compression.bytes.after)
+        && ["reduced", "unchanged", "expanded"].includes(compression.outcome)
+        && Number.isSafeInteger(compression.operationCount) && Number.isSafeInteger(compression.protectedEvidenceCount)
+        && cq.findings.every((finding) => canvasRecord(finding)
+            && canvasText(finding.findingId) && canvasText(finding.detectorId)
+            && (finding.category === "gap" || finding.category === "conflict"));
+}
+
+export function validateAutomaticPasteState(value) {
+    const fail = (message) => {
+        throw new Error(`Cannot display this automatic paste review: ${message} Refresh the review before continuing.`);
+    };
+    if (!canvasRecord(value)) fail("the review response is not a JSON object.");
+    if (value.stage === "missing" && value.schemaVersion === undefined && value.summary === null) return value;
+    if (![1, 2].includes(value.schemaVersion)) {
+        fail(`unsupported summary payload version ${String(value.schemaVersion)}; expected version 1 or 2.`);
+    }
+    if (!canvasRecord(value.summary)) fail("the summary object is missing.");
+    if (!Array.isArray(value.summary.signals)) fail("the summary signals array is missing.");
+    if (!["awaiting-decision", "active", "completed", "cancelled"].includes(value.stage)
+        || !canvasText(value.summary.statement)
+        || !Number.isSafeInteger(value.summary.percent) || value.summary.percent < 0 || value.summary.percent > 100
+        || !["insufficient", "partial", "sufficient"].includes(value.summary.verdict)
+        || !["proceed", "gather-more-evidence"].includes(value.summary.decision)
+        || !["unvalidated", "ready", "needs-evidence", "blocked"].includes(value.summary.readiness)
+        || !Number.isSafeInteger(value.summary.originalTokens) || value.summary.originalTokens < 0
+        || !Number.isSafeInteger(value.summary.preparedTokens) || value.summary.preparedTokens < 0
+        || !Number.isSafeInteger(value.summary.savedTokens) || value.summary.savedTokens < 0
+        || !Number.isSafeInteger(value.summary.savedPercent) || value.summary.savedPercent < 0 || value.summary.savedPercent > 100
+        || !Array.isArray(value.summary.missing) || !value.summary.missing.every(canvasText)
+        || !Array.isArray(value.summary.namedButAbsent) || !value.summary.namedButAbsent.every(canvasText)
+        || value.summary.signals.length > 7
+        || !value.summary.signals.every((signal) => canvasRecord(signal) && canvasText(signal.id)
+            && canvasText(signal.label) && canvasText(signal.status) && canvasText(signal.finding))
+        || (value.summary.selectedSignal !== null
+          && (!canvasRecord(value.summary.selectedSignal) || !canvasText(value.summary.selectedSignal.id)
+            || !canvasText(value.summary.selectedSignal.label) || !canvasText(value.summary.selectedSignal.status)
+            || !canvasText(value.summary.selectedSignal.finding)))
+        || !canvasText(value.summary.suggestedPrompt)
+        || !Array.isArray(value.summary.suggestions) || !value.summary.suggestions.every(canvasText)
+        || !canvasText(value.summary.tokenizer)
+        || !["exact", "estimate"].includes(value.summary.tokenMethod)) {
+        fail("the summary is missing a required field.");
+    }
+    if (value.schemaVersion === 1) {
+        if (value.pipeline !== undefined || value.summary.pipeline !== undefined) {
+            fail("pipeline metadata is not supported by the legacy summary version.");
+        }
+        return value;
+    }
+    if (!canvasBinding(value.binding) || !canvasRecord(value.pipeline)
+        || !canvasPipelineSummary(value.summary.pipeline)) {
+        fail("the version-2 pipeline summary, binary classifier metadata, or review binding is incomplete.");
+    }
+    const statePipeline = value.pipeline;
+    const summaryPipeline = value.summary.pipeline;
+    const bindingPipeline = value.binding.pipeline;
+    if (statePipeline.assessmentVersion !== 1 || statePipeline.projectionVersion !== 1
+        || !canvasHash(statePipeline.assessmentDigest) || !canvasHash(statePipeline.projectionDigest)
+        || !["automatic-conversation", "configured-handoff", "manual"].includes(statePipeline.projectionKind)
+        || (statePipeline.taskHash !== null && !canvasHash(statePipeline.taskHash))
+        || (statePipeline.classification !== "ci_failure" && statePipeline.classification !== "bug_fix")
+        || statePipeline.routing !== (statePipeline.classification === "ci_failure" ? "ci-failure" : "bug-fix")
+        || statePipeline.classifierVersion !== "binary-workflow-rules-v2"
+        || !canvasText(statePipeline.policyVersion)
+        || statePipeline.reviewGeneration !== value.binding.generation
+        || statePipeline.reviewRevision !== value.binding.revision
+        || summaryPipeline.assessment.digest !== statePipeline.assessmentDigest
+        || summaryPipeline.projection.digest !== statePipeline.projectionDigest
+        || summaryPipeline.projection.kind !== statePipeline.projectionKind
+        || summaryPipeline.legacySufficiency.percent !== value.summary.percent
+        || summaryPipeline.legacySufficiency.verdict !== value.summary.verdict
+        || summaryPipeline.classification.label !== statePipeline.classification
+        || summaryPipeline.classification.routing !== statePipeline.routing
+        || summaryPipeline.classification.classifierVersion !== statePipeline.classifierVersion
+        || bindingPipeline.assessment.digest !== statePipeline.assessmentDigest
+        || bindingPipeline.projection.digest !== statePipeline.projectionDigest
+        || bindingPipeline.task !== statePipeline.taskHash
+        || bindingPipeline.classification.label !== statePipeline.classification
+        || bindingPipeline.classification.routing !== statePipeline.routing
+        || bindingPipeline.classification.classifierVersion !== statePipeline.classifierVersion
+        || bindingPipeline.policy.reductionPolicyVersion !== statePipeline.policyVersion) {
+        fail("the displayed projection is not bound to the binary classification envelope and current review identity.");
+    }
+    return value;
+}
 
 function securityHeaders(response, nonce) {
     response.setHeader("Cache-Control", "no-store");
@@ -24,7 +204,7 @@ async function readJson(request) {
     for await (const chunk of request) {
         if (!Buffer.isBuffer(chunk)) throw new Error("Expected UTF-8 request bytes.");
         total += chunk.byteLength;
-        if (total > MAX_REQUEST_BYTES) throw new Error("The pasted evidence exceeds the 1 MiB limit.");
+        if (total > MAX_REQUEST_BYTES) throw new Error("The local review content exceeds the 8 MiB limit.");
         chunks.push(chunk);
     }
     const text = Buffer.concat(chunks).toString("utf8");
@@ -33,6 +213,12 @@ async function readJson(request) {
         throw new Error("Expected one JSON object.");
     }
     return value;
+}
+
+function isKnownNotSent(error) {
+    return typeof error === "object"
+        && error !== null
+        && error.automaticPasteSendOutcome === "not-sent";
 }
 
 function html(token, nonce) {
@@ -77,6 +263,9 @@ p { margin: 8px 0; }
 .sufficient { color: var(--true-color-green, #3fb950); }
 .partial { color: var(--true-color-yellow, #d29922); }
 .insufficient { color: var(--true-color-red, #f85149); }
+.present { color: var(--true-color-green, #3fb950); }
+.absent { color: var(--true-color-red, #f85149); }
+.not-applicable { color: var(--text-color-muted, #8b949e); }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
 .metric { padding: 12px; border: 1px solid var(--border-color-default, #30363d); border-radius: 8px; }
 .metric strong { display: block; margin-top: 4px; font-size: 20px; }
@@ -93,6 +282,12 @@ p { margin: 8px 0; }
 .token-number { font-size: 24px; font-weight: var(--font-weight-semibold, 600); }
 .token-arrow { color: var(--text-color-muted, #8b949e); font-weight: var(--font-weight-semibold, 600); }
 ul { padding-left: 20px; }
+.signal-list { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.signal-row { display: grid; grid-template-columns: minmax(170px, .7fr) minmax(0, 1.3fr); gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--border-color-muted, #21262d); }
+.signal-row:first-child { border-top: 0; }
+.signal-name { font-weight: var(--font-weight-semibold, 600); }
+.signal-finding { color: var(--text-color-muted, #8b949e); }
+.suggestions { margin-bottom: 18px; }
 button {
   appearance: none;
   border: 1px solid var(--border-color-default, #30363d);
@@ -105,8 +300,11 @@ button {
   cursor: pointer;
 }
 button.primary { background: var(--button-primary-bgColor-rest, #238636); color: var(--color-white, #fff); }
+button.original-option { background: #21262d; border-color: #30363d; color: #f0f6fc; }
 button:disabled { cursor: not-allowed; opacity: .55; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.card > .actions { align-items: stretch; }
+.card > .actions > button { flex: 1 1 100%; width: 100%; }
 .evidence { margin-top: 14px; }
 textarea {
   width: 100%;
@@ -119,9 +317,17 @@ textarea {
   color: var(--text-color-default, #f0f6fc);
   font-family: var(--font-mono, Consolas, monospace);
 }
+.prompt-preview { min-height: 220px; max-height: 360px; overflow: auto; resize: vertical; }
+.prompt-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.prompt-tools .muted { font-size: 12px; }
+.mention-menu { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; padding: 8px; border: 1px solid var(--border-color-default, #30363d); border-radius: 7px; background: var(--background-color-muted, #161b22); }
+.mention-menu button { font-size: 12px; }
+.terminal-capture { margin-top: 10px; padding: 12px; border: 1px solid var(--border-color-default, #30363d); border-radius: 7px; background: var(--background-color-muted, #161b22); }
+.terminal-capture textarea { min-height: 110px; }
 .hidden { display: none; }
 .notice { margin-top: 12px; min-height: 20px; }
-@media (max-width: 620px) { .metrics { grid-template-columns: 1fr; } }
+.prompt-help { margin-top: -2px; }
+@media (max-width: 620px) { .metrics { grid-template-columns: 1fr; } .signal-row { grid-template-columns: 1fr; gap: 3px; } }
 </style>
 </head>
 <body>
@@ -130,10 +336,13 @@ textarea {
   <p class="muted">The large paste was intercepted before it entered model context.</p>
   <section class="card" aria-live="polite">
     <div class="score-row">
-      <div><div class="muted">Evidence sufficiency</div><div id="score" class="score">--%</div></div>
+      <div><div class="muted">Evidence sufficiency</div><div id="score" class="score">--%</div><small id="score-source" class="muted"></small></div>
       <span id="verdict" class="badge">Loading</span>
     </div>
     <p id="statement"></p>
+    <h2>Workflow classification</h2>
+    <div><span id="workflow-label" class="badge">Loading</span></div>
+    <p id="workflow-reason" class="muted"></p>
     <h2>Estimated context</h2>
     <div class="token-flow">
       <span id="original" class="token-number">--</span>
@@ -144,30 +353,118 @@ textarea {
     <div class="metric"><span class="muted">Reduced</span><strong id="saved">--</strong></div>
     <p id="reduction-note" class="muted"></p>
     <p id="estimator" class="muted"></p>
-    <h2>Missing or incomplete evidence</h2>
+    <h2>Selected context action</h2>
+    <ul id="signals" class="signal-list"></ul>
+    <h2>Missing and incomplete evidence</h2>
     <ul id="gaps"></ul>
-    <h2>What would you like to do?</h2>
-    <p class="muted">Choose one option. You can rescore after adding evidence.</p>
-    <div class="actions">
-      <button id="update" type="button">Update evidence</button>
-      <button id="go-ahead" type="button">Go ahead with this evidence</button>
+    <h2>Suggested next steps</h2>
+    <ol id="suggestions" class="suggestions"></ol>
+    <h2>Suggested reduced prompt</h2>
+    <p class="muted prompt-help">Edit the prompt, then rescore or continue. Type <code>@</code> to add a file or terminal capture.</p>
+    <textarea id="suggested-prompt" class="prompt-preview" aria-label="Suggested reduced prompt" spellcheck="false" maxlength="8388608"></textarea>
+    <div class="prompt-tools">
+      <button id="mention-toggle" type="button">@ Add evidence</button>
+      <span class="muted">Choose a local file or paste terminal output.</span>
     </div>
-    <form id="evidence-form" class="evidence hidden">
-      <label for="evidence"><strong>Additional evidence</strong></label>
-      <p class="muted">Paste the missing trace, test output, source excerpt, or reproduction command. It is processed locally before the agent sees it.</p>
-      <textarea id="evidence" required maxlength="1048576"></textarea>
+    <div id="mention-menu" class="mention-menu hidden" role="menu" aria-label="Add evidence">
+      <button id="add-file" type="button" role="menuitem">Add file</button>
+      <button id="add-terminal" type="button" role="menuitem">Add terminal output</button>
+    </div>
+    <input id="file-input" class="hidden" type="file" accept=".txt,.log,.out,.json,.xml,.yaml,.yml,.md,.csv,.ts,.tsx,.js,.jsx,.py,.java,.cs,.go,.rs,.cpp,.h">
+    <div id="terminal-capture" class="terminal-capture hidden">
+      <label for="terminal-input"><strong>Terminal output</strong></label>
+      <textarea id="terminal-input" aria-label="Terminal output" spellcheck="false" maxlength="8388608"></textarea>
       <div class="actions">
-        <button class="primary" type="submit">Add and rescore</button>
-        <button id="hide-evidence" type="button">Close</button>
+        <button id="insert-terminal" class="primary" type="button">Insert terminal output</button>
+        <button id="cancel-terminal" type="button">Cancel</button>
       </div>
-    </form>
+    </div>
+    <h2>What would you like to do?</h2>
+    <p class="muted">Choose one option. Rescoring uses the edited prompt and opens a fresh evidence review.</p>
+    <div class="actions">
+      <button id="go-ahead" class="primary" type="button">Go ahead with edited prompt</button>
+      <button id="rescore" class="primary" type="button">Use edited prompt and rescore</button>
+      <button id="go-original" class="original-option" type="button">Go ahead with original prompt</button>
+    </div>
     <p id="notice" class="notice muted"></p>
   </section>
 </main>
 <script nonce="${nonce}">
+const CANVAS_HASH = ${CANVAS_HASH.toString()};
+const CANVAS_HANDLE = ${CANVAS_HANDLE.toString()};
+const CANVAS_UUID = ${CANVAS_UUID.toString()};
+const CANONICAL_PIPELINE_DETECTORS = ${JSON.stringify(CANONICAL_PIPELINE_DETECTORS)};
+const canvasRecord = ${canvasRecord.toString()};
+const canvasText = ${canvasText.toString()};
+const canvasHash = ${canvasHash.toString()};
+const canvasHandle = ${canvasHandle.toString()};
+const canvasBinding = ${canvasBinding.toString()};
+const canvasPipelineSummary = ${canvasPipelineSummary.toString()};
+const validateAutomaticPasteState = ${validateAutomaticPasteState.toString()};
+const stripHostContext = ${stripHostContext.toString()};
 const token = ${JSON.stringify(token)};
 const byId = (id) => document.getElementById(id);
 const format = (value) => new Intl.NumberFormat().format(value);
+let displayedState = null;
+let mentionRange = null;
+function setHidden(element, hidden) {
+  element.classList.toggle("hidden", hidden);
+  element.setAttribute?.("aria-hidden", String(hidden));
+}
+function hideMentionMenu() {
+  setHidden(byId("mention-menu"), true);
+  mentionRange = null;
+}
+function showMentionMenu() {
+  setHidden(byId("mention-menu"), false);
+}
+function captureMentionRange() {
+  const input = byId("suggested-prompt");
+  const cursor = input.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, cursor);
+  const match = /(^|\s)@([^\s@]*)$/.exec(before);
+  if (!match) {
+    mentionRange = null;
+    return false;
+  }
+  mentionRange = {
+    start: cursor - match[0].length + (match[1] ? 1 : 0),
+    end: cursor,
+  };
+  return true;
+}
+function insertEvidence(label, content) {
+  const input = byId("suggested-prompt");
+  const range = mentionRange ?? {
+    start: input.selectionStart ?? input.value.length,
+    end: input.selectionEnd ?? input.value.length,
+  };
+  const block = "\\n\\n[" + label + "]\\n" + content + "\\n";
+  const next = input.value.slice(0, range.start) + block + input.value.slice(range.end);
+  if (new TextEncoder().encode(next).byteLength > 8 * 1024 * 1024) {
+    byId("notice").textContent = "That evidence would exceed the prompt size limit.";
+    return;
+  }
+  input.value = next;
+  const cursor = range.start + block.length;
+  input.selectionStart = cursor;
+  input.selectionEnd = cursor;
+  input.focus();
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  hideMentionMenu();
+  setHidden(byId("terminal-capture"), true);
+}
+function selectedFinding(signal) {
+  if (signal?.id !== "CQ-06") return signal?.finding || "";
+  const count = Number(signal.finding.match(/\d+/)?.[0] || 0);
+  return count > 0 ? count + " evidence details are missing." : "Some evidence details are missing.";
+}
+function humanDecision(value) {
+  return value === "gather-more-evidence" ? "gather more evidence" : value;
+}
+function humanWorkflowReason(value) {
+  return String(value || "").replace(/\s*\([^)]*\)\.?$/, ".");
+}
 async function request(path, options = {}) {
   const response = await fetch(path, {
     ...options,
@@ -178,12 +475,28 @@ async function request(path, options = {}) {
   return payload;
 }
 function render(state) {
+  const validated = validateAutomaticPasteState(state);
+  displayedState = validated;
+  state = validated;
   const summary = state.summary;
   byId("score").textContent = summary ? summary.percent + "%" : "--%";
   byId("score").className = "score " + (summary?.verdict || "");
-  byId("verdict").textContent = summary ? summary.verdict + " · " + summary.decision : state.stage;
+  byId("score-source").textContent = summary ? "Evidence score" : "";
+  byId("verdict").textContent = summary ? summary.verdict + " · " + humanDecision(summary.decision) : state.stage;
   byId("verdict").className = "badge " + (summary?.verdict || "");
   byId("statement").textContent = summary?.statement || "No active automatic paste review.";
+  const pipelineClassification = summary?.pipeline?.classification;
+  const workflow = pipelineClassification || summary?.workflow;
+  byId("workflow-label").textContent = workflow
+    ? (pipelineClassification
+      ? pipelineClassification.routing + " · "
+        + Math.round(pipelineClassification.confidence * 100) + "%"
+        + (pipelineClassification.ambiguous ? " · ambiguous" : "")
+      : workflow.label.replaceAll("_", "-") + " · " + Math.round(workflow.confidence * 100) + "%"
+        + (workflow.ambiguous ? " · ambiguous" : ""))
+    : "Unavailable";
+  byId("workflow-label").className = "badge " + (workflow?.ambiguous ? "partial" : "neutral");
+  byId("workflow-reason").textContent = humanWorkflowReason(pipelineClassification?.reason || workflow?.reason);
   byId("original").textContent = summary ? format(summary.originalTokens) : "--";
   byId("prepared").textContent = summary ? format(summary.preparedTokens) : "--";
   byId("saved").textContent = summary ? format(summary.savedTokens) + " (" + summary.savedPercent + "%)" : "--";
@@ -193,6 +506,7 @@ function render(state) {
   byId("estimator").textContent = summary
     ? "Estimated with " + summary.tokenizer + " (" + summary.tokenMethod + "); these are context estimates, not actual model usage."
     : "";
+  byId("suggested-prompt").value = stripHostContext(summary?.suggestedPrompt || "");
   const gaps = byId("gaps");
   gaps.replaceChildren();
   const items = summary?.missing?.length ? summary.missing : ["No evidence-class gaps were detected."];
@@ -201,46 +515,149 @@ function render(state) {
     li.textContent = item;
     gaps.append(li);
   }
-  for (const name of summary?.namedButAbsent || []) {
+  if (summary?.namedButAbsent?.length) {
     const li = document.createElement("li");
-    li.textContent = "Named but absent: " + name;
+    li.textContent = "Named files missing - " + summary.namedButAbsent.join(", ");
     gaps.append(li);
   }
+  const signals = byId("signals");
+  signals.replaceChildren();
+  const selected = summary?.selectedSignal;
+  if (selected) {
+    const row = document.createElement("li");
+    row.className = "signal-row";
+    const heading = document.createElement("div");
+    heading.className = "signal-name";
+    heading.textContent = selected.label;
+    const finding = document.createElement("div");
+    finding.className = "signal-finding";
+    finding.textContent = selectedFinding(selected);
+    row.append(heading, finding);
+    signals.append(row);
+  } else {
+    const row = document.createElement("li");
+    row.className = "signal-finding";
+    row.textContent = "No context intervention was selected.";
+    signals.append(row);
+  }
+  const suggestions = byId("suggestions");
+  suggestions.replaceChildren();
+  for (const suggestion of summary?.suggestions || []) {
+    const li = document.createElement("li");
+    li.textContent = suggestion;
+    suggestions.append(li);
+  }
   const pending = state.stage === "awaiting-decision";
-  byId("update").disabled = !pending;
+  byId("go-original").disabled = !pending;
+  byId("rescore").disabled = !pending;
   byId("go-ahead").disabled = !pending;
-  byId("update").classList.toggle("primary", pending && summary?.verdict !== "sufficient");
-  byId("go-ahead").classList.toggle("primary", pending && summary?.verdict === "sufficient");
-  if (!pending) byId("evidence-form").classList.add("hidden");
-  if (state.stage === "active") byId("notice").textContent = "Prepared context was sent to the current conversation.";
+  byId("mention-toggle").disabled = !pending;
+  byId("add-file").disabled = !pending;
+  byId("add-terminal").disabled = !pending;
+  if (!pending) hideMentionMenu();
+  byId("go-ahead").classList.toggle("primary", pending);
+  byId("go-original").classList.toggle("original-option", true);
+  if (state.stage === "active") byId("notice").textContent = "Reduced context was sent to the current conversation.";
   if (state.stage === "completed") byId("notice").textContent = "The approved turn completed.";
   if (state.stage === "cancelled") byId("notice").textContent = "The paste was cancelled and was not sent to the agent.";
+  if (state.stage === "missing") byId("notice").textContent = "No active automatic paste review is available.";
 }
 async function refresh() {
   try { render(await request("/api/state")); }
-  catch (error) { byId("notice").textContent = error.message; }
+  catch (error) {
+    displayedState = null;
+    byId("notice").textContent = error instanceof Error ? error.message : "The review response could not be displayed. Refresh the review before continuing.";
+    byId("go-original").disabled = true;
+    byId("rescore").disabled = true;
+    byId("go-ahead").disabled = true;
+    byId("mention-toggle").disabled = true;
+    byId("add-file").disabled = true;
+    byId("add-terminal").disabled = true;
+  }
 }
-byId("go-ahead").addEventListener("click", async () => {
-  byId("notice").textContent = "Sending prepared context…";
+async function continueReview(path, prompt, message) {
+  byId("notice").textContent = message;
   for (const button of document.querySelectorAll("button")) button.disabled = true;
-  try { render(await request("/api/continue", { method: "POST", body: "{}" })); }
-  catch (error) { byId("notice").textContent = error.message; await refresh(); }
-});
-byId("update").addEventListener("click", () => {
-  byId("evidence-form").classList.remove("hidden");
-  byId("evidence").focus();
-});
-byId("hide-evidence").addEventListener("click", () => byId("evidence-form").classList.add("hidden"));
-byId("evidence-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const content = byId("evidence").value;
-  byId("notice").textContent = "Adding evidence and rescoring…";
   try {
-    render(await request("/api/evidence", { method: "POST", body: JSON.stringify({ content }) }));
-    byId("evidence").value = "";
-    byId("evidence-form").classList.add("hidden");
-    byId("notice").textContent = "Evidence added. Review the updated score before continuing.";
-  } catch (error) { byId("notice").textContent = error.message; }
+    if (displayedState?.stage !== "awaiting-decision"
+      || displayedState.binding === undefined
+      || displayedState.pipeline?.projectionDigest === undefined) {
+      throw new Error("Refresh the review before continuing; its displayed projection is not bound.");
+    }
+    render(await request(path, {
+      method: "POST",
+      body: JSON.stringify({
+        binding: displayedState.binding,
+        projectionDigest: displayedState.pipeline.projectionDigest,
+        ...(prompt === undefined ? {} : { prompt }),
+      }),
+    }));
+  }
+  catch (error) { byId("notice").textContent = error.message; await refresh(); }
+}
+byId("go-original").addEventListener("click", async () => {
+  await continueReview("/api/original", undefined, "Sending the original prompt…");
+});
+byId("go-ahead").addEventListener("click", async () => {
+  await continueReview("/api/continue", stripHostContext(byId("suggested-prompt").value), "Sending the edited reduced prompt…");
+});
+byId("suggested-prompt").addEventListener("input", () => {
+  if (captureMentionRange()) showMentionMenu();
+  else hideMentionMenu();
+});
+byId("suggested-prompt").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideMentionMenu();
+});
+byId("mention-toggle").addEventListener("click", () => {
+  if (captureMentionRange() || byId("mention-menu").classList.contains("hidden")) showMentionMenu();
+  else hideMentionMenu();
+});
+byId("add-file").addEventListener("click", () => {
+  captureMentionRange();
+  hideMentionMenu();
+  byId("file-input").click();
+});
+byId("file-input").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    insertEvidence("File: " + file.name, await file.text());
+  } catch (error) {
+    byId("notice").textContent = error instanceof Error ? error.message : "The selected file could not be read.";
+  }
+});
+byId("add-terminal").addEventListener("click", () => {
+  captureMentionRange();
+  hideMentionMenu();
+  setHidden(byId("terminal-capture"), false);
+  byId("terminal-input").focus();
+});
+byId("cancel-terminal").addEventListener("click", () => {
+  setHidden(byId("terminal-capture"), true);
+  byId("terminal-input").value = "";
+});
+byId("insert-terminal").addEventListener("click", () => {
+  const content = byId("terminal-input").value;
+  if (content.trim().length === 0) {
+    byId("notice").textContent = "Paste terminal output before inserting it.";
+    return;
+  }
+  insertEvidence("Terminal output", content);
+  byId("terminal-input").value = "";
+});
+byId("rescore").addEventListener("click", async () => {
+  const prompt = stripHostContext(byId("suggested-prompt").value);
+  if (prompt.trim().length === 0) {
+    byId("notice").textContent = "Add content to the reduced prompt before rescoring.";
+    return;
+  }
+  byId("notice").textContent = "Rescoring the edited prompt…";
+  for (const button of document.querySelectorAll("button")) button.disabled = true;
+  try {
+    render(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt }) }));
+    byId("notice").textContent = "Prompt rescored. Review the updated receipt before continuing.";
+  } catch (error) { byId("notice").textContent = error.message; await refresh(); }
 });
 void refresh();
 </script>
@@ -284,16 +701,38 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue }) {
                 sendJson(response, 200, await workflow.addEvidence(body.content), nonce);
                 return;
             }
+            if (request.method === "POST" && url.pathname === "/api/rescore") {
+                const body = await readJson(request);
+                if (typeof body.prompt !== "string" || body.prompt.trim().length === 0) {
+                    throw new Error("Edit the reduced prompt before rescoring.");
+                }
+                sendJson(response, 200, await workflow.rescoreEditedPrompt(body.prompt), nonce);
+                return;
+            }
             if (request.method === "POST" && url.pathname === "/api/continue") {
-                await readJson(request);
-                const prepared = await workflow.continueWithPreparedContext();
                 try {
-                    await onContinue(prepared.prompt);
+                    const body = await readJson(request);
+                    const prepared = await workflow.continueWithPreparedContext(body, onContinue);
+                    sendJson(response, 200, prepared.state, nonce);
                 } catch (error) {
-                    await workflow.retryAfterSendFailure();
+                    if (isKnownNotSent(error)) {
+                        await workflow.retryAfterSendFailure({ outcome: "not-sent" });
+                    }
                     throw error;
                 }
-                sendJson(response, 200, prepared.state, nonce);
+                return;
+            }
+            if (request.method === "POST" && url.pathname === "/api/original") {
+                try {
+                    const body = await readJson(request);
+                    const prepared = await workflow.continueWithOriginalPrompt(body, onContinue);
+                    sendJson(response, 200, prepared.state, nonce);
+                } catch (error) {
+                    if (isKnownNotSent(error)) {
+                        await workflow.retryAfterSendFailure({ outcome: "not-sent" });
+                    }
+                    throw error;
+                }
                 return;
             }
             sendJson(response, 404, { error: "Unknown local review route." }, nonce);

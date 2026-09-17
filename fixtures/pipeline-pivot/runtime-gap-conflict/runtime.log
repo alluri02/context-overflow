@@ -1,0 +1,76 @@
+worker progress 1: payment queue heartbeat
+worker progress 2: payment queue heartbeat
+worker progress 3: payment queue heartbeat
+worker progress 4: payment queue heartbeat
+worker progress 5: payment queue heartbeat
+worker progress 6: payment queue heartbeat
+worker progress 7: payment queue heartbeat
+worker progress 8: payment queue heartbeat
+worker progress 9: payment queue heartbeat
+worker progress 10: payment queue heartbeat
+worker progress 11: payment queue heartbeat
+worker progress 12: payment queue heartbeat
+worker progress 13: payment queue heartbeat
+worker progress 14: payment queue heartbeat
+worker progress 15: payment queue heartbeat
+worker progress 16: payment queue heartbeat
+worker progress 17: payment queue heartbeat
+worker progress 18: payment queue heartbeat
+worker progress 19: payment queue heartbeat
+worker progress 20: payment queue heartbeat
+worker progress 21: payment queue heartbeat
+worker progress 22: payment queue heartbeat
+worker progress 23: payment queue heartbeat
+worker progress 24: payment queue heartbeat
+worker progress 25: payment queue heartbeat
+worker progress 26: payment queue heartbeat
+worker progress 27: payment queue heartbeat
+worker progress 28: payment queue heartbeat
+worker progress 29: payment queue heartbeat
+worker progress 30: payment queue heartbeat
+worker progress 31: payment queue heartbeat
+worker progress 32: payment queue heartbeat
+worker progress 33: payment queue heartbeat
+worker progress 34: payment queue heartbeat
+worker progress 35: payment queue heartbeat
+worker progress 36: payment queue heartbeat
+worker progress 37: payment queue heartbeat
+worker progress 38: payment queue heartbeat
+worker progress 39: payment queue heartbeat
+worker progress 40: payment queue heartbeat
+worker progress 41: payment queue heartbeat
+worker progress 42: payment queue heartbeat
+worker progress 43: payment queue heartbeat
+worker progress 44: payment queue heartbeat
+worker progress 45: payment queue heartbeat
+worker progress 46: payment queue heartbeat
+worker progress 47: payment queue heartbeat
+worker progress 48: payment queue heartbeat
+worker progress 49: payment queue heartbeat
+worker progress 50: payment queue heartbeat
+worker progress 51: payment queue heartbeat
+worker progress 52: payment queue heartbeat
+worker progress 53: payment queue heartbeat
+worker progress 54: payment queue heartbeat
+worker progress 55: payment queue heartbeat
+worker progress 56: payment queue heartbeat
+worker progress 57: payment queue heartbeat
+worker progress 58: payment queue heartbeat
+worker progress 59: payment queue heartbeat
+worker progress 60: payment queue heartbeat
+worker progress 61: payment queue heartbeat
+worker progress 62: payment queue heartbeat
+worker progress 63: payment queue heartbeat
+worker progress 64: payment queue heartbeat
+worker progress 65: payment queue heartbeat
+worker progress 66: payment queue heartbeat
+worker progress 67: payment queue heartbeat
+worker progress 68: payment queue heartbeat
+worker progress 69: payment queue heartbeat
+worker progress 70: payment queue heartbeat
+run_id=worker-17
+TypeError: payment worker failed
+    at processPayment (worker.ts:18:9)
+Caused by: [inner exception omitted; see worker-inner.txt]
+overall result: passed
+overall result: failed

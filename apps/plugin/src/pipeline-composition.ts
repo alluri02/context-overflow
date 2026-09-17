@@ -1,0 +1,50 @@
+import {
+  type AuthorizedSourceComparison,
+  type ExplicitSourceScope,
+  type IntakeOutput,
+  type ProjectionBinding,
+  type ReductionOptions,
+} from "@context-overflow/core";
+import type { ReviewStore } from "@context-overflow/retrieval";
+import {
+  BINARY_PIPELINE_POLICY as SHARED_BINARY_PIPELINE_POLICY,
+  createReviewPipelineDependencies,
+  prepareReviewPipeline,
+} from "@context-overflow/review";
+import type {
+  ContextPipelineDependencies,
+  ContextPipelineProjectionFactory,
+  ValidatedReview,
+} from "@context-overflow/review";
+
+export const BINARY_PIPELINE_POLICY = SHARED_BINARY_PIPELINE_POLICY;
+
+export interface PluginPipelinePreparationOptions {
+  readonly projection?: ProjectionBinding;
+  readonly projectionFactory?: ContextPipelineProjectionFactory;
+  readonly exactSourceBlocks?: readonly string[];
+  readonly authorizedSourceComparisons?: readonly AuthorizedSourceComparison[];
+  readonly scope?: ExplicitSourceScope;
+  readonly reductionOptions?: ReductionOptions;
+  readonly anchorCaseHandle?: string;
+}
+
+export function createPluginPipelineDependencies(
+  store: ReviewStore,
+  scope?: ExplicitSourceScope,
+): ContextPipelineDependencies {
+  return createReviewPipelineDependencies(store, { ...(scope === undefined ? {} : { scope }) });
+}
+
+export interface PluginPipelinePreparationInput {
+  readonly store: ReviewStore;
+  readonly intake: IntakeOutput;
+  readonly options: PluginPipelinePreparationOptions;
+  readonly signal?: AbortSignal;
+}
+
+export async function preparePipelineReview(
+  input: PluginPipelinePreparationInput,
+): Promise<ValidatedReview> {
+  return prepareReviewPipeline(input);
+}

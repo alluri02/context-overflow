@@ -21,7 +21,7 @@ function rawRetrieve(args: string[], cwd: string) {
   return result.stdout;
 }
 
-test("prep reuses ordered file/stdin/paste intake; default stdout is exactly the counted payload, not local diagnostics", async (context) => {
+test("prep reuses ordered file/stdin/paste intake and exposes sufficiency without changing the payload", async (context) => {
   const directory = await temporaryDirectory(context);
   const file = join(directory, "synthetic path with spaces.log");
   const content = "ERROR synthetic repeat\n".repeat(80);
@@ -37,6 +37,16 @@ test("prep reuses ordered file/stdin/paste intake; default stdout is exactly the
   const decoded = JSON.parse(diagnostic.stdout);
   assert.equal(decoded.kind, "local-preparation-diagnostic");
   assert.equal(decoded.integrity, "validated");
+  assert.equal(typeof decoded.sufficiency.percent, "number");
+  assert.ok(Array.isArray(decoded.sufficiency.requirements));
+  assert.equal(decoded.diagnostics.method, "diagnostic-facts-v1");
+  assert.equal(typeof decoded.diagnostics.parsedFailureCount, "number");
+  assert.equal(decoded.completeness.method, "cq03-completeness-v1");
+  assert.ok(Array.isArray(decoded.completeness.sources));
+  assert.equal(decoded.repetition.method, "cq04-repetition-v1");
+  assert.ok(Array.isArray(decoded.repetition.groups));
+  assert.equal(decoded.missingFacts.method, "cq06-missing-facts-v1");
+  assert.ok(Array.isArray(decoded.missingFacts.prohibitedActions));
   const recordedRoot = PreparationRootSchema.parse(decoded.root);
   const document = PreparedContextSchema.parse(decoded.document);
   assert.equal(decoded.caseHandle, document.caseHandle);
@@ -46,9 +56,12 @@ test("prep reuses ordered file/stdin/paste intake; default stdout is exactly the
   assert.equal(document.context.readiness.status, "needs-evidence");
   const payload = runCli(["prep", ...args], directory, input);
   assert.equal(payload.status, 0, payload.stderr);
-  assert.equal(payload.stdout, document.context.preparedText);
+  const payloadLines = payload.stdout.split("\n");
+  assert.match(payloadLines.shift() ?? "", /^Evidence sufficiency: \d+% \((?:insufficient|partial|sufficient)\); signals CQ-01=/);
+  const preparedPayload = payloadLines.join("\n");
+  assert.equal(preparedPayload, document.context.preparedText);
   assert.equal(payload.stderr, "");
-  assert.equal(document.tokenChange.after.count, Math.ceil(Buffer.byteLength(payload.stdout) / 4));
+  assert.equal(document.tokenChange.after.count, Math.ceil(Buffer.byteLength(preparedPayload) / 4));
   assert.ok(Buffer.byteLength(diagnostic.stdout) > Buffer.byteLength(payload.stdout));
   const reopened = await FileSystemStore.open(join(directory, ".context-overflow"), { create: false });
   assert.deepEqual((await loadPreparedContext(reopened, document.caseHandle)).document, document);

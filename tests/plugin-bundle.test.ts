@@ -43,7 +43,7 @@ test("portable bundle initializes/calls/restarts over real stdio outside the che
     return client;
   }
   const client = await connect();
-  assert.equal((await client.listTools()).tools.length, 10);
+  assert.equal((await client.listTools()).tools.length, 13);
   const prepared = await client.callTool({
     name: "context_prepare", arguments: { sourceIds: ["selected"], intent: "diagnose", options: { neighborLines: 0 } },
   });
@@ -150,6 +150,8 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.match(extension, /context-overflow-review/);
   assert.match(extension, /context-overflow-paste-review/);
   assert.match(extension, /expandCopilotPastedTextPrompt/);
+  assert.match(extension, /void joinSession\(/);
+  assert.doesNotMatch(extension, /await joinSession\(/);
   assert.doesNotMatch(extension, /\bgateActive\b/);
   // The shipped panel must advertise its evidence sufficiency score to the host chrome.
   assert.match(extension, /sufficiencyStatus/);
@@ -167,7 +169,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
     join(bundle, "runtime", "extension-runtime.mjs"),
   );
   assert.match(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "paste-canvas.mjs"), "utf8"),
-    /Go ahead with this evidence/);
+    /Go ahead with original prompt/);
   await import(pathToFileURL(join(bundle, "runtime", "extension-runtime.mjs")).href);
   assert.ok(!(await readdir(bundle)).includes(".claude-plugin"));
   assert.ok(!(await readdir(bundle)).includes(".mcp.json"));

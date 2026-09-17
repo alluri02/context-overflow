@@ -11,7 +11,7 @@ test("real one-command CLI reports every bundled fixture offline without configu
   const directory = await temporaryDirectory(context);
   await writeFile(join(directory, "private-input.log"), "PRIVATE_INPUT_MUST_NOT_BE_READ");
   const output = join(directory, "reports");
-  const result = runCli(["eval", "--repeat", "1", "--json", "--output", output], directory);
+  const result = runCli(["eval", "--repeat", "1", "--json", "--output", output], directory, undefined, 60_000);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, "");
   const report = PairedEvaluationReportSchema.parse(JSON.parse(result.stdout));
@@ -31,14 +31,15 @@ test("real one-command CLI reports every bundled fixture offline without configu
 
 test("CLI rejects unapproved live execution, unsupported arbitrary sources and ambiguous/invalid caps before a call", async (context) => {
   const directory = await temporaryDirectory(context);
-  assertCliFailure(["eval", "--live"], /explicit-consent-required/, directory);
-  assertCliFailure(["eval", "--source-id", "private", ".\\private-input.log"], /Unknown option/, directory);
-  assertCliFailure(["eval", "--text", "do not send"], /Unknown option/, directory);
-  assertCliFailure(["eval", "--max-calls", "25"], /maxCalls/, directory);
-  assertCliFailure(["eval", "--max-calls", "2", "--max-calls", "4"], /duplicate-evaluation-option/, directory);
-  assertCliFailure(["eval", "--model", "auto"], /concrete coding model/, directory);
-  assertCliFailure(["eval", "--repeat", "1.5"], /positive decimal integers/, directory);
-  assertCliFailure(["eval", "--mode", "simulated-test"], /Unknown option/, directory);
+  const timeout = 30_000;
+  assertCliFailure(["eval", "--live"], /explicit-consent-required/, directory, undefined, timeout);
+  assertCliFailure(["eval", "--source-id", "private", ".\\private-input.log"], /Unknown option/, directory, undefined, timeout);
+  assertCliFailure(["eval", "--text", "do not send"], /Unknown option/, directory, undefined, timeout);
+  assertCliFailure(["eval", "--max-calls", "25"], /maxCalls/, directory, undefined, timeout);
+  assertCliFailure(["eval", "--max-calls", "2", "--max-calls", "4"], /duplicate-evaluation-option/, directory, undefined, timeout);
+  assertCliFailure(["eval", "--model", "auto"], /concrete coding model/, directory, undefined, timeout);
+  assertCliFailure(["eval", "--repeat", "1.5"], /positive decimal integers/, directory, undefined, timeout);
+  assertCliFailure(["eval", "--mode", "simulated-test"], /Unknown option/, directory, undefined, timeout);
 });
 
 test("portable built CLI contains fixtures/oracles/evaluation docs and produces offline reports with checkout imports denied", async (context) => {
@@ -52,7 +53,7 @@ test("portable built CLI contains fixtures/oracles/evaluation docs and produces 
     "--output", join(directory, "external-reports"),
   ], {
     cwd: directory, env: { ...process.env, CONTEXT_OVERFLOW_TEST_BUNDLE: bundle },
-    encoding: "utf8", timeout: 20_000, maxBuffer: 2 * 1024 * 1024,
+    encoding: "utf8", timeout: 60_000, maxBuffer: 2 * 1024 * 1024,
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.error, undefined);

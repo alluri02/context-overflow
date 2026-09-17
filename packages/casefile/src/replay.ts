@@ -1,6 +1,6 @@
 import { hashText } from "@context-overflow/core";
-import { CaseFileBodySchema } from "./contracts.js";
-import type { CaseFileBody } from "./contracts.js";
+import { CaseFileBodySchema, omissionPortability } from "./contracts.js";
+import type { CaseFileBody, LegacyCaseFileBody, PipelineCaseFileBody } from "./contracts.js";
 
 const RULES = [
   "Answer only from the evidence recorded below. Do not infer an unobserved cause.",
@@ -15,7 +15,9 @@ export const REPLAY_QUOTED_OCCURRENCES = 120;
 export const REPLAY_PRIORITY_FLOOR = 70;
 export const REPLAY_ENUMERATED_OCCURRENCES = 60;
 
-export type ReplayInput = Omit<CaseFileBody, "replayPromptHash">;
+export type ReplayInput =
+  | Omit<LegacyCaseFileBody, "replayPromptHash">
+  | Omit<PipelineCaseFileBody, "replayPromptHash">;
 function decisive(evidence: ReplayInput["evidence"]): { quoted: ReplayInput["evidence"]; listed: ReplayInput["evidence"] } {
   const ordered = evidence.map((entry, order) => ({ entry, order }))
     .sort((left, right) => right.entry.priority - left.entry.priority || left.order - right.order);
@@ -89,6 +91,21 @@ export function replayPrompt(input: ReplayInput): string {
       "These are lower-priority supporting occurrences. Retrieve any of them by ID; none were discarded.",
       ...summarizeListed(listed));
   }
+  if ("pipeline" in input) {
+    const pipeline = input.pipeline;
+    const binary = pipeline.classificationEnvelope.binary;
+    lines.push("",
+      "## Pipeline assessment",
+      `Assessment ${pipeline.assessment.handle} · ${pipeline.assessment.digest} · schema v${pipeline.assessment.schemaVersion}.`,
+      `Classification: ${binary.label} · ${binary.classifierVersion} · ${pipeline.classificationEnvelope.routing.kind} (${pipeline.classificationEnvelope.routing.policyVersion}) · confidence ${binary.confidence} · ${binary.ambiguous ? "ambiguous" : "unambiguous"}.`,
+      `Classification reason: ${binary.reason}`,
+      `Projection: ${pipeline.projection.kind} · ${pipeline.projection.policyVersion} · ${pipeline.projection.textHash}.`,
+      `Legacy score: ${pipeline.legacyScore.percent}% (${pipeline.legacyScore.verdict}), source ${pipeline.legacyScore.method}.`,
+      `Protect: ${pipeline.protection.implementation} (${pipeline.protection.status}).`,
+      `Verify: ${pipeline.verification.implementation} (${pipeline.verification.status}, ${pipeline.verification.decision}).`,
+      `CQ evaluations: ${pipeline.cq.evaluations.map((evaluation) => `${evaluation.detectorId}=${evaluation.outcome}`).join(", ")}.`,
+      `CQ findings: ${pipeline.cq.findings.map((finding) => `${finding.findingId}=${finding.category}`).join(", ") || "none"}.`);
+  }
   if (input.sufficiency.namedButAbsent.length > 0) {
     lines.push("",
       "## Named in this evidence but absent from this case",
@@ -96,10 +113,30 @@ export function replayPrompt(input: ReplayInput): string {
       "Do not assume the contents of these files. Request them or state that the case is insufficient without them.");
   }
   if (input.omissions.length > 0) {
-    lines.push("",
-      `## Omitted blocks (${input.omissions.length}, retrievable by handle, never discarded)`,
-      ...input.omissions.map((omission) =>
-        `- ${omission.transformationId} ${omission.operation} · ${omission.sourceId} utf8 ${omission.range.utf8.start}:${omission.range.utf8.end} · ${omission.retrievalHandle}`));
+    if (input.schemaVersion === 1) {
+      lines.push("",
+        `## Omitted blocks (${input.omissions.length}, retrievable by handle, never discarded)`,
+        ...input.omissions.map((omission) =>
+          `- ${omission.transformationId} ${omission.operation} · ${omission.sourceId} utf8 ${omission.range.utf8.start}:${omission.range.utf8.end} · ${omission.retrievalHandle}`));
+    } else {
+      const portability = omissionPortability(input);
+      lines.push("",
+        `## Omitted blocks (${input.omissions.length}, ${portability.status})`,
+        portability.status === "handle-only"
+          ? "The original omission bytes are not embedded in this portable prompt. A retrieval handle alone is not proof that those bytes traveled with the export."
+          : portability.status === "partial"
+            ? "Only some omission bytes are embedded in this portable prompt; handle-only entries remain unavailable offline."
+            : portability.status === "embedded"
+              ? "The omission bytes below are embedded and independently bound to their retrieval handles."
+              : "No omission blocks were recorded.",
+        ...input.omissions.flatMap((omission) => {
+          const content = "content" in omission ? omission.content : null;
+          return [
+            `- ${omission.transformationId} ${omission.operation} · ${omission.sourceId} utf8 ${omission.range.utf8.start}:${omission.range.utf8.end} · ${omission.retrievalHandle}${content === null ? " · handle-only" : " · embedded"}`,
+            ...(content === null ? [] : ["```", content, "```"]),
+          ];
+        }));
+    }
   }
   if (input.warnings.length > 0) {
     lines.push("", `## Warnings (${input.warnings.length})`,

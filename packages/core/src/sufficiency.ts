@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EvidenceIdSchema } from "./contracts.js";
 import type { EvidenceSpan, Intent, Readiness } from "./contracts.js";
+import type { BinaryWorkflowClassification } from "./workflow-contracts.js";
 import { DescriptionSchema } from "./source.js";
 
 export const SUFFICIENCY_LIMITS = Object.freeze({
@@ -86,6 +87,7 @@ export interface SufficiencySource {
 
 export interface SufficiencyInput {
   readonly intent: Intent | null;
+  readonly workflow?: BinaryWorkflowClassification;
   /**
    * How the intent was arrived at. Only an inferred intent may be escalated; an intent
    * the developer stated explicitly is always honoured.
@@ -277,6 +279,16 @@ function blockersFor(input: SufficiencyInput): string[] {
   return blockers;
 }
 
+function missingAssertionValue(sources: readonly SufficiencySource[]): "expected" | "received" | null {
+  let expected = false;
+  let received = false;
+  for (const source of sources) {
+    expected ||= /^[ \t]*Expected:(?:[ \t]|$)/m.test(source.content);
+    received ||= /^[ \t]*Received:(?:[ \t]|$)/m.test(source.content);
+  }
+  return expected === received ? null : expected ? "received" : "expected";
+}
+
 const FAILURE_CATEGORIES: ReadonlySet<string> = new Set(["error-message", "exception-type", "stack-frame", "failing-test"]);
 
 /**
@@ -330,6 +342,7 @@ export function scoreSufficiency(input: SufficiencyInput): SufficiencyReport {
   const lines = of("line-number");
   const commands = of("command");
   const chainBroken = chain.dangling > 0 || (chain.declared === 0 && chain.elisions > 0);
+  const assertionGap = missingAssertionValue(input.sources);
 
   const draft: Omit<SufficiencyRequirement, "weight" | "credit" | "label">[] = [
     signals.length > 0
@@ -354,7 +367,9 @@ export function scoreSufficiency(input: SufficiencyInput): SufficiencyReport {
           : chain.elisions > 0
             ? { id: "causal-chain", status: "absent", observed: chain.elisions, satisfiedBy: [], finding: "the context you provided is explicitly elided or truncated where the cause would appear.", nextAction: "Supply the unelided region named by the truncation marker." }
             : signals.length > 0 || types.length > 0
-              ? { id: "causal-chain", status: "partial", observed: 0, satisfiedBy: [], finding: "only an outermost failure is present; no causal link is declared, so a deeper cause cannot be ruled in or out.", nextAction: "Confirm whether an inner exception or upstream failure was recorded elsewhere." }
+              ? { id: "causal-chain", status: "partial", observed: 0, satisfiedBy: [], finding: "only an outermost failure is present; no causal link is declared, so a deeper cause cannot be ruled in or out.", nextAction: assertionGap === null
+                ? "Confirm whether an inner exception or upstream failure was recorded elsewhere."
+                : `Supply the captured assertion's ${assertionGap} value directly or through read-only retrieval; do not rerun the test or infer the missing value.` }
               : { id: "causal-chain", status: "absent", observed: 0, satisfiedBy: [], finding: "no failure at all is recorded, so there is no cause to follow.", nextAction: "Supply the diagnostic output that recorded the failure." },
     references.length === 0
       ? { id: "implicated-source", status: "absent", observed: 0, satisfiedBy: [], finding: "no source file is named by the captured failure, so the implicated code cannot be located.", nextAction: "Supply a trace or diagnostic that names the files involved." }

@@ -6,7 +6,7 @@ import type {
 import { PreparationLimitError } from "./errors.js";
 
 type Proposal =
-  | { operation: "fold-success" | "reduce-boilerplate"; range: SourceRange }
+  | { operation: "fold-success" | "reduce-boilerplate" | "scope-omission"; range: SourceRange }
   | { operation: "collapse-repetition"; range: SourceRange; representative: SourceRange; occurrenceCount: number };
 
 export interface Omission {
@@ -66,6 +66,7 @@ const reasons = {
   "collapse-repetition": "Keep a complete exact repeat and neighboring boundary context; consecutive omitted copies remain unchanged in local storage.",
   "fold-success": "Fold only explicitly successful, unprotected whole lines outside the configured evidence neighbors.",
   "reduce-boilerplate": "Fold only unprotected blank or separator lines outside the configured evidence neighbors.",
+  "scope-omission": "Omit only bytes outside the explicitly selected source ranges; every omitted interval remains exactly retrievable.",
 } as const;
 
 function omissionFor(source: IngestedSource, index: SourceIndex, proposal: Proposal, id: string, tokenizer: Tokenizer): Omission {
@@ -99,7 +100,7 @@ export function chooseOmissions(
   tokenizer: Tokenizer,
   transformationOffset: number,
 ): Omission[] {
-  if (source.classification.status !== "recognized" || evidence.length === 0
+  if (source.classification.status === "unknown" || evidence.length === 0
     || source.classification.candidates.some((candidate) => candidate.type === "source" || candidate.type === "diff")) {
     return [];
   }
@@ -112,6 +113,7 @@ export function chooseOmissions(
     }
   }
   for (const warning of warnings) {
+    if (warning.code === "ambiguous-input" && warning.message.startsWith("[unclassified-source]")) continue;
     for (const reference of warning.sources) {
       if (reference.artifactId === source.artifact.id) {
         markRange(foldDifference, lines, reference.range, options.neighborLines);
@@ -231,11 +233,36 @@ export function applyRetentions(
         throw new Error("A canonical repetition has no retained representative.");
       }
       proposal = { operation: record.operation, range: original.range, representative, occurrenceCount: record.occurrenceCount };
-    } else if (record.operation === "fold-success" || record.operation === "reduce-boilerplate") {
+    } else if (record.operation === "fold-success" || record.operation === "reduce-boilerplate" || record.operation === "scope-omission") {
       proposal = { operation: record.operation, range: original.range };
     } else {
       throw new Error("Only canonical omission operations can be retained or renumbered.");
     }
+    const omission = omissionFor(source, index, proposal, `transform-${transformationOffset + omissions.length + 1}`, tokenizer);
+    if (omission.record.tokenChange.delta < 0) {
+      omissions.push(omission);
+    }
+  }
+  return omissions;
+}
+
+export function chooseScopedOmissions(
+  source: IngestedSource,
+  index: SourceIndex,
+  selectedRanges: readonly SourceRange[],
+  tokenizer: Tokenizer,
+  transformationOffset: number,
+): Omission[] {
+  const boundaries = [0, ...selectedRanges.flatMap((range) => [range.utf16.start, range.utf16.end]), source.artifact.content.length]
+    .sort((left, right) => left - right);
+  const omissions: Omission[] = [];
+  for (let position = 0; position + 1 < boundaries.length; position += 1) {
+    const start = boundaries[position];
+    const end = boundaries[position + 1];
+    if (start === undefined || end === undefined || start >= end || selectedRanges.some((range) => range.utf16.start <= start && end <= range.utf16.end)) {
+      continue;
+    }
+    const proposal: Proposal = { operation: "scope-omission", range: index.rangeFor(start, end) };
     const omission = omissionFor(source, index, proposal, `transform-${transformationOffset + omissions.length + 1}`, tokenizer);
     if (omission.record.tokenChange.delta < 0) {
       omissions.push(omission);

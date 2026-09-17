@@ -2,6 +2,7 @@ import type {
   LedgerRow, PageRequest, ReceiptPage, ReceiptSummary, ReviewBinding,
   ReviewRetrievalTarget, TextPage, TextRequest,
 } from "@context-overflow/review";
+import { PipelineFactsSummarySchema } from "@context-overflow/review";
 import { EvidenceGateSchema } from "@context-overflow/core/gate";
 import { SufficiencyDeltaSchema } from "@context-overflow/core/sufficiency";
 import type { SufficiencyDelta } from "@context-overflow/core/sufficiency";
@@ -15,6 +16,9 @@ const encoder = new TextEncoder();
 const warningCodes = [
   "malformed-input", "truncated-input", "conflicting-evidence",
   "missing-evidence", "ambiguous-input", "integrity-failure",
+];
+const pipelineDetectorIds = [
+  "CQ-01", "CQ-02", "CQ-04", "CQ-05", "CQ-03", "CQ-06", "CQ-07", "legacy-conflict",
 ];
 
 export class ReceiptError extends Error {
@@ -98,11 +102,38 @@ function epoch(value: unknown): boolean {
     && (value.revision === 0 ? value.digest === null : hash(value.digest));
 }
 
+function validPipelineIdentity(value: unknown): boolean {
+  if (!record(value) || !record(value.assessment) || !record(value.projection)
+    || !record(value.policy) || !Array.isArray(value.sources) || !record(value.classification)) return false;
+  const assessment = value.assessment;
+  const projection = value.projection;
+  const policy = value.policy;
+  const classification = value.classification;
+  const validClassification = "label" in classification
+    ? (classification.label === "ci_failure" || classification.label === "bug_fix")
+      && classification.routing === (classification.label === "ci_failure" ? "ci-failure" : "bug-fix")
+      && classification.classifierVersion === "binary-workflow-rules-v2"
+    : (classification.workflow === null
+      || classification.workflow === "unit-test-failure"
+      || classification.workflow === "ci-failure"
+      || classification.workflow === "runtime-failure")
+      && text(classification.classifierVersion);
+  return handle(assessment.handle) && hash(assessment.digest) && assessment.schemaVersion === 1
+    && hash(projection.digest) && projection.schemaVersion === 1
+    && ["automatic-conversation", "configured-handoff", "manual"].includes(String(projection.kind))
+    && validClassification
+    && text(policy.classifierVersion) && text(policy.analysisVersion) && text(policy.reductionPolicyVersion)
+    && (value.task === null || hash(value.task))
+    && value.sources.every((source) => record(source) && identifier(source.sourceId) && hash(source.hash));
+}
+
 function validBinding(value: unknown): value is ReviewBinding {
-  return record(value) && handle(value.anchorCaseHandle) && handle(value.caseHandle)
-    && uuid(value.generation) && integer(value.revision) && value.revision >= 1
-    && hash(value.packageDigest) && hash(value.payloadDigest)
-    && epoch(value.anchorPreparation) && epoch(value.casePreparation);
+  if (!record(value) || !handle(value.anchorCaseHandle) || !handle(value.caseHandle)
+    || !uuid(value.generation) || !integer(value.revision) || value.revision < 1
+    || !hash(value.packageDigest) || !hash(value.payloadDigest)
+    || !epoch(value.anchorPreparation) || !epoch(value.casePreparation)) return false;
+  if (!Object.prototype.hasOwnProperty.call(value, "schemaVersion")) return true;
+  return value.schemaVersion === 2 && validPipelineIdentity(value.pipeline);
 }
 
 export function bindingKey(binding: ReviewBinding): string {
@@ -144,15 +175,72 @@ function sourceSummary(value: unknown): boolean {
     && byteCounts(value) && integer(value.evidenceCount) && integer(value.omissionCount);
 }
 
+function validPipelineSummary(value: unknown): value is NonNullable<ReceiptSummary["pipeline"]> {
+  if (!record(value) || !record(value.projection)
+    || !hash(value.projection.textHash) || !text(value.projection.text)) return false;
+  const parsed = PipelineFactsSummarySchema.safeParse({
+    ...value,
+    projection: {
+      digest: value.projection.textHash,
+      schemaVersion: 1,
+      kind: value.projection.kind,
+      policyVersion: value.projection.policyVersion,
+    },
+  });
+  if (!parsed.success) return false;
+  const evaluations = parsed.data.cq.evaluations.map(({ detectorId }) => detectorId);
+  return JSON.stringify(evaluations) === JSON.stringify(pipelineDetectorIds)
+    && parsed.data.cq.findings.every(({ category }) => category === "gap" || category === "conflict");
+}
+
+function pipelineMatchesBinding(summary: unknown, binding: unknown): boolean {
+  if (!record(summary) || !record(summary.assessment) || !record(summary.projection)
+    || !record(summary.classification) || !record(summary.policy)
+    || !record(binding) || binding.schemaVersion !== 2 || !record(binding.pipeline)
+    || !validPipelineIdentity(binding.pipeline)) return false;
+  const identity = binding.pipeline;
+  const assessment = summary.assessment;
+  const projection = summary.projection;
+  const classification = summary.classification;
+  const policy = summary.policy;
+  const identityAssessment = identity.assessment as JsonRecord;
+  const identityProjection = identity.projection as JsonRecord;
+  const identityPolicy = identity.policy as JsonRecord;
+  const reductionPolicy = policy.reductionPolicy as JsonRecord;
+  const boundClassification = identity.classification;
+  if (!record(boundClassification) || !("label" in boundClassification)) return false;
+  return assessment.handle === identityAssessment.handle
+    && assessment.digest === identityAssessment.digest
+    && assessment.schemaVersion === identityAssessment.schemaVersion
+    && projection.textHash === identityProjection.digest
+    && projection.kind === identityProjection.kind
+    && classification.label === boundClassification.label
+    && classification.routing === boundClassification.routing
+    && classification.classifierVersion === boundClassification.classifierVersion
+    && policy.classifierVersion === identityPolicy.classifierVersion
+    && policy.analysisVersion === identityPolicy.analysisVersion
+    && reductionPolicy.version === identityPolicy.reductionPolicyVersion;
+}
+
 function assertSummaryShape(value: unknown): asserts value is ReceiptSummary {
   assert(record(value) && value.kind === "local-context-receipt" && value.schemaVersion === 1);
   assert(validBinding(value.binding) && identifier(value.packageId) && text(value.summary));
+  const gateResult = EvidenceGateSchema.safeParse(value.gate);
+  assert(gateResult.success);
+  const gate = gateResult.data;
+  if (value.pipeline === undefined) {
+    assert(!record(value.binding) || !Object.prototype.hasOwnProperty.call(value.binding, "schemaVersion"));
+  } else {
+    assert(validPipelineSummary(value.pipeline) && pipelineMatchesBinding(value.pipeline, value.binding));
+    const pipeline = value.pipeline as NonNullable<ReceiptSummary["pipeline"]>;
+    assert(pipeline.legacySufficiency.report.percent === gate.sufficiency.percent
+      && pipeline.legacySufficiency.report.verdict === gate.sufficiency.verdict);
+  }
   assert(["pending", "approved", "rejected"].includes(String(value.status)));
   assert(record(value.readiness));
   assert(value.readiness.status === "ready"
     || (["unvalidated", "needs-evidence", "blocked"].includes(String(value.readiness.status))
       && arrayOf(value.readiness.reasons, text) && value.readiness.reasons.length > 0));
-  assert(EvidenceGateSchema.safeParse(value.gate).success);
   assert(tokenChange(value.tokenChange) && byteCounts(value.original) && byteCounts(value.prepared));
   assert(record(value.counts));
   const counts = value.counts;

@@ -1,10 +1,13 @@
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
+import { hashText } from "@context-overflow/core";
+import { loadPreparedContext } from "@context-overflow/reducer";
 import {
   PageRequestSchema, REVIEW_LIMITS, ReviewError, TextRequestSchema, createReceiptSummary, formatReceipt, inspectReceipt,
-  receiptPage, reprepareReview, restoreReview, retrieveReviewContent, reviewText, revokeReview, safeDisplay, startReview,
+  prepareReviewPipeline, readStoredReview, receiptPage, reprepareReview, restoreReview, retrieveReviewContent, reviewText,
+  revokeReview, safeDisplay, startReview,
 } from "@context-overflow/review";
-import type { ReceiptSummary, ReviewRetrievalTarget } from "@context-overflow/review";
+import type { ContextPipelineProjectionContext, ReceiptSummary, ReviewRetrievalTarget } from "@context-overflow/review";
 import { readInteractiveBinding, recordUserDecision } from "@context-overflow/review/interactive";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import type { ReviewStore } from "@context-overflow/retrieval";
@@ -59,6 +62,31 @@ function output(summary: ReceiptSummary, json: boolean): void {
   process.stdout.write(json ? `${JSON.stringify(summary, null, 2)}\n` : formatReceipt(summary));
 }
 
+async function ensurePipelineReview(store: ReviewStore, anchor: string) {
+  const active = await readStoredReview(store);
+  if (active?.state.schemaVersion === 2
+    && active.state.pipeline !== null
+    && active.state.anchorCaseHandle === anchor) {
+    return startReview(store, anchor);
+  }
+  const preparation = await loadPreparedContext(store, anchor);
+  if (preparation.root.schemaVersion !== 4) {
+    return startReview(store, anchor);
+  }
+  return prepareReviewPipeline({
+    store,
+    intake: preparation.root.intake,
+    options: {
+      reductionOptions: preparation.root.options,
+      ...(preparation.root.scope === undefined ? {} : { scope: preparation.root.scope }),
+      projectionFactory: (context: ContextPipelineProjectionContext) => {
+        const text = context.optimization.noise.preparedContext.context.preparedText;
+        return { kind: "manual", policyVersion: "cli-review-v1", textHash: hashText(text), text };
+      },
+    },
+  });
+}
+
 export interface ApprovalPrompt {
   interactive: boolean;
   write: (text: string) => void;
@@ -90,7 +118,7 @@ export async function reviewCommand(args: string[]): Promise<void> {
   const parsed = parse(args.slice(1), names);
   const store = await FileSystemStore.open(parsed.directory, { create: false });
   if (action === "start") {
-    output(createReceiptSummary(await startReview(store, parsed.anchor)), parsed.values.json === true);
+    output(createReceiptSummary(await ensurePipelineReview(store, parsed.anchor)), parsed.values.json === true);
     return;
   }
   const changesImmediately = ["restore", "reprepare", "reject", "revoke"].includes(action);
@@ -203,9 +231,10 @@ export async function previewCommand(args: string[]): Promise<void> {
   const parsed = parse(args, ["port"]);
   const port = integer(parsed.string("port"), 0);
   const store = await FileSystemStore.open(parsed.directory, { create: false });
+  await ensurePipelineReview(store, parsed.anchor);
   let preview: Awaited<ReturnType<typeof startPreview>>;
   try {
-    preview = await startPreview({ store, caseHandle: parsed.anchor, port });
+    preview = await startPreview({ store, caseHandle: parsed.anchor, port, openReview: false });
   } catch (error) {
     if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "EADDRINUSE")) {
       throw new InputError("invalid-input", error.code === "ENOENT"

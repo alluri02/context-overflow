@@ -1,0 +1,136 @@
+ok 1 - total fixture setup 1
+ok 2 - total fixture setup 2
+ok 3 - total fixture setup 3
+ok 4 - total fixture setup 4
+ok 5 - total fixture setup 5
+ok 6 - total fixture setup 6
+ok 7 - total fixture setup 7
+ok 8 - total fixture setup 8
+ok 9 - total fixture setup 9
+ok 10 - total fixture setup 10
+ok 11 - total fixture setup 11
+ok 12 - total fixture setup 12
+ok 13 - total fixture setup 13
+ok 14 - total fixture setup 14
+ok 15 - total fixture setup 15
+ok 16 - total fixture setup 16
+ok 17 - total fixture setup 17
+ok 18 - total fixture setup 18
+ok 19 - total fixture setup 19
+ok 20 - total fixture setup 20
+ok 21 - total fixture setup 21
+ok 22 - total fixture setup 22
+ok 23 - total fixture setup 23
+ok 24 - total fixture setup 24
+ok 25 - total fixture setup 25
+ok 26 - total fixture setup 26
+ok 27 - total fixture setup 27
+ok 28 - total fixture setup 28
+ok 29 - total fixture setup 29
+ok 30 - total fixture setup 30
+ok 31 - total fixture setup 31
+ok 32 - total fixture setup 32
+ok 33 - total fixture setup 33
+ok 34 - total fixture setup 34
+ok 35 - total fixture setup 35
+ok 36 - total fixture setup 36
+ok 37 - total fixture setup 37
+ok 38 - total fixture setup 38
+ok 39 - total fixture setup 39
+ok 40 - total fixture setup 40
+ok 41 - total fixture setup 41
+ok 42 - total fixture setup 42
+ok 43 - total fixture setup 43
+ok 44 - total fixture setup 44
+ok 45 - total fixture setup 45
+ok 46 - total fixture setup 46
+ok 47 - total fixture setup 47
+ok 48 - total fixture setup 48
+ok 49 - total fixture setup 49
+ok 50 - total fixture setup 50
+ok 51 - total fixture setup 51
+ok 52 - total fixture setup 52
+ok 53 - total fixture setup 53
+ok 54 - total fixture setup 54
+ok 55 - total fixture setup 55
+ok 56 - total fixture setup 56
+ok 57 - total fixture setup 57
+ok 58 - total fixture setup 58
+ok 59 - total fixture setup 59
+ok 60 - total fixture setup 60
+ok 61 - total fixture setup 61
+ok 62 - total fixture setup 62
+ok 63 - total fixture setup 63
+ok 64 - total fixture setup 64
+ok 65 - total fixture setup 65
+ok 66 - total fixture setup 66
+ok 67 - total fixture setup 67
+ok 68 - total fixture setup 68
+ok 69 - total fixture setup 69
+ok 70 - total fixture setup 70
+ok 71 - total fixture setup 71
+ok 72 - total fixture setup 72
+ok 73 - total fixture setup 73
+ok 74 - total fixture setup 74
+ok 75 - total fixture setup 75
+ok 76 - total fixture setup 76
+ok 77 - total fixture setup 77
+ok 78 - total fixture setup 78
+ok 79 - total fixture setup 79
+ok 80 - total fixture setup 80
+ok 81 - total fixture setup 81
+ok 82 - total fixture setup 82
+ok 83 - total fixture setup 83
+ok 84 - total fixture setup 84
+ok 85 - total fixture setup 85
+ok 86 - total fixture setup 86
+ok 87 - total fixture setup 87
+ok 88 - total fixture setup 88
+ok 89 - total fixture setup 89
+ok 90 - total fixture setup 90
+ok 91 - total fixture setup 91
+ok 92 - total fixture setup 92
+ok 93 - total fixture setup 93
+ok 94 - total fixture setup 94
+ok 95 - total fixture setup 95
+ok 96 - total fixture setup 96
+ok 97 - total fixture setup 97
+ok 98 - total fixture setup 98
+ok 99 - total fixture setup 99
+ok 100 - total fixture setup 100
+ok 101 - total fixture setup 101
+ok 102 - total fixture setup 102
+ok 103 - total fixture setup 103
+ok 104 - total fixture setup 104
+ok 105 - total fixture setup 105
+ok 106 - total fixture setup 106
+ok 107 - total fixture setup 107
+ok 108 - total fixture setup 108
+ok 109 - total fixture setup 109
+ok 110 - total fixture setup 110
+ok 111 - total fixture setup 111
+ok 112 - total fixture setup 112
+ok 113 - total fixture setup 113
+ok 114 - total fixture setup 114
+ok 115 - total fixture setup 115
+ok 116 - total fixture setup 116
+ok 117 - total fixture setup 117
+ok 118 - total fixture setup 118
+ok 119 - total fixture setup 119
+ok 120 - total fixture setup 120
+not ok 121 - total adds positive prices
+  AssertionError: expected total to include every price
+  Expected: 6
+  Received: 5
+      at total (total.ts:2:3)
+      at TestContext.<anonymous> (total.test.ts:8:5)
+not ok 122 - total handles a single price
+  AssertionError: expected a single price to be unchanged
+  Expected: 4
+  Received: 3
+      at total (total.ts:2:3)
+      at TestContext.<anonymous> (total.test.ts:14:5)
+1..122
+# tests 122
+# pass 120
+# fail 2

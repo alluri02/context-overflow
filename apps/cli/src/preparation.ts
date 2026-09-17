@@ -1,8 +1,10 @@
 import { parseArgs } from "node:util";
-import { DEFAULT_REDUCTION_OPTIONS, ReductionOptionsSchema } from "@context-overflow/core";
-import { prepareContext, retrieveContent } from "@context-overflow/reducer";
+import { DEFAULT_REDUCTION_OPTIONS, ReductionOptionsSchema, deriveModelFitFacts, hashText } from "@context-overflow/core";
+import { retrieveContent } from "@context-overflow/reducer";
 import type { RetrievalTarget } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
+import { createPipelinePreparationSummary, pipelineReductionFacts, putPipelineAssessment, runReviewPipeline } from "@context-overflow/review";
+import type { ContextPipelineProjectionContext } from "@context-overflow/review";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError } from "./input.js";
 
@@ -41,10 +43,43 @@ export async function prepare(args: string[]): Promise<void> {
   });
   const intake = await ingest(parseIngestArguments(args.slice(boundary)));
   const store = await FileSystemStore.open(values.store ?? ".context-overflow");
-  const result = await prepareContext(intake, store, options);
+  const { assessment, preparation } = await runReviewPipeline({
+    store,
+    intake,
+    options: {
+      reductionOptions: options,
+      projectionFactory: (context: ContextPipelineProjectionContext) => {
+        const text = context.optimization.noise.preparedContext.context.preparedText;
+        return { kind: "manual", policyVersion: "cli-preparation-v1", textHash: hashText(text), text };
+      },
+    },
+  });
+  const assessmentHandle = await putPipelineAssessment(store, assessment);
+  const result = preparation;
+  const summary = createPipelinePreparationSummary(assessment, preparation, assessmentHandle);
+  const reduction = pipelineReductionFacts(
+    assessment,
+    result.root.intake.sources.reduce((bytes, { artifact }) => bytes + artifact.byteLength, 0),
+  );
+  const modelFit = deriveModelFitFacts(result.root.intake.request ?? "");
   if (values.json === true) {
-    process.stdout.write(`${JSON.stringify({ kind: "local-preparation-diagnostic", ...result }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({
+      kind: "local-preparation-diagnostic",
+      sufficiency: summary.gate.sufficiency,
+      signals: summary.signals,
+      diagnostics: summary.diagnostics,
+      completeness: summary.completeness,
+      repetition: summary.repetition,
+      repetitionCandidates: summary.pipeline.cq.repetitionCandidates,
+      missingFacts: summary.pipeline.cq.missingFacts,
+      sourceMatches: summary.pipeline.cq.sourceMatches,
+      reduction,
+      modelFit,
+      pipeline: summary.pipeline,
+      ...result,
+    }, null, 2)}\n`);
   } else {
+    process.stdout.write(`Evidence sufficiency: ${summary.gate.sufficiency.percent}% (${summary.gate.sufficiency.verdict}); signals ${summary.signals.signals.map((item) => `${item.id}=${item.status}`).join(", ")}.\n`);
     process.stdout.write(result.document.context.preparedText);
   }
 }

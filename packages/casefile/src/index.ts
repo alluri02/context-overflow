@@ -1,8 +1,12 @@
 export {
-  CASEFILE_LIMITS, CaseFileError, CaseFileSchema, CaseFileBodySchema, CaseFileEvidenceSchema,
-  CaseFileOmissionSchema, CaseFileSourceSchema, canonicalBody, digestBody, digestEvidence, sealCaseFile,
+  CASEFILE_LIMITS, CaseFileError, CaseFileSchema, CaseFileBodySchema, LegacyCaseFileBodySchema, PipelineCaseFileBodySchema,
+  CaseFileEvidenceSchema, CaseFileOmissionSchema, CaseFilePipelineOmissionSchema, CaseFileOmissionPortabilitySchema,
+  CaseFileSourceSchema, canonicalBody, digestBody, digestEvidence, omissionPortability, sealCaseFile,
 } from "./contracts.js";
-export type { CaseFile, CaseFileBody, CaseFileEvidence, CaseFileOmission, EvidenceDigestInput } from "./contracts.js";
+export type {
+  CaseFile, CaseFileBody, LegacyCaseFileBody, PipelineCaseFileBody, CaseFileEvidence, CaseFileOmission,
+  CaseFilePipelineOmission, CaseFileOmissionPortability, EvidenceDigestInput,
+} from "./contracts.js";
 export { PRODUCER_VERSION, caseFileReplayPrompt, exportCaseFile } from "./export.js";
 export type { ExportOptions } from "./export.js";
 export { replayPrompt, withReplayPrompt, REPLAY_QUOTED_OCCURRENCES } from "./replay.js";

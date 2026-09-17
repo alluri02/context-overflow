@@ -1,0 +1,5 @@
+CI run 804, job build, step compile
+Run: npm run build
+app.ts(41,7): error TS2322: Type 'string' is not assignable to type 'number'.
+Diagnostic detail: buildValue is declared as number but receives a string literal.
+Process completed with exit code 1.

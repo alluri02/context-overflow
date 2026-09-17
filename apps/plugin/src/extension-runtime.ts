@@ -13,11 +13,14 @@ export {
 export {
   expandCopilotPastedTextPrompt,
   hasCopilotPastedTextReference,
+  stripCopilotHostContext,
 } from "./paste-attachment.js";
 export {
   AUTOMATIC_PASTE_MIN_LINES,
   AUTOMATIC_PASTE_MIN_TOKENS,
   AUTOMATIC_PASTE_PROMPT_PREFIX,
+  PipelineAutomaticPasteStateSchema,
+  AutomaticPasteContinueRequestSchema,
   AutomaticPasteWorkflow,
   createAutomaticPasteWorkflow,
   isAutomaticPaste,
@@ -28,12 +31,15 @@ export type {
   WriteGateStatus,
 } from "./write-gate.js";
 export type {
+  AutomaticPasteCapture,
+  AutomaticPasteContinueRequest,
   AutomaticPastePromptResult,
   AutomaticPasteState,
   AutomaticPasteSummary,
 } from "./paste-workflow.js";
 export type {
   CopilotPastedTextOptions,
+  CopilotPastedTextSource,
   ExpandedCopilotPastedTextPrompt,
 } from "./paste-attachment.js";
 

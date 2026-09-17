@@ -30,8 +30,8 @@ export async function temporaryDirectory(context: TestContext): Promise<string> 
   return directory;
 }
 
-export function assertCliFailure(args: string[], pattern: RegExp, cwd = root, input?: string | Uint8Array): void {
-  const result = runCli(args, cwd, input);
+export function assertCliFailure(args: string[], pattern: RegExp, cwd = root, input?: string | Uint8Array, timeout?: number): void {
+  const result = runCli(args, cwd, input, timeout);
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.stdout, "", "A failure must not emit a success-shaped or partial result.");
   assert.match(result.stderr, pattern);

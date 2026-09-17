@@ -113,6 +113,10 @@ function SufficiencyPanel({ summary, session }: { summary: ReceiptSummary; sessi
         <code>{display(entry.reference)}</code> · {number(entry.occurrences)} reference{entry.occurrences === 1 ? "" : "s"}
       </li>)}</ul>
     </div>}
+    {summary.pipeline && <div className="token-note">
+      <span className="badge neutral">Legacy score</span>
+      <p>The score above is the persisted <strong>legacy-sufficiency-v1</strong> score. Pipeline verification is pending: the verification stage is not implemented, so no verification score or passed result is claimed.</p>
+    </div>}
     <EvidenceUploadPanel summary={summary} session={session} />
     <details className="token-limitations">
       <summary>How this score is computed</summary>
@@ -123,11 +127,111 @@ function SufficiencyPanel({ summary, session }: { summary: ReceiptSummary; sessi
   </section>;
 }
 
+type PipelineSummary = NonNullable<ReceiptSummary["pipeline"]>;
+type PipelineFinding = PipelineSummary["cq"]["findings"][number];
+type PipelineEvaluation = PipelineSummary["cq"]["evaluations"][number];
+
+function evaluationTone(outcome: string): "success" | "warning" | "danger" | "neutral" {
+  if (outcome === "detected") return "warning";
+  if (outcome === "insufficient-evidence" || outcome === "error") return "danger";
+  if (outcome === "not-detected") return "success";
+  return "neutral";
+}
+
+function findingDescription(finding: PipelineFinding): string {
+  const details = [
+    finding.requirementId === null ? `Fact: ${finding.factKind}` : `Requirement: ${finding.requirementId}`,
+    finding.failure === null ? null : `Failure: ${finding.failure.failureId} (${finding.failure.sourceId})`,
+    finding.evidenceCoverage === null ? null : `Coverage: ${finding.evidenceCoverage}`,
+    finding.citations.length === 0 ? null : `${number(finding.citations.length)} citation${finding.citations.length === 1 ? "" : "s"}`,
+    finding.suggestedNextEvidence.length === 0 ? null : `Next: ${finding.suggestedNextEvidence.map(display).join("; ")}`,
+  ].filter((detail): detail is string => detail !== null);
+  return details.join(" · ");
+}
+
+function EvaluationRow({ evaluation, additional = false }: { evaluation: PipelineEvaluation; additional?: boolean }) {
+  return <div className="warning-count">
+    <span>{additional ? "Additional conflict" : "Canonical CQ"} · {display(evaluation.detectorId)}</span>
+    <strong className={`badge ${evaluationTone(evaluation.outcome)}`}>{display(evaluation.outcome)}</strong>
+    <small>{display(evaluation.category)}</small>
+  </div>;
+}
+
+function FindingRow({ finding }: { finding: PipelineFinding }) {
+  const additional = finding.detectorId === "legacy-conflict";
+  return <div className="warning-count">
+    <span>{additional ? "Additional conflict" : humanize(finding.category)} · {display(finding.detectorId)}</span>
+    <strong>{display(finding.findingId)}</strong>
+    <small>{findingDescription(finding)}</small>
+  </div>;
+}
+
+function PipelineOverview({ summary }: { summary: ReceiptSummary }) {
+  const pipeline = summary.pipeline;
+  if (pipeline === undefined) return null;
+  const canonical = pipeline.cq.evaluations.filter(({ detectorId }) => detectorId !== "legacy-conflict");
+  const additional = pipeline.cq.evaluations.filter(({ detectorId }) => detectorId === "legacy-conflict");
+  const gaps = pipeline.cq.findings.filter(({ category }) => category === "gap");
+  const conflicts = pipeline.cq.findings.filter(({ category, detectorId }) =>
+    category === "conflict" && detectorId !== "legacy-conflict");
+  const legacyConflicts = pipeline.cq.findings.filter(({ detectorId }) => detectorId === "legacy-conflict");
+  return <section className="warning-card" aria-labelledby="pipeline-title">
+    <div className="card-title-row">
+      <h3 id="pipeline-title">Pipeline assessment</h3>
+      <span className="badge neutral">{display(pipeline.classification.classifierVersion)}</span>
+    </div>
+    <div className="warning-counts">
+      <div className="warning-count">
+        <span>Binary classification</span>
+        <strong>{display(pipeline.classification.label)}</strong>
+        <small>Routing: {display(pipeline.classification.routing)} · confidence {number(Math.round(pipeline.classification.confidence * 100))}%{pipeline.classification.ambiguous ? " · ambiguous" : ""}</small>
+      </div>
+      <div className="warning-count">
+        <span>Assessment / projection</span>
+        <strong>{display(pipeline.projection.kind)}</strong>
+        <small>Assessment {display(pipeline.assessment.digest)} · projection {display(pipeline.projection.textHash)}</small>
+      </div>
+    </div>
+    <p>{display(pipeline.classification.reason)}</p>
+    <p><span className="badge warning">Verification pending</span>{" "}Verification is not implemented; its decision is not evaluated and no verification score is available.</p>
+    <h4>Canonical CQ evaluations</h4>
+    <div className="warning-counts">
+      {canonical.map((evaluation) => <EvaluationRow key={evaluation.detectorId} evaluation={evaluation} />)}
+    </div>
+    <h4>Additional non-CQ conflict evaluation</h4>
+    <div className="warning-counts">
+      {additional.length === 0 ? <p>No additional legacy-conflict evaluation was recorded.</p>
+        : additional.map((evaluation) => <EvaluationRow key={evaluation.detectorId} evaluation={evaluation} additional />)}
+    </div>
+    <h4>Gap findings</h4>
+    <div className="warning-counts">
+      {gaps.length === 0 ? <p>No Gap findings were recorded.</p> : gaps.map((finding) => <FindingRow key={finding.findingId} finding={finding} />)}
+    </div>
+    <h4>Conflict findings</h4>
+    <div className="warning-counts">
+      {conflicts.length === 0 && legacyConflicts.length === 0 ? <p>No Conflict findings were recorded.</p> : <>
+        {conflicts.map((finding) => <FindingRow key={finding.findingId} finding={finding} />)}
+        {legacyConflicts.map((finding) => <FindingRow key={finding.findingId} finding={finding} />)}
+      </>}
+    </div>
+  </section>;
+}
+
 function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSummary; session: ReceiptSession; onWarnings: () => void }) {
   const tokenizer = summary.tokenChange.after.tokenizer;
   const delta = summary.tokenChange.delta;
   return <>
     <SufficiencyPanel summary={summary} session={session} />
+    <section className="warning-card" aria-labelledby="signals-title">
+      <div className="card-title-row"><h3 id="signals-title">Developer signals</h3><span className="badge neutral">Deterministic</span></div>
+      <div className="warning-counts">
+        {summary.signals.signals.map((signal) => <div className="warning-count" key={signal.id}>
+          <span>{signal.id} · {display(signal.label)}</span><strong>{display(signal.status)}</strong>
+          <small>{display(signal.finding)}</small>
+        </div>)}
+      </div>
+    </section>
+    <PipelineOverview summary={summary} />
     <div className="metrics-grid">
       <div className="metric"><span className="field-label">Original rendered tokens</span><strong>{number(summary.tokenChange.before.count)}</strong>
         <span>{number(summary.original.utf8Bytes)} original source bytes</span><small>UTF-8 · source content only</small></div>

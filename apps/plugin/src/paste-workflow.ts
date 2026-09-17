@@ -1,20 +1,42 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { classifyArtifact } from "@context-overflow/classifiers";
-import { RetrievalHandleSchema, countTokens, utf8EstimateTokenizer } from "@context-overflow/core";
+import {
+  DeveloperSignalSchema,
+  HashSchema,
+  INTAKE_LIMITS,
+  IntakeOutputSchema,
+  IdentifierSchema,
+  RetrievalHandleSchema,
+  TextSchema,
+  countTokens,
+  hashText,
+  sliceSource,
+  sourceLines,
+  utf8EstimateTokenizer,
+} from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
-import { prepareContext } from "@context-overflow/reducer";
+import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import {
+  AddedEvidenceSchema,
   ReviewBindingSchema,
   addEvidenceReview,
   createReceiptSummary,
+  intakeWithEvidence,
   loadReview,
-  startReview,
+  PipelineReceiptProjectionSchema,
+  projectPipelineSummary,
 } from "@context-overflow/review";
-import type { ReceiptSummary } from "@context-overflow/review";
+import type { DeveloperSignal, IntakeOutput, SufficiencyReport } from "@context-overflow/core";
+import type { ContextPipelineProjectionContext, ReceiptSummary, ReviewBinding, ValidatedReview } from "@context-overflow/review";
+import type { AddedEvidence } from "@context-overflow/review";
+import type { CopilotPastedTextSource, ExpandedCopilotPastedTextPrompt } from "./paste-attachment.js";
+import { stripCopilotHostContext } from "./paste-attachment.js";
 import type { WriteGateEnforcement } from "./write-gate.js";
+import { preparePipelineReview } from "./pipeline-composition.js";
 
 export const AUTOMATIC_PASTE_MIN_LINES = 40;
 export const AUTOMATIC_PASTE_MIN_TOKENS = 1_000;
@@ -30,6 +52,20 @@ const AUTOMATIC_ARTIFACT_TYPES: ReadonlySet<string> = new Set([
   "diff",
   "issue",
 ]);
+const EVIDENCE_LINE_PREFIX = /^(?:error|fatal|warn(?:ing)?|info|debug|trace|fail(?:ed|ure)?|exception|traceback|expected|actual|assert(?:ion)?)(?:\b|:)/i;
+
+const CanvasPipelineFindingSchema = z.strictObject({
+  findingId: z.string().min(1),
+  detectorId: z.string().min(1),
+  category: z.enum(["gap", "conflict"]),
+  requirementId: z.string().nullable(),
+  factKind: z.string().nullable(),
+});
+const CanvasPipelineSummarySchema = PipelineReceiptProjectionSchema.extend({
+  cq: PipelineReceiptProjectionSchema.shape.cq.extend({
+    findings: z.array(CanvasPipelineFindingSchema).max(256),
+  }),
+});
 
 const SummarySchema = z.strictObject({
   lineCount: z.number().int().positive(),
@@ -45,11 +81,24 @@ const SummarySchema = z.strictObject({
   savedPercent: z.number().int().min(0).max(100),
   missing: z.array(z.string().min(1)),
   namedButAbsent: z.array(z.string().min(1)),
+  signals: z.array(DeveloperSignalSchema).max(7).default([]),
+  selectedSignal: DeveloperSignalSchema.nullable().default(null),
+  suggestedPrompt: z.string().min(1).max(8 * 1024 * 1024).default("Suggested prompt pending regeneration."),
+  suggestions: z.array(z.string().min(1)).min(1).max(4).default([
+    "Review the prepared context and provenance, then continue only if it matches the task you intended.",
+  ]),
   tokenizer: z.string().min(1),
   tokenMethod: z.enum(["exact", "estimate"]),
+  workflow: z.strictObject({
+    label: z.enum(["ci_failure", "bug_fix"]),
+    confidence: z.number().min(0).max(1),
+    ambiguous: z.boolean(),
+    reason: z.string().min(1),
+  }).optional(),
+  pipeline: CanvasPipelineSummarySchema.optional(),
 });
 
-const StateSchema = z.strictObject({
+const LegacyAutomaticPasteStateSchema = z.strictObject({
   schemaVersion: z.literal(1),
   stage: z.enum(["awaiting-decision", "active", "completed", "cancelled"]),
   anchor: RetrievalHandleSchema,
@@ -61,16 +110,160 @@ const StateSchema = z.strictObject({
   decisionAt: z.iso.datetime().nullable(),
 });
 
+export const PipelineAutomaticPasteStateSchema = z.strictObject({
+  schemaVersion: z.literal(2),
+  stage: z.enum(["awaiting-decision", "active", "completed", "cancelled"]),
+  anchor: RetrievalHandleSchema,
+  binding: ReviewBindingSchema,
+  request: z.string().min(1).max(16 * 1024),
+  sourceCount: z.number().int().positive().max(32),
+  lineCount: z.number().int().positive(),
+  summary: SummarySchema,
+  decisionAt: z.iso.datetime().nullable(),
+  pipeline: z.strictObject({
+    assessmentDigest: HashSchema,
+    assessmentVersion: z.literal(1),
+    projectionDigest: HashSchema,
+    projectionVersion: z.literal(1),
+    projectionKind: z.enum(["automatic-conversation", "configured-handoff", "manual"]),
+    taskHash: HashSchema.nullable(),
+    classification: z.enum(["ci_failure", "bug_fix"]).nullable(),
+    routing: z.enum(["ci-failure", "bug-fix"]).nullable(),
+    classifierVersion: z.literal("binary-workflow-rules-v2"),
+    policyVersion: z.string().min(1).max(128),
+    reviewGeneration: z.uuid(),
+    reviewRevision: z.number().int().positive(),
+  }).nullable(),
+});
+
+const StateSchema = z.union([LegacyAutomaticPasteStateSchema, PipelineAutomaticPasteStateSchema]);
+
 export type AutomaticPasteSummary = z.infer<typeof SummarySchema>;
 export type AutomaticPasteState = z.infer<typeof StateSchema>;
+
+export const AutomaticPasteContinueRequestSchema = z.strictObject({
+  binding: ReviewBindingSchema,
+  projectionDigest: HashSchema,
+  prompt: TextSchema.min(1).max(8 * 1024 * 1024).optional(),
+});
+export type AutomaticPasteContinueRequest = z.infer<typeof AutomaticPasteContinueRequestSchema>;
+
+export type AutomaticPasteCapture = Pick<ExpandedCopilotPastedTextPrompt, "request" | "sources">;
+
+function isAutomaticPasteCapture(
+  capture: AutomaticPasteCapture | readonly CopilotPastedTextSource[],
+): capture is AutomaticPasteCapture {
+  return !Array.isArray(capture);
+}
 
 export type AutomaticPastePromptResult =
   | { kind: "pass" }
   | { kind: "review"; modifiedPrompt: string; additionalContext: string; summary: AutomaticPasteSummary }
   | { kind: "reminder"; modifiedPrompt: string; additionalContext: string; summary: AutomaticPasteSummary };
 
+export interface AutomaticPasteTiming {
+  readonly operation: "handle-prompt";
+  readonly totalMs: number;
+  readonly stages: Readonly<Record<string, number>>;
+}
+
+export interface AutomaticPasteWorkflowOptions {
+  readonly onTiming?: (timing: AutomaticPasteTiming) => void;
+}
+
+function defaultTimingSink(timing: AutomaticPasteTiming): void {
+  if (process.env.CONTEXT_OVERFLOW_TIMING !== "1") return;
+  process.stderr.write(`[context-overflow timing] ${JSON.stringify(timing)}\n`);
+}
+
 function countLines(text: string): number {
   return text.length === 0 ? 0 : text.split(/\r\n|\n|\r/).length;
+}
+
+function selectActedSignal(receipt: ReceiptSummary): DeveloperSignal | null {
+  const signals = new Map(receipt.signals.signals.map((signal) => [signal.id, signal]));
+  const actionable = (id: DeveloperSignal["id"]) => {
+    const candidate = signals.get(id);
+    return candidate?.status === "present" || candidate?.status === "partial" || candidate?.status === "absent"
+      ? candidate
+      : null;
+  };
+  if (receipt.signals.signals.some((signal) => signal.id === "CQ-05" && signal.status === "present")) return actionable("CQ-05");
+  if (receipt.signals.signals.some((signal) => signal.id === "CQ-04" && signal.status === "present")) return actionable("CQ-04");
+  if ((receipt.warningCounts["truncated-input"] ?? 0) > 0) return actionable("CQ-03");
+  if (receipt.gate.decision === "gather-more-evidence") return actionable("CQ-06") ?? actionable("CQ-03");
+  for (const id of ["CQ-01", "CQ-02", "CQ-07"] as const) {
+    const candidate = actionable(id);
+    if (candidate !== null) return candidate;
+  }
+  return null;
+}
+
+function omissionNote(document: ValidatedPreparation["document"], transformationId: string): string {
+  const transformation = document.context.transformations.find((record) => record.id === transformationId);
+  if (transformation?.operation === "collapse-repetition") {
+    return `\n[${transformation.occurrenceCount - 1} additional exact repeated copies omitted.]\n`;
+  }
+  if (transformation?.operation === "fold-success") return "\n[Successful boilerplate omitted.]\n";
+  if (transformation?.operation === "reduce-boilerplate") return "\n[Formatting boilerplate omitted.]\n";
+  if (transformation?.operation === "scope-omission") return "\n[Content outside the selected scope omitted.]\n";
+  return "\n[Reversible content omission.]\n";
+}
+
+function suggestedPromptForData(
+  intake: IntakeOutput,
+  document: ValidatedPreparation["document"],
+): string {
+  const sections = intake.sources.map(({ artifact }) => {
+    const content = document.mappings
+      .filter((mapping) => mapping.source.artifactId === artifact.id)
+      .map((mapping) => mapping.kind === "retained"
+        ? sliceSource(artifact.content, mapping.source.range)
+        : omissionNote(document, mapping.transformationId))
+      .join("")
+      .trim();
+    return intake.sources.length === 1
+      ? content
+      : `${artifact.name}:\n${content}`;
+  });
+  return [
+    intake.request ?? DEFAULT_REQUEST,
+    "",
+    "Evidence:",
+    sections.join("\n\n"),
+  ].join("\n").trim();
+}
+
+function suggestedPromptFor(preparation: ValidatedPreparation, receipt: ReceiptSummary): string {
+  return receipt.pipeline?.projection.text
+    ?? suggestedPromptForData(preparation.root.intake, preparation.document);
+}
+
+function originalPromptFor(preparation: ValidatedPreparation): string {
+  return [
+    preparation.root.intake.request ?? DEFAULT_REQUEST,
+    ...preparation.root.intake.sources.map(({ artifact }) => artifact.content),
+  ].join("\n\n");
+}
+
+function projectionFactoryFor(intake: IntakeOutput): (context: ContextPipelineProjectionContext) => {
+  kind: "automatic-conversation";
+  policyVersion: string;
+  textHash: string;
+  text: string;
+} {
+  return (context) => {
+    const text = suggestedPromptForData(
+      intake,
+      context.optimization.noise.preparedContext,
+    );
+    return {
+      kind: "automatic-conversation",
+      policyVersion: "projection-v1",
+      textHash: hashText(text),
+      text,
+    };
+  };
 }
 
 export function isAutomaticPaste(prompt: string): boolean {
@@ -83,31 +276,85 @@ export function isAutomaticPaste(prompt: string): boolean {
 }
 
 function splitRequestAndContent(prompt: string): { request: string; content: string } {
-  const lines = prompt.split(/\r\n|\n|\r/);
-  const first = lines.findIndex((line) => line.trim().length > 0);
+  const lines = [...sourceLines(prompt)];
+  const first = lines.findIndex((line) => line.text.trim().length > 0);
   if (first === -1) {
     return { request: DEFAULT_REQUEST, content: prompt };
   }
-  const blank = lines.findIndex((line, index) => index > first && line.trim().length === 0);
-  const candidateEnd = blank > first && blank - first <= 4 ? blank : first + 1;
-  const candidate = lines.slice(first, candidateEnd).join(" ").trim();
+  const firstLine = lines[first];
+  if (firstLine === undefined) {
+    return { request: DEFAULT_REQUEST, content: prompt };
+  }
+  const blank = lines.findIndex((line, index) => index > first && line.text.trim().length === 0);
+  const blankLine = blank === first + 1 ? lines[blank] : undefined;
+  const candidateEndOffset = blankLine?.start ?? lines[first + 1]?.start ?? firstLine.end;
+  const candidate = prompt.slice(firstLine.start, candidateEndOffset).trim();
   const looksLikeRequest = candidate.length <= 1_000
     && (/[?]$/.test(candidate)
       || /\b(?:analy[sz]e|debug|diagnose|explain|find|fix|help|implement|investigate|review|summarize|what|why|how)\b/i.test(candidate));
-  if (!looksLikeRequest) {
+  const candidateHasEvidence = classifyArtifact(candidate).candidates
+    .some((entry) => AUTOMATIC_ARTIFACT_TYPES.has(entry.type))
+    || EVIDENCE_LINE_PREFIX.test(candidate)
+    || /^fix\s*:/i.test(candidate);
+  if (!looksLikeRequest || candidateHasEvidence) {
     return { request: DEFAULT_REQUEST, content: prompt };
   }
-  const content = lines.slice(blank > first ? blank + 1 : first + 1).join("\n");
+  const contentStart = blankLine?.next ?? firstLine.next;
+  const content = prompt.slice(contentStart);
   return content.trim().length > 0
     ? { request: candidate, content }
     : { request: DEFAULT_REQUEST, content: prompt };
 }
 
-function summaryFor(receipt: ReceiptSummary, lineCount: number, sourceCount: number): AutomaticPasteSummary {
-  const originalTokens = receipt.tokenChange.before.count;
-  const preparedTokens = receipt.tokenChange.after.count;
+function projectCanvasPipelineSummary(summary: NonNullable<ReceiptSummary["pipeline"]>): z.infer<typeof CanvasPipelineSummarySchema> {
+  const projected = projectPipelineSummary(summary);
+  return CanvasPipelineSummarySchema.parse({
+    ...projected,
+    cq: {
+     ...projected.cq,
+     findings: summary.cq.findings.map(({ findingId, detectorId, category, requirementId, factKind }) => ({
+       findingId, detectorId, category, requirementId, factKind,
+     })),
+    },
+  });
+}
+
+type SufficiencyRequirement = SufficiencyReport["requirements"][number];
+
+function compactRequirement(requirement: SufficiencyRequirement): string {
+  const actionById: Record<SufficiencyRequirement["id"], string> = {
+    "failure-signal": "Add the log or test output that shows the failure.",
+    "failure-type": "Add the exception type or diagnostic code.",
+    "failure-location": "Add a stack trace or compiler diagnostic with file and line.",
+    "causal-chain": "Add the inner exception or diagnostic output that identifies the cause.",
+    "implicated-source": "Add the source files named by the failure.",
+    reproduction: "Add the command, flags, and environment used to reproduce it.",
+  };
+  const labelById: Record<SufficiencyRequirement["id"], string> = {
+    "failure-signal": "Failure signal",
+    "failure-type": "Failure type",
+    "failure-location": "Failure location",
+    "causal-chain": "Failure cause",
+    "implicated-source": "Named source files",
+    reproduction: "Reproduction command",
+  };
+  return `${labelById[requirement.id]} - ${requirement.status === "partial" ? "Incomplete." : "Missing."} ${actionById[requirement.id]}`;
+}
+
+function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, lineCount: number, sourceCount: number): AutomaticPasteSummary {
+  const suggestedPrompt = suggestedPromptFor(preparation, receipt);
+  const originalPrompt = originalPromptFor(preparation);
+  const originalTokens = countTokens(originalPrompt, utf8EstimateTokenizer).count;
+  const preparedTokens = countTokens(suggestedPrompt, utf8EstimateTokenizer).count;
   const savedTokens = Math.max(0, originalTokens - preparedTokens);
   const savedPercent = originalTokens === 0 ? 0 : Math.round(savedTokens / originalTokens * 100);
+  const namedButAbsent = receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference);
+  const suggestions = [
+    receipt.gate.decision === "gather-more-evidence"
+      ? "Add missing evidence to the prompt, then rescore."
+      : "Review the reduced prompt, then continue when it matches the task.",
+    ...(namedButAbsent.length > 0 ? [`Attach the named files: ${namedButAbsent.join(", ")}.`] : []),
+  ];
   return SummarySchema.parse({
     lineCount,
     sourceCount,
@@ -122,11 +369,18 @@ function summaryFor(receipt: ReceiptSummary, lineCount: number, sourceCount: num
     savedPercent,
     missing: receipt.gate.sufficiency.requirements
       .filter((requirement) => requirement.status !== "present")
-      .map((requirement) =>
-        `${requirement.label}: ${requirement.finding}${requirement.nextAction === null ? "" : ` Next: ${requirement.nextAction}`}`),
-    namedButAbsent: receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference),
+      .map(compactRequirement),
+    namedButAbsent,
+    signals: receipt.signals.signals,
+    selectedSignal: selectActedSignal(receipt),
+    suggestedPrompt,
+    suggestions: suggestions.length > 0 ? suggestions : [
+      "Review the prepared context and provenance, then continue only if it matches the task you intended.",
+    ],
     tokenizer: `${receipt.tokenChange.after.tokenizer.name} v${receipt.tokenChange.after.tokenizer.version}`,
     tokenMethod: receipt.tokenChange.after.tokenizer.method,
+    workflow: receipt.workflow,
+    ...(receipt.pipeline === undefined ? {} : { pipeline: projectCanvasPipelineSummary(receipt.pipeline) }),
   });
 }
 
@@ -153,7 +407,7 @@ function reviewPrompt(summary: AutomaticPasteSummary, request: string): string {
     ...gaps,
     ...named,
     "A Context Overflow review panel is open. Do not diagnose the original task or perform durable actions yet.",
-    "Ask exactly one question: choose Update evidence or Go ahead with this evidence in that panel.",
+    "Wait for the user's decision in the review panel.",
   ].join("\n");
 }
 
@@ -161,44 +415,158 @@ function reviewContext(): string {
   return [
     "Context Overflow intercepted the large paste before it entered model context.",
     "The visible user message contains only the bounded receipt summary.",
-    "Do not infer a root cause from missing evidence and do not perform durable actions before the user chooses Go ahead with this evidence in the review panel.",
-    "Report the sufficiency score and original-to-prepared token estimate, ask only whether to Update evidence or Go ahead with this evidence, then wait.",
+    "Do not infer a root cause from missing evidence and do not perform durable actions before the user chooses in the review panel.",
+    "Report the sufficiency score and original-to-prepared token estimate, then wait for the review panel decision.",
   ].join(" ");
-}
-
-function warningBanner(summary: AutomaticPasteSummary): string {
-  if (summary.verdict === "sufficient") return "";
-  return [
-    summary.verdict === "insufficient"
-      ? "[CONTEXT OVERFLOW - USER APPROVED INCOMPLETE EVIDENCE]"
-      : "[CONTEXT OVERFLOW - USER APPROVED PARTIAL EVIDENCE]",
-    `Evidence sufficiency: ${summary.percent}% (${summary.verdict}).`,
-    "The user explicitly chose to continue with the reduced context despite the following gaps:",
-    ...summary.missing.map((gap) => `- ${gap}`),
-    ...(summary.namedButAbsent.length === 0
-      ? []
-      : ["Files named by the evidence but not supplied:", ...summary.namedButAbsent.map((name) => `- ${name}`)]),
-    "Do not assert a root cause that depends on absent evidence. State uncertainty and identify what would resolve it.",
-    "",
-  ].join("\n");
 }
 
 function viewFor(state: AutomaticPasteState): AutomaticPasteState {
   return StateSchema.parse(state);
 }
 
+function assertRecordedProjection(state: AutomaticPasteState): void {
+  if (state.schemaVersion !== 2 || state.pipeline === null) return;
+  if (hashText(state.summary.suggestedPrompt) !== state.pipeline.projectionDigest) {
+    throw new Error("The recorded displayed projection does not match its binding.");
+  }
+}
+
+function capturedEvidence(source: CopilotPastedTextSource): AddedEvidence {
+  return AddedEvidenceSchema.parse({
+    id: IdentifierSchema.parse(source.id),
+    name: TextSchema.parse(source.name),
+    content: TextSchema.parse(source.content),
+  });
+}
+
+function anonymousEvidence(id: string, content: string): AddedEvidence {
+  return AddedEvidenceSchema.parse({ id, name: "pasted-text", content });
+}
+
+function sourceCapture(
+  prompt: string,
+  capture: AutomaticPasteCapture | readonly CopilotPastedTextSource[] | undefined,
+): { request: string; sources: AddedEvidence[] } {
+  const supplied = capture === undefined
+    ? []
+    : isAutomaticPasteCapture(capture) ? capture.sources.map(capturedEvidence) : capture.map(capturedEvidence);
+  if (supplied.length > 0) {
+    const request = capture !== undefined && isAutomaticPasteCapture(capture)
+      ? capture.request === null ? DEFAULT_REQUEST : capture.request
+      : splitRequestAndContent(prompt).request;
+    return { request, sources: supplied };
+  }
+  const split = splitRequestAndContent(prompt);
+  return { request: split.request, sources: [anonymousEvidence("chat-paste-1", split.content)] };
+}
+
+async function ingestCaptured(request: string, sources: readonly AddedEvidence[]) {
+  if (sources.length > INTAKE_LIMITS.maxSources) {
+    throw new Error("The captured source count exceeds the automatic paste limit.");
+  }
+  const intake = await ingest({
+    sources: sources.map(({ id, content }) => ({ kind: "text" as const, id, content })),
+    request,
+  });
+  return IntakeOutputSchema.parse({
+    ...intake,
+    sources: intake.sources.map((source, index) => {
+      const captured = sources[index];
+      if (captured === undefined) throw new Error("Captured source order changed during intake.");
+      return {
+        ...source,
+        artifact: {
+          ...source.artifact,
+          name: captured.name,
+          metadata: {
+            ...source.artifact.metadata,
+            origin: "authorized-attachment",
+            fileName: captured.name,
+          },
+        },
+      };
+    }),
+  });
+}
+
+function pipelineStateFor(review: ValidatedReview): NonNullable<z.infer<typeof PipelineAutomaticPasteStateSchema>["pipeline"]> {
+  if (!("pipeline" in review.binding)) {
+    throw new Error("The prepared review did not publish pipeline metadata.");
+  }
+  const classification = review.binding.pipeline.classification;
+  if (!("label" in classification)) {
+    throw new Error("The prepared review did not publish binary classification metadata.");
+  }
+  return {
+    assessmentDigest: review.binding.pipeline.assessment.digest,
+    assessmentVersion: review.binding.pipeline.assessment.schemaVersion,
+    projectionDigest: review.binding.pipeline.projection.digest,
+    projectionVersion: review.binding.pipeline.projection.schemaVersion,
+    projectionKind: review.binding.pipeline.projection.kind,
+    taskHash: review.binding.pipeline.task,
+    classification: classification.label,
+    routing: classification.routing,
+    classifierVersion: classification.classifierVersion,
+    policyVersion: review.binding.pipeline.policy.reductionPolicyVersion,
+    reviewGeneration: review.binding.generation,
+    reviewRevision: review.binding.revision,
+  };
+}
+
+async function prepareAutomaticPipelineReview(
+  store: FileSystemStore,
+  intake: IntakeOutput,
+): Promise<ValidatedReview> {
+  return preparePipelineReview({
+    store,
+    intake,
+    options: { projectionFactory: projectionFactoryFor(intake) },
+  });
+}
+
+async function addAutomaticEvidenceReview(
+  store: FileSystemStore,
+  anchor: string,
+  binding: ReviewBinding,
+  evidence: AddedEvidence,
+): Promise<ValidatedReview> {
+  const current = await loadReview(store, anchor, binding);
+  const intake = intakeWithEvidence(current.preparation, evidence);
+  return addEvidenceReview(store, anchor, binding, evidence, {
+    projectionFactory: projectionFactoryFor(intake),
+  });
+}
+
 export class AutomaticPasteWorkflow {
   readonly #root: string;
   readonly #storePath: string;
   readonly #statePath: string;
+  readonly #originalPromptPath: string;
   #loaded = false;
   #state: AutomaticPasteState | null = null;
   #tail: Promise<void> = Promise.resolve();
+  #storeInstance: FileSystemStore | undefined;
+  readonly #onTiming: (timing: AutomaticPasteTiming) => void;
 
-  constructor(root: string) {
+  constructor(root: string, options: AutomaticPasteWorkflowOptions = {}) {
     this.#root = root;
     this.#storePath = join(root, "store");
     this.#statePath = join(root, "state.json");
+    this.#originalPromptPath = join(root, "original-prompt.txt");
+    this.#onTiming = options.onTiming ?? defaultTimingSink;
+  }
+
+  async #readOriginalPrompt(state: AutomaticPasteState): Promise<string> {
+    try {
+      const prompt = await readFile(this.#originalPromptPath, "utf8");
+      if (prompt.length > 0) return prompt;
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+    const review = await loadReview(await this.#store(), state.anchor, state.binding);
+    const prompt = originalPromptFor(review.preparation);
+    await writeFile(this.#originalPromptPath, prompt, "utf8");
+    return prompt;
   }
 
   async #exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -213,11 +581,35 @@ export class AutomaticPasteWorkflow {
     }
   }
 
-  async #load(): Promise<void> {
+  async #load(force = false): Promise<void> {
+    if (force) this.#loaded = false;
     if (this.#loaded) return;
     await mkdir(this.#root, { recursive: true });
     try {
-      this.#state = StateSchema.parse(JSON.parse(await readFile(this.#statePath, "utf8")));
+      const stored: unknown = JSON.parse(await readFile(this.#statePath, "utf8"));
+      const needsSuggestedPrompt = typeof stored === "object" && stored !== null
+        && "stage" in stored && stored.stage === "awaiting-decision"
+        && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
+        && !("suggestedPrompt" in stored.summary);
+      const needsWorkflow = typeof stored === "object" && stored !== null
+        && "stage" in stored && stored.stage === "awaiting-decision"
+        && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
+        && !("workflow" in stored.summary);
+      const needsPipeline = typeof stored === "object" && stored !== null
+        && "schemaVersion" in stored && stored.schemaVersion === 2
+        && "stage" in stored && stored.stage === "awaiting-decision"
+        && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
+        && !("pipeline" in stored.summary);
+      this.#state = StateSchema.parse(stored);
+      if (needsSuggestedPrompt || needsWorkflow || needsPipeline) {
+        const review = await loadReview(await this.#store(), this.#state.anchor, this.#state.binding);
+        const receipt = createReceiptSummary(review);
+        await this.#save(viewFor({
+          ...this.#state,
+          binding: receipt.binding,
+          summary: summaryFor(receipt, review.preparation, this.#state.lineCount, this.#state.sourceCount),
+        }));
+      }
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") {
         this.#state = null;
@@ -229,42 +621,80 @@ export class AutomaticPasteWorkflow {
   }
 
   async #save(state: AutomaticPasteState): Promise<void> {
-    this.#state = StateSchema.parse(state);
+    const parsed = StateSchema.parse(state);
+    assertRecordedProjection(parsed);
+    this.#state = parsed;
     await writeFile(this.#statePath, `${JSON.stringify(this.#state)}\n`, "utf8");
   }
 
   async #store(create = false) {
     await mkdir(this.#root, { recursive: true });
-    return FileSystemStore.open(this.#storePath, { create });
+    if (this.#storeInstance !== undefined) return this.#storeInstance;
+    this.#storeInstance = await FileSystemStore.open(this.#storePath, { create });
+    return this.#storeInstance;
   }
 
-  async handlePrompt(prompt: string): Promise<AutomaticPastePromptResult> {
+  async handlePrompt(
+    prompt: string,
+    capture?: AutomaticPasteCapture | readonly CopilotPastedTextSource[],
+  ): Promise<AutomaticPastePromptResult> {
     return this.#exclusive(async () => {
-      await this.#load();
-      if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) {
-        return { kind: "pass" };
-      }
-      if (this.#state?.stage === "awaiting-decision") {
+      const started = performance.now();
+      const stages: Record<string, number> = {};
+      const mark = async <T>(name: string, operation: () => Promise<T>): Promise<T> => {
+        const stageStarted = performance.now();
+        try {
+          return await operation();
+        } finally {
+          stages[name] = performance.now() - stageStarted;
+        }
+      };
+      try {
+        await this.#load();
+        prompt = stripCopilotHostContext(prompt);
+        if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) {
+          return { kind: "pass" };
+        }
+      const awaitingState = this.#state?.stage === "awaiting-decision" ? this.#state : null;
+      if (awaitingState !== null) {
         if (isAutomaticPaste(prompt)) {
-          const receipt = createReceiptSummary(await addEvidenceReview(
-            await this.#store(),
-            this.#state.anchor,
-            this.#state.binding,
-            {
-              id: `chat-paste-${this.#state.sourceCount + 1}`,
-              name: `Chat paste ${this.#state.sourceCount + 1}`,
-              content: prompt,
-            },
-          ));
-          const state = viewFor({
-            ...this.#state,
-            binding: receipt.binding,
-            sourceCount: this.#state.sourceCount + 1,
-            lineCount: this.#state.lineCount + countLines(prompt),
-            summary: summaryFor(receipt, this.#state.lineCount + countLines(prompt), this.#state.sourceCount + 1),
-            decisionAt: null,
+          const captured = capture === undefined
+            ? [anonymousEvidence(`chat-paste-${awaitingState.sourceCount + 1}`, prompt)]
+            : sourceCapture(prompt, capture).sources;
+          const review = await mark("add-evidence", async () => {
+            const store = await this.#store();
+            let current = await addAutomaticEvidenceReview(
+              store,
+              awaitingState.anchor,
+              awaitingState.binding,
+              captured[0] as AddedEvidence,
+            );
+            for (const evidence of captured.slice(1)) {
+              current = await addAutomaticEvidenceReview(store, awaitingState.anchor, current.binding, evidence);
+            }
+            return current;
           });
-          await this.#save(state);
+          const receipt = createReceiptSummary(review);
+          const addedLines = captured.reduce((total, evidence) => total + countLines(evidence.content), 0);
+          const nextState = {
+            ...awaitingState,
+            anchor: receipt.binding.anchorCaseHandle,
+            binding: receipt.binding,
+            sourceCount: awaitingState.sourceCount + captured.length,
+            lineCount: awaitingState.lineCount + addedLines,
+            summary: summaryFor(
+              receipt,
+              review.preparation,
+              awaitingState.lineCount + addedLines,
+              awaitingState.sourceCount + captured.length,
+            ),
+            decisionAt: null,
+            ...(awaitingState.schemaVersion === 2 && "pipeline" in receipt.binding
+              ? { pipeline: pipelineStateFor(review) }
+              : {}),
+          };
+          const state = viewFor(nextState);
+          await mark("save-state", () => this.#save(state));
           return {
             kind: "review",
             modifiedPrompt: reviewPrompt(state.summary, state.request),
@@ -274,9 +704,9 @@ export class AutomaticPasteWorkflow {
         }
         return {
           kind: "reminder",
-          modifiedPrompt: reviewPrompt(this.#state.summary, this.#state.request),
+          modifiedPrompt: reviewPrompt(awaitingState.summary, awaitingState.request),
           additionalContext: reviewContext(),
-          summary: this.#state.summary,
+          summary: awaitingState.summary,
         };
       }
       if (this.#state?.stage === "active") {
@@ -285,33 +715,37 @@ export class AutomaticPasteWorkflow {
       if (!isAutomaticPaste(prompt)) {
         return { kind: "pass" };
       }
-      const { request, content } = splitRequestAndContent(prompt);
-      const store = await this.#store(true);
-      const intake = await ingest({
-        sources: [{ kind: "text", id: "chat-paste-1", content }],
-        request,
-      });
-      const prepared = await prepareContext(intake, store);
-      const receipt = createReceiptSummary(await startReview(store, prepared.caseHandle));
-      const summary = summaryFor(receipt, countLines(prompt), 1);
+      const captured = sourceCapture(prompt, capture);
+      const request = captured.request;
+      const store = await mark("open-store", () => this.#store(true));
+      const intake = await mark("ingest", () => ingestCaptured(request, captured.sources));
+      const review = await mark("prepare-context", () => prepareAutomaticPipelineReview(store, intake));
+      const startedReview = await mark("start-review", async () => review);
+      const receipt = createReceiptSummary(startedReview);
+      const summary = summaryFor(receipt, startedReview.preparation, countLines(prompt), captured.sources.length);
       const state = viewFor({
-        schemaVersion: 1,
+        schemaVersion: 2,
         stage: "awaiting-decision",
         anchor: receipt.binding.anchorCaseHandle,
         binding: receipt.binding,
         request,
-        sourceCount: 1,
+        sourceCount: captured.sources.length,
         lineCount: countLines(prompt),
         summary,
         decisionAt: null,
+        pipeline: pipelineStateFor(startedReview),
       });
-      await this.#save(state);
+      await writeFile(this.#originalPromptPath, prompt, "utf8");
+      await mark("save-state", () => this.#save(state));
       return {
         kind: "review",
         modifiedPrompt: reviewPrompt(summary, request),
         additionalContext: reviewContext(),
         summary,
       };
+      } finally {
+        this.#onTiming({ operation: "handle-prompt", totalMs: performance.now() - started, stages });
+      }
     });
   }
 
@@ -322,62 +756,152 @@ export class AutomaticPasteWorkflow {
     });
   }
 
-  async addEvidence(content: string): Promise<AutomaticPasteState> {
+  async addEvidence(content: string, filename = "pasted-text", sourceId?: string): Promise<AutomaticPasteState> {
     return this.#exclusive(async () => {
       await this.#load();
       if (this.#state?.stage !== "awaiting-decision") {
         throw new Error("No automatic paste review is awaiting evidence.");
       }
       const nextSource = this.#state.sourceCount + 1;
-      const receipt = createReceiptSummary(await addEvidenceReview(
-        await this.#store(),
-        this.#state.anchor,
-        this.#state.binding,
-        { id: `chat-paste-${nextSource}`, name: `Chat paste ${nextSource}`, content },
-      ));
+      const store = await this.#store();
+      const evidence = AddedEvidenceSchema.parse({
+        id: sourceId ?? `chat-paste-${nextSource}`,
+        name: filename,
+        content,
+      });
+      const review = await addAutomaticEvidenceReview(store, this.#state.anchor, this.#state.binding, evidence);
+      const receipt = createReceiptSummary(review);
       const lineCount = this.#state.lineCount + countLines(content);
       const state = viewFor({
         ...this.#state,
+        anchor: receipt.binding.anchorCaseHandle,
         binding: receipt.binding,
         sourceCount: nextSource,
         lineCount,
-        summary: summaryFor(receipt, lineCount, nextSource),
+        summary: summaryFor(receipt, review.preparation, lineCount, nextSource),
         decisionAt: null,
+        ...(this.#state.schemaVersion === 2 && "pipeline" in receipt.binding
+          ? { pipeline: pipelineStateFor(review) }
+          : {}),
       });
       await this.#save(state);
       return state;
     });
   }
 
-  async continueWithPreparedContext(): Promise<{ prompt: string; state: AutomaticPasteState }> {
+  async rescoreEditedPrompt(prompt: string): Promise<AutomaticPasteState> {
     return this.#exclusive(async () => {
       await this.#load();
+      prompt = stripCopilotHostContext(prompt);
       if (this.#state?.stage !== "awaiting-decision") {
-        throw new Error("No automatic paste review is awaiting a Go ahead decision.");
+        throw new Error("No automatic paste review is awaiting a rescore.");
       }
+      if (prompt.trim().length === 0) {
+        throw new Error("Edit the reduced prompt before rescoring.");
+      }
+      await this.#readOriginalPrompt(this.#state);
       const store = await this.#store();
-      const review = await loadReview(store, this.#state.anchor, this.#state.binding);
+      const intake = await ingestCaptured(
+        this.#state.request,
+        [anonymousEvidence("edited-prompt-1", prompt)],
+      );
+      const review = await prepareAutomaticPipelineReview(store, intake);
       const receipt = createReceiptSummary(review);
-      const summary = summaryFor(receipt, this.#state.lineCount, this.#state.sourceCount);
+      const lineCount = countLines(prompt);
       const state = viewFor({
         ...this.#state,
-        stage: "active",
+        anchor: receipt.binding.anchorCaseHandle,
         binding: receipt.binding,
-        summary,
+        sourceCount: 1,
+        lineCount,
+        summary: summaryFor(receipt, review.preparation, lineCount, 1),
+        decisionAt: null,
+        ...(this.#state.schemaVersion === 2 && "pipeline" in receipt.binding
+          ? { pipeline: pipelineStateFor(review) }
+          : {}),
+      });
+      await this.#save(state);
+      return state;
+    });
+  }
+
+  async #validateContinuation(
+    expected: AutomaticPasteContinueRequest,
+    stage: "awaiting-decision" | "active",
+  ): Promise<{ prompt: string; state: AutomaticPasteState }> {
+    await this.#load(true);
+    const state = this.#state;
+    if (state?.stage !== stage) {
+      throw new Error(stage === "awaiting-decision"
+        ? "No automatic paste review is awaiting a Go ahead decision."
+        : "The automatic paste dispatch is no longer active.");
+    }
+    if (state.schemaVersion !== 2 || state.pipeline === null) {
+      throw new Error("This automatic paste review has no exact displayed projection binding. Refresh the review before continuing.");
+    }
+    if (!isDeepStrictEqual(expected.binding, state.binding)) {
+      throw new Error("The automatic paste review changed after this panel was rendered; refresh the review before continuing.");
+    }
+    if (expected.projectionDigest !== state.pipeline.projectionDigest) {
+      throw new Error("The displayed automatic paste projection is stale; refresh the review before continuing.");
+    }
+    assertRecordedProjection(state);
+    const review = await loadReview(await this.#store(), state.anchor, state.binding);
+    if (!isDeepStrictEqual(review.binding, state.binding)
+      || !("pipeline" in review.binding)
+      || review.binding.pipeline.projection.digest !== state.pipeline.projectionDigest) {
+      throw new Error("The automatic paste review changed before dispatch; refresh the review before continuing.");
+    }
+    return { state, prompt: state.summary.suggestedPrompt };
+  }
+
+  async #dispatchContinuation(
+    request: AutomaticPasteContinueRequest,
+    selectPrompt: (accepted: { state: AutomaticPasteState; prompt: string }) => Promise<string> | string,
+    onContinue?: (prompt: string) => Promise<void>,
+  ): Promise<{ prompt: string; state: AutomaticPasteState }> {
+    return this.#exclusive(async () => {
+      const accepted = await this.#validateContinuation(request, "awaiting-decision");
+      const prompt = await selectPrompt(accepted);
+      if (prompt.trim().length === 0) {
+        throw new Error("The selected prompt is empty; refresh the review before continuing.");
+      }
+      const state = viewFor({
+        ...accepted.state,
+        stage: "active",
         decisionAt: new Date().toISOString(),
       });
       await this.#save(state);
-      return {
-        state,
-        prompt: [
-          AUTOMATIC_PASTE_PROMPT_PREFIX,
-          warningBanner(summary),
-          state.request,
-          "",
-          review.preparation.document.context.preparedText,
-        ].filter((part) => part.length > 0).join("\n"),
-      };
+      if (onContinue !== undefined) {
+        await this.#validateContinuation(request, "active");
+        await onContinue(prompt);
+      }
+      return { state, prompt };
     });
+  }
+
+  async continueWithPreparedContext(
+    expected: unknown,
+    onContinue?: (prompt: string) => Promise<void>,
+  ): Promise<{ prompt: string; state: AutomaticPasteState }> {
+    const request = AutomaticPasteContinueRequestSchema.parse(expected);
+    return this.#dispatchContinuation(
+      request,
+      (accepted) => stripCopilotHostContext(request.prompt ?? accepted.prompt),
+      onContinue,
+    );
+  }
+
+  async continueWithOriginalPrompt(
+    expected: unknown,
+    onContinue?: (prompt: string) => Promise<void>,
+  ): Promise<{ prompt: string; state: AutomaticPasteState }> {
+    const request = AutomaticPasteContinueRequestSchema.parse(expected);
+    return this.#dispatchContinuation(
+      request,
+      (accepted) => this.#readOriginalPrompt(accepted.state),
+      onContinue,
+    );
   }
 
   async cancel(): Promise<AutomaticPasteState> {
@@ -407,10 +931,11 @@ export class AutomaticPasteWorkflow {
     });
   }
 
-  async retryAfterSendFailure(): Promise<void> {
+  async retryAfterSendFailure(request?: { readonly outcome: "not-sent" }): Promise<void> {
     await this.#exclusive(async () => {
       await this.#load();
       if (this.#state?.stage !== "active") return;
+      if (request?.outcome !== "not-sent") return;
       await this.#save(viewFor({
         ...this.#state,
         stage: "awaiting-decision",
@@ -428,7 +953,7 @@ export class AutomaticPasteWorkflow {
       if (this.#state.stage !== "active") {
         return {
           decision: "deny",
-          message: `Context Overflow is waiting for the user's decision on the ${this.#state.summary.percent}% evidence receipt. Choose Update evidence or Go ahead with this evidence before a durable action.`,
+          message: `Context Overflow is waiting for the user's decision on the ${this.#state.summary.percent}% evidence receipt. Choose an original-prompt handoff, rescore the edited prompt, or continue with the edited prompt before a durable action.`,
         };
       }
       if (this.#state.summary.verdict === "sufficient") {
@@ -442,6 +967,6 @@ export class AutomaticPasteWorkflow {
   }
 }
 
-export function createAutomaticPasteWorkflow(root: string): AutomaticPasteWorkflow {
-  return new AutomaticPasteWorkflow(root);
+export function createAutomaticPasteWorkflow(root: string, options?: AutomaticPasteWorkflowOptions): AutomaticPasteWorkflow {
+  return new AutomaticPasteWorkflow(root, options);
 }

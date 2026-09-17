@@ -1,5 +1,5 @@
 export {
-  REVIEW_LIMITS, ReviewError, ReviewBindingSchema, DecisionSchema, PageRequestSchema, TextRequestSchema,
+  REVIEW_LIMITS, ReviewError, ReviewBindingSchema, PipelineReviewBindingSchema, PipelineReviewStateSchema, ReviewStateSchema, DecisionSchema, PageRequestSchema, TextRequestSchema,
   ReviewSectionSchema, ReviewRetrievalTargetSchema, AddedEvidenceSchema,
 } from "./contracts.js";
 export type {
@@ -7,13 +7,49 @@ export type {
 } from "./contracts.js";
 export {
   startReview, restoreReview, reprepareReview, addEvidenceReview, revokeReview, consumeApprovedReview, loadReview,
-  readStoredReview,
+  readStoredReview, publishPipelineReview, startPipelineReview, intakeWithEvidence,
 } from "./workflow.js";
-export type { ValidatedReview } from "./workflow.js";
+export type { PipelineMutationOptions, ValidatedReview } from "./workflow.js";
 export {
-  createReceiptSummary, inspectReceipt, receiptPage, reviewText, retrieveReviewContent, formatReceipt,
+  createReceiptSummary, createPipelineReceiptSummary, createFactsSummary, createPipelinePreparationSummary, projectPipelineSummary,
+  projectPipelineCaseFile, pipelineDiagnostics, pipelineSourceMatches, pipelineRepetitionFacts, pipelineMissingFacts, pipelineReductionFacts,
+  inspectReceipt, receiptPage, reviewText, retrieveReviewContent, formatReceipt,
 } from "./receipt.js";
 export { safeDisplay } from "./display.js";
 export type {
-  SourceSummary, ReceiptSummary, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage,
+  SourceSummary, ReceiptSummary, PipelineReceiptSummary, PipelineClassificationReceipt, PipelineFactsSummary, PipelineProjectionSummary, PipelineReceiptProjection,
+  PipelineCaseFileProjection, FactsSummary, PipelinePreparationSummary, DiagnosticReceipt, CompletenessReceipt, RepetitionReceipt, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage,
 } from "./receipt.js";
+export {
+  PipelineFactsSummarySchema, PipelineProjectionSummarySchema, PipelineReceiptProjectionSchema, PipelineCaseFileProjectionSchema,
+} from "./receipt.js";
+export type {
+  CancellationToken, WorkflowClassifierPort, OptimizerPort, ProtectorPort, VerifierPort, LegacyScorePort,
+} from "./pipeline-ports.js";
+export type {
+  ContextPipelineAssessment, ContextPipelineDependencies, ContextPipelineInput, ContextPipelinePublisher,
+  ContextPipelineProjectionContext, ContextPipelineProjectionFactory, OriginalSourceAnalysisPort,
+} from "./context-pipeline.js";
+export { runContextPipeline } from "./context-pipeline.js";
+export {
+  PIPELINE_ASSESSMENT_MAX_BYTES, sealPipelineAssessment, putPipelineAssessment, getPipelineAssessment,
+  publishPipelineReviewReference,
+} from "./pipeline-assessment.js";
+export type { AssessmentBody, PipelineAssessment } from "./pipeline-assessment.js";
+export type { ProtectStageResult } from "./stages/protect.js";
+export type { VerifyStageResult } from "./stages/verify.js";
+export { passThroughProtect } from "./stages/protect.js";
+export { passThroughVerify } from "./stages/verify.js";
+export { scoreWithLegacySufficiency } from "./legacy-score.js";
+export {
+  BINARY_PIPELINE_POLICY,
+  createReviewPipelineDependencies,
+  runReviewPipeline,
+  prepareReviewPipeline,
+} from "./pipeline-composition.js";
+export type {
+  PreparedReviewPipeline,
+  ReviewPipelineDependencyOptions,
+  ReviewPipelinePreparationInput,
+  ReviewPipelinePreparationOptions,
+} from "./pipeline-composition.js";

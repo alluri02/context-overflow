@@ -2,14 +2,29 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   INTAKE_LIMITS, IntakeOutputSchema, RetrievalHandleSchema, SourceError, countTokens,
-  createArtifact, decodeUtf8, hashText, utf8EstimateTokenizer,
+  adaptBinaryWorkflowClassification, createArtifact, decodeUtf8, hashText, utf8EstimateTokenizer,
+  type AuthorizedSourceComparison,
 } from "@context-overflow/core";
-import { classifyArtifact } from "@context-overflow/classifiers";
-import { loadPreparedContext, prepareContext, reprepareContext, restoreOmission } from "@context-overflow/reducer";
+import { classifyArtifact, classifyWorkflow } from "@context-overflow/classifiers";
+import {
+  loadPreparedContext,
+  prepareContext,
+  preparePipelineMutation,
+  reprepareContext,
+  restoreOmission,
+} from "@context-overflow/reducer";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
 import type { JournalHead, JournalVersion, ReviewStore } from "@context-overflow/retrieval";
 import { AddedEvidenceSchema, ReviewBindingSchema, ReviewError, ReviewStateSchema } from "./contracts.js";
 import type { AddedEvidence, ReviewBinding, ReviewState, ReviewSubject } from "./contracts.js";
+import {
+  BINARY_PIPELINE_POLICY,
+  createReviewPipelineDependencies,
+} from "./pipeline-composition.js";
+import { runContextPipeline } from "./context-pipeline.js";
+import type { ContextPipelineProjectionFactory } from "./context-pipeline.js";
+import { getPipelineAssessment, putPipelineAssessment, publishPipelineReviewReference } from "./pipeline-assessment.js";
+import type { PipelineAssessment } from "@context-overflow/core";
 
 // One active review per trusted store. A second CLI/server supersedes the first,
 // even when it opens a restored case under a different anchor.
@@ -22,6 +37,7 @@ interface StoredReview {
 export interface ValidatedReview extends StoredReview {
   binding: ReviewBinding;
   preparation: ValidatedPreparation;
+  pipeline?: PipelineAssessment;
 }
 
 function version(head: JournalHead | null): JournalVersion {
@@ -65,7 +81,7 @@ export async function writeReview(store: ReviewStore, previous: StoredReview | n
 }
 
 function invalidated(previous: ReviewState, reason: ReviewState["reason"]): ReviewState {
-  return {
+  const next: ReviewState = {
     ...previous,
     revision: previous.revision + 1,
     generation: randomUUID(),
@@ -74,6 +90,10 @@ function invalidated(previous: ReviewState, reason: ReviewState["reason"]): Revi
     subject: null,
     decision: null,
   };
+  if (next.schemaVersion === 2) {
+    next.pipeline = null;
+  }
+  return next;
 }
 
 async function subjectFor(store: ReviewStore, anchor: string, result: ValidatedPreparation): Promise<ReviewSubject> {
@@ -89,10 +109,18 @@ export function bindingFor(state: ReviewState): ReviewBinding {
   if (state.subject === null) {
     throw stale();
   }
-  return ReviewBindingSchema.parse({
-    anchorCaseHandle: state.anchorCaseHandle, caseHandle: state.caseHandle,
-    generation: state.generation, revision: state.revision, ...state.subject,
-  });
+  const binding = state.schemaVersion === 2 && state.pipeline !== null
+    ? {
+        schemaVersion: 2 as const,
+        anchorCaseHandle: state.anchorCaseHandle, caseHandle: state.caseHandle,
+        generation: state.generation, revision: state.revision, ...state.subject,
+        pipeline: state.pipeline,
+      }
+    : {
+        anchorCaseHandle: state.anchorCaseHandle, caseHandle: state.caseHandle,
+        generation: state.generation, revision: state.revision, ...state.subject,
+      };
+  return ReviewBindingSchema.parse(binding);
 }
 
 export async function assertCurrent(store: ReviewStore, review: StoredReview): Promise<void> {
@@ -139,7 +167,114 @@ export async function loadReview(store: ReviewStore, expectedAnchor: string, exp
     throw stale();
   }
   await assertCurrent(store, stored);
-  return { ...stored, preparation };
+  if (state.schemaVersion !== 2 || state.pipeline === null) {
+    return { ...stored, preparation };
+  }
+  const pipeline = await getPipelineAssessment(store, state.pipeline.assessment.handle);
+  if (pipeline.digest !== state.pipeline.assessment.digest
+    || pipeline.body.preparation.caseHandle !== state.caseHandle
+    || pipeline.body.projection.textHash !== state.pipeline.projection.digest
+    || pipeline.body.projection.kind !== state.pipeline.projection.kind) {
+    throw new ReviewError("invalid-review", "The pipeline assessment no longer matches the current review binding.");
+  }
+  return { ...stored, preparation, pipeline };
+}
+
+export async function publishPipelineReview(
+  store: ReviewStore,
+  assessment: PipelineAssessment,
+  signal?: AbortSignal,
+  anchorCaseHandle?: string,
+): Promise<ValidatedReview> {
+  const anchor = anchorCaseHandle ?? assessment.body.preparation.caseHandle;
+  const previous = await readStoredReview(store);
+  signal?.throwIfAborted();
+
+  // Revoke the previous visible decision before any new assessment content is
+  // exposed. If a later write fails, the journal remains invalidated rather
+  // than falling back to an older successful review.
+  const changing = previous === null
+    ? null
+    : await writeReview(store, previous, invalidated(previous.state, "opened"));
+  signal?.throwIfAborted();
+
+  return publishPipelineAssessment(store, assessment, anchor, changing, "opened", signal);
+}
+
+function pipelineIdentityFor(assessmentHandle: string, assessment: PipelineAssessment) {
+  const envelope = assessment.body.classificationEnvelope;
+  if (envelope === undefined) {
+    throw new ReviewError("invalid-review", "A pipeline review requires the binary classification envelope.");
+  }
+  return {
+    assessment: { handle: assessmentHandle, digest: assessment.digest, schemaVersion: 1 as const },
+    projection: {
+      digest: assessment.body.projection.textHash,
+      schemaVersion: 1 as const,
+      kind: assessment.body.projection.kind,
+    },
+    task: assessment.body.task.hash,
+    sources: assessment.body.sources,
+    classification: {
+      label: envelope.binary.label,
+      routing: envelope.routing.kind,
+      classifierVersion: envelope.binary.classifierVersion,
+    },
+    policy: {
+      classifierVersion: assessment.body.policy.classifierVersion,
+      analysisVersion: assessment.body.policy.analysisVersion,
+      reductionPolicyVersion: assessment.body.policy.reductionPolicy.version,
+    },
+  } as const;
+}
+
+async function publishPipelineAssessment(
+  store: ReviewStore,
+  assessment: PipelineAssessment,
+  anchor: string,
+  changing: StoredReview | null,
+  reason: ReviewState["reason"],
+  signal?: AbortSignal,
+): Promise<ValidatedReview> {
+  const assessmentHandle = await putPipelineAssessment(store, assessment);
+  signal?.throwIfAborted();
+  const preparation = await loadPreparedContext(store, assessment.body.preparation.caseHandle);
+  const subject = await subjectFor(store, anchor, preparation);
+  const state: Extract<ReviewState, { schemaVersion: 2 }> = {
+    schemaVersion: 2,
+    anchorCaseHandle: anchor,
+    caseHandle: assessment.body.preparation.caseHandle,
+    revision: (changing?.state.revision ?? 0) + 1,
+    generation: randomUUID(),
+    status: "pending",
+    reason,
+    subject,
+    decision: null,
+    pipeline: pipelineIdentityFor(assessmentHandle, assessment),
+  };
+  signal?.throwIfAborted();
+  await publishPipelineReviewReference(store, version(changing?.head ?? null), state);
+  return loadReview(store, anchor, bindingFor(state));
+}
+
+export async function publishPipelineMutationReview(
+  store: ReviewStore,
+  assessment: PipelineAssessment,
+  anchor: string,
+  changing: StoredReview,
+  reason: Extract<ReviewState["reason"], "opened" | "evidence-added" | "restoring" | "reprepared">,
+  signal?: AbortSignal,
+): Promise<ValidatedReview> {
+  return publishPipelineAssessment(store, assessment, anchor, changing, reason, signal);
+}
+
+export async function startPipelineReview(
+  store: ReviewStore,
+  assessment: PipelineAssessment,
+  signal?: AbortSignal,
+  anchorCaseHandle?: string,
+): Promise<ValidatedReview> {
+  return publishPipelineReview(store, assessment, signal, anchorCaseHandle);
 }
 
 export async function beginReviewChange(store: ReviewStore, expectedAnchor: string, binding: ReviewBinding, reason: ReviewState["reason"]) {
@@ -164,11 +299,116 @@ export async function validateReviewChange(store: ReviewStore, previous: StoredR
   return preparation;
 }
 
+export interface PipelineMutationOptions {
+  readonly projectionFactory?: ContextPipelineProjectionFactory;
+  readonly exactSourceBlocks?: readonly string[];
+  readonly authorizedSourceComparisons?: readonly AuthorizedSourceComparison[];
+  readonly signal?: AbortSignal;
+}
+
+function pipelineClassificationInput(intake: ValidatedPreparation["root"]["intake"]) {
+  return {
+    request: intake.request,
+    sources: intake.sources.map(({ artifact }) => ({
+      id: artifact.id,
+      name: artifact.name,
+      content: artifact.content,
+      hash: artifact.hash,
+    })),
+  };
+}
+
+async function reevaluatePipelineReview(
+  store: ReviewStore,
+  candidate: ValidatedReview,
+  changing: StoredReview,
+  preparation: ValidatedPreparation,
+  reason: Extract<ReviewState["reason"], "opened" | "evidence-added" | "restoring" | "reprepared">,
+  options: PipelineMutationOptions = {},
+  intakeOverride?: ValidatedPreparation["root"]["intake"],
+): Promise<ValidatedReview> {
+  if (candidate.pipeline === undefined || candidate.state.schemaVersion !== 2 || candidate.state.pipeline === null) {
+    throw new ReviewError("invalid-review", "Pipeline reevaluation requires a validated pipeline-backed review.");
+  }
+  const intake = intakeOverride ?? preparation.root.intake;
+  const binary = classifyWorkflow(pipelineClassificationInput(intake));
+  const classification = adaptBinaryWorkflowClassification(binary);
+  const rebuilt = await preparePipelineMutation(
+    candidate.preparation,
+    intake,
+    classification,
+    store,
+    preparation,
+  );
+  const sourceTypes = Object.fromEntries(
+    rebuilt.root.intake.sources.map(({ artifact }) => [artifact.id, artifact.type]),
+  );
+  const baseReviewBinding = {
+    generation: candidate.state.generation,
+    revision: candidate.state.revision,
+    preparation: candidate.pipeline.body.preparation,
+  };
+  const previousProjection = candidate.pipeline.body.projection;
+  const projectionFactory = options.projectionFactory ?? ((context) => {
+    const text = context.optimization.noise.preparedContext.context.preparedText;
+    return {
+      kind: previousProjection.kind,
+      policyVersion: previousProjection.policyVersion,
+      textHash: hashText(text),
+      text,
+    };
+  });
+  const scope = rebuilt.root.schemaVersion === 4 ? rebuilt.root.scope : undefined;
+  const dependencies = createReviewPipelineDependencies(store, {
+    ...(scope === undefined ? {} : { scope }),
+    classification: binary,
+    preparation: rebuilt,
+  });
+  const assessment = await runContextPipeline(
+    {
+      classificationInput: {
+        intake,
+        task: intake.request,
+        sourceTypes,
+      },
+      currentReview: baseReviewBinding,
+      baseReviewBinding,
+      currentPolicy: BINARY_PIPELINE_POLICY,
+      projectionFactory,
+      ...(options.exactSourceBlocks === undefined ? {} : { exactSourceBlocks: options.exactSourceBlocks }),
+      ...(options.authorizedSourceComparisons === undefined
+        ? candidate.pipeline.body.originalAnalysis.authorizedSourceComparisons === undefined
+          ? {}
+          : { authorizedSourceComparisons: candidate.pipeline.body.originalAnalysis.authorizedSourceComparisons }
+        : { authorizedSourceComparisons: options.authorizedSourceComparisons }),
+    },
+    dependencies,
+    { signal: options.signal ?? new AbortController().signal },
+  );
+  return publishPipelineMutationReview(
+    store,
+    assessment,
+    candidate.state.anchorCaseHandle,
+    changing,
+    reason,
+    options.signal,
+  );
+}
+
 export async function startReview(store: ReviewStore, expectedAnchor: string): Promise<ValidatedReview> {
   if (!RetrievalHandleSchema.safeParse(expectedAnchor).success) {
     throw new ReviewError("invalid-request", "Starting a review requires an independently selected case handle.");
   }
   const previous = await readStoredReview(store);
+  if (previous?.state.schemaVersion === 2
+    && previous.state.pipeline !== null
+    && previous.state.anchorCaseHandle === expectedAnchor) {
+    const candidate = await loadReview(store, expectedAnchor, bindingFor(previous.state));
+    const { previous: storedPrevious, changing } = await beginReviewChange(store, expectedAnchor, candidate.binding, "opened");
+    await validateReviewChange(store, storedPrevious, changing);
+    const result = await reprepareContext(store, storedPrevious.state.caseHandle);
+    return reevaluatePipelineReview(store, candidate, changing, result, "opened");
+  }
   const caseHandle = previous?.state.anchorCaseHandle === expectedAnchor ? previous.state.caseHandle : expectedAnchor;
   const opening = await writeReview(store, previous, {
     schemaVersion: 1, anchorCaseHandle: expectedAnchor, caseHandle,
@@ -183,7 +423,23 @@ export async function startReview(store: ReviewStore, expectedAnchor: string): P
   return loadReview(store, expectedAnchor, bindingFor(pending.state));
 }
 
-export async function restoreReview(store: ReviewStore, expectedAnchor: string, binding: ReviewBinding, transformationId: string): Promise<ValidatedReview> {
+export async function restoreReview(
+  store: ReviewStore,
+  expectedAnchor: string,
+  binding: ReviewBinding,
+  transformationId: string,
+  options: PipelineMutationOptions = {},
+): Promise<ValidatedReview> {
+  if ("pipeline" in binding) {
+    const candidate = await loadReview(store, expectedAnchor, binding);
+    const { previous, changing } = await beginReviewChange(store, expectedAnchor, binding, "restoring");
+    const preparation = await validateReviewChange(store, previous, changing);
+    if (!preparation.document.mappings.some((mapping) => mapping.kind === "omitted" && mapping.transformationId === transformationId)) {
+      throw new ReviewError("invalid-request", "Select an exact omission transformation in the displayed revision, not a shared blob handle.");
+    }
+    const result = await restoreOmission(store, previous.state.caseHandle, transformationId);
+    return reevaluatePipelineReview(store, candidate, changing, result, "restoring", options);
+  }
   const { previous, changing } = await beginReviewChange(store, expectedAnchor, binding, "restoring");
   const preparation = await validateReviewChange(store, previous, changing);
   if (!preparation.document.mappings.some((mapping) => mapping.kind === "omitted" && mapping.transformationId === transformationId)) {
@@ -198,7 +454,19 @@ export async function restoreReview(store: ReviewStore, expectedAnchor: string, 
   return loadReview(store, expectedAnchor, bindingFor(pending.state));
 }
 
-export async function reprepareReview(store: ReviewStore, expectedAnchor: string, binding: ReviewBinding): Promise<ValidatedReview> {
+export async function reprepareReview(
+  store: ReviewStore,
+  expectedAnchor: string,
+  binding: ReviewBinding,
+  options: PipelineMutationOptions = {},
+): Promise<ValidatedReview> {
+  if ("pipeline" in binding) {
+    const candidate = await loadReview(store, expectedAnchor, binding);
+    const { previous, changing } = await beginReviewChange(store, expectedAnchor, binding, "reprepared");
+    await validateReviewChange(store, previous, changing);
+    const result = await reprepareContext(store, previous.state.caseHandle);
+    return reevaluatePipelineReview(store, candidate, changing, result, "reprepared", options);
+  }
   const { previous, changing } = await beginReviewChange(store, expectedAnchor, binding, "reprepared");
   await validateReviewChange(store, previous, changing);
   const result = await reprepareContext(store, previous.state.caseHandle);
@@ -209,7 +477,7 @@ export async function reprepareReview(store: ReviewStore, expectedAnchor: string
   return loadReview(store, expectedAnchor, bindingFor(pending.state));
 }
 
-function intakeWithEvidence(preparation: ValidatedPreparation, input: AddedEvidence) {
+export function intakeWithEvidence(preparation: ValidatedPreparation, input: AddedEvidence) {
   const evidence = AddedEvidenceSchema.parse(input);
   const current = preparation.root.intake;
   if (current.sources.some(({ artifact }) => artifact.id === evidence.id)) {
@@ -245,9 +513,16 @@ export async function addEvidenceReview(
   expectedAnchor: string,
   binding: ReviewBinding,
   input: AddedEvidence,
+  options: PipelineMutationOptions = {},
 ): Promise<ValidatedReview> {
   const candidate = await loadReview(store, expectedAnchor, binding);
   intakeWithEvidence(candidate.preparation, input);
+  if (candidate.pipeline !== undefined) {
+    const { previous, changing } = await beginReviewChange(store, expectedAnchor, binding, "evidence-added");
+    const preparation = await validateReviewChange(store, previous, changing);
+    const intake = intakeWithEvidence(preparation, input);
+    return reevaluatePipelineReview(store, candidate, changing, preparation, "evidence-added", options, intake);
+  }
   const { previous, changing } = await beginReviewChange(store, expectedAnchor, binding, "evidence-added");
   const preparation = await validateReviewChange(store, previous, changing);
   const result = await prepareContext(intakeWithEvidence(preparation, input), store, preparation.root.options);

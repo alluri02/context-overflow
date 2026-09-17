@@ -1,0 +1,402 @@
+{
+  "format": "legacy-preparation-golden-v1",
+  "capturedFrom": "451398d",
+  "records": [
+    {
+      "id": "legacy-v1",
+      "schemaVersion": 1,
+      "rootBytes": "sha256:84dab562798eef3671249f3c6ed5031ed2bbb9d34b57734d225bcebde6ea5f02",
+      "root": {
+        "schemaVersion": 1,
+        "method": "reversible-v1",
+        "intake": {
+          "schemaVersion": 1,
+          "request": null,
+          "intent": {
+            "method": "explicit-override",
+            "status": "explicit",
+            "intent": "diagnose",
+            "candidates": [
+              "diagnose"
+            ],
+            "reason": "The caller explicitly selected this intent. Classification does not authorize any action."
+          },
+          "sources": [
+            {
+              "artifact": {
+                "id": "legacy-v1",
+                "type": "log",
+                "name": "synthetic",
+                "content": "ERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\n",
+                "encoding": "utf-8",
+                "timestamp": null,
+                "metadata": {
+                  "synthetic": true
+                },
+                "byteLength": 920,
+                "hash": "sha256:9ad87da5d9f56a13398e953e4a57c8dbbb7c76cf10a7859d1ae2646a10d277cf"
+              },
+              "classification": {
+                "method": "deterministic-v1",
+                "status": "recognized",
+                "type": "log",
+                "candidates": [
+                  {
+                    "type": "log",
+                    "signals": [
+                      "log-level"
+                    ]
+                  }
+                ],
+                "reason": "One family has structural matches; this is a heuristic label, not a diagnosis."
+              },
+              "tokenCount": {
+                "count": 230,
+                "tokenizer": {
+                  "name": "utf8-bytes-div-4",
+                  "version": "1",
+                  "modelFamily": "unspecified",
+                  "method": "estimate",
+                  "limitations": [
+                    "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+                    "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "options": {
+          "neighborLines": 2
+        },
+        "tokenizer": {
+          "name": "utf8-bytes-div-4",
+          "version": "1",
+          "modelFamily": "unspecified",
+          "method": "estimate",
+          "limitations": [
+            "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+            "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+          ]
+        }
+      },
+      "documentBytes": "sha256:2b507fae2aa48c9c55e0e620bd809102ce925a68bab42a1002d1821e62b6afe5",
+      "caseHandle": "blob:sha256:84dab562798eef3671249f3c6ed5031ed2bbb9d34b57734d225bcebde6ea5f02",
+      "preparedTextHash": "sha256:d45e8c207fe25e8faf13aa2ddda536bff3ffeeb5b25412855a4f5e77cf79d832",
+      "transformations": [
+        {
+          "id": "transform-1",
+          "operation": "collapse-repetition",
+          "tokenChange": {
+            "before": {
+              "count": 207,
+              "tokenizer": {
+                "name": "utf8-bytes-div-4",
+                "version": "1",
+                "modelFamily": "unspecified",
+                "method": "estimate",
+                "limitations": [
+                  "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+                  "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+                ]
+              }
+            },
+            "after": {
+              "count": 42,
+              "tokenizer": {
+                "name": "utf8-bytes-div-4",
+                "version": "1",
+                "modelFamily": "unspecified",
+                "method": "estimate",
+                "limitations": [
+                  "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+                  "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+                ]
+              }
+            },
+            "delta": -165
+          }
+        }
+      ],
+      "readiness": {
+        "status": "ready"
+      }
+    },
+    {
+      "id": "legacy-v2-restored",
+      "schemaVersion": 2,
+      "rootBytes": "sha256:af76aac7705bbded2cea1be2cd18bf0edcd036a2472e28aaee1c7af45ab57636",
+      "root": {
+        "schemaVersion": 2,
+        "method": "reversible-v1",
+        "intake": {
+          "schemaVersion": 1,
+          "request": null,
+          "intent": {
+            "method": "explicit-override",
+            "status": "explicit",
+            "intent": "diagnose",
+            "candidates": [
+              "diagnose"
+            ],
+            "reason": "The caller explicitly selected this intent. Classification does not authorize any action."
+          },
+          "sources": [
+            {
+              "artifact": {
+                "id": "legacy-v2",
+                "type": "log",
+                "name": "synthetic",
+                "content": "ERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\nERROR synthetic legacy\n",
+                "encoding": "utf-8",
+                "timestamp": null,
+                "metadata": {
+                  "synthetic": true
+                },
+                "byteLength": 1380,
+                "hash": "sha256:72a859677120819d030d77f6cbbe21a4e97fe4df188cb8f498cffeb075140bca"
+              },
+              "classification": {
+                "method": "deterministic-v1",
+                "status": "recognized",
+                "type": "log",
+                "candidates": [
+                  {
+                    "type": "log",
+                    "signals": [
+                      "log-level"
+                    ]
+                  }
+                ],
+                "reason": "One family has structural matches; this is a heuristic label, not a diagnosis."
+              },
+              "tokenCount": {
+                "count": 345,
+                "tokenizer": {
+                  "name": "utf8-bytes-div-4",
+                  "version": "1",
+                  "modelFamily": "unspecified",
+                  "method": "estimate",
+                  "limitations": [
+                    "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+                    "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "options": {
+          "neighborLines": 0
+        },
+        "tokenizer": {
+          "name": "utf8-bytes-div-4",
+          "version": "1",
+          "modelFamily": "unspecified",
+          "method": "estimate",
+          "limitations": [
+            "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+            "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+          ]
+        },
+        "restorations": [
+          {
+            "fromCaseHandle": "blob:sha256:8176a2e5c7331d19325fe3f91fabd2f7f00ef93557a34568d1739177db8116ce",
+            "transformationId": "transform-1",
+            "source": {
+              "artifactId": "legacy-v2",
+              "range": {
+                "utf16": {
+                  "start": 23,
+                  "end": 1380
+                },
+                "utf8": {
+                  "start": 23,
+                  "end": 1380
+                }
+              }
+            },
+            "retrievalHandle": "blob:sha256:a9adddcb11418a0db4a3f420bd089fe57cc766526dda5bf5e3ff52517cca4876"
+          }
+        ]
+      },
+      "documentBytes": "sha256:6c258f269dfc4a286f30e5144492356fa1f7e91651d19f4a318c7745acb65990",
+      "caseHandle": "blob:sha256:af76aac7705bbded2cea1be2cd18bf0edcd036a2472e28aaee1c7af45ab57636",
+      "preparedTextHash": "sha256:2118c5c9e5be724f730ee5da1355c39c1a7da3b2d7517086db6aa4b6b86c3d69",
+      "transformations": [],
+      "readiness": {
+        "status": "ready"
+      }
+    },
+    {
+      "id": "legacy-v3-scoped",
+      "schemaVersion": 3,
+      "rootBytes": "sha256:bbd851c714a3f602c23c0de428e88f156fc78878dcd528a292d8e2b4e3ccb5bd",
+      "root": {
+        "schemaVersion": 3,
+        "method": "reversible-scoped-v1",
+        "intake": {
+          "schemaVersion": 1,
+          "request": null,
+          "intent": {
+            "method": "explicit-override",
+            "status": "explicit",
+            "intent": "review",
+            "candidates": [
+              "review"
+            ],
+            "reason": "The caller explicitly selected this intent. Classification does not authorize any action."
+          },
+          "sources": [
+            {
+              "artifact": {
+                "id": "legacy-v3",
+                "type": "unknown",
+                "name": "synthetic",
+                "content": "first\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nfirst\nselected\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\nlast\n",
+                "encoding": "utf-8",
+                "timestamp": null,
+                "metadata": {
+                  "synthetic": true
+                },
+                "byteLength": 339,
+                "hash": "sha256:d7dbc93b49accdbc44b5df8b0b045f183ba75560edbff374741ed0ecee6bcc3c"
+              },
+              "classification": {
+                "method": "deterministic-v1",
+                "status": "unknown",
+                "type": "unknown",
+                "candidates": [],
+                "reason": "No supported structural signals matched. The exact source remains available as unknown."
+              },
+              "tokenCount": {
+                "count": 85,
+                "tokenizer": {
+                  "name": "utf8-bytes-div-4",
+                  "version": "1",
+                  "modelFamily": "unspecified",
+                  "method": "estimate",
+                  "limitations": [
+                    "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+                    "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "options": {
+          "neighborLines": 2
+        },
+        "tokenizer": {
+          "name": "utf8-bytes-div-4",
+          "version": "1",
+          "modelFamily": "unspecified",
+          "method": "estimate",
+          "limitations": [
+            "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+            "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+          ]
+        },
+        "scope": {
+          "kind": "explicit-source-range",
+          "ranges": [
+            {
+              "artifactId": "legacy-v3",
+              "range": {
+                "utf16": {
+                  "start": 180,
+                  "end": 189
+                },
+                "utf8": {
+                  "start": 180,
+                  "end": 189
+                }
+              },
+              "expectedHash": "sha256:8575b2c9683596d519df1c89545df6f65d4ddd2fe3387b9a6b3cadd0b4ba2c36",
+              "role": "selected"
+            }
+          ]
+        }
+      },
+      "documentBytes": "sha256:76d4a2576955837df217bed62ccbdd0151f9ff266a00b380e3fcaee4d1fe4ea0",
+      "caseHandle": "blob:sha256:bbd851c714a3f602c23c0de428e88f156fc78878dcd528a292d8e2b4e3ccb5bd",
+      "preparedTextHash": "sha256:30690219dfa36bec3c7c553a223894629bf6c455eeb7043770b23ac0948b27f1",
+      "transformations": [
+        {
+          "id": "transform-1",
+          "operation": "scope-omission",
+          "tokenChange": {
+            "before": {
+              "count": 45,
+              "tokenizer": {
+                "name": "utf8-bytes-div-4",
+                "version": "1",
+                "modelFamily": "unspecified",
+                "method": "estimate",
+                "limitations": [
+                  "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+                  "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+                ]
+              }
+            },
+            "after": {
+              "count": 35,
+              "tokenizer": {
+                "name": "utf8-bytes-div-4",
+                "version": "1",
+                "modelFamily": "unspecified",
+                "method": "estimate",
+                "limitations": [
+                  "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+                  "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+                ]
+              }
+            },
+            "delta": -10
+          }
+        },
+        {
+          "id": "transform-2",
+          "operation": "scope-omission",
+          "tokenChange": {
+            "before": {
+              "count": 38,
+              "tokenizer": {
+                "name": "utf8-bytes-div-4",
+                "version": "1",
+                "modelFamily": "unspecified",
+                "method": "estimate",
+                "limitations": [
+                  "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+                  "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+                ]
+              }
+            },
+            "after": {
+              "count": 36,
+              "tokenizer": {
+                "name": "utf8-bytes-div-4",
+                "version": "1",
+                "modelFamily": "unspecified",
+                "method": "estimate",
+                "limitations": [
+                  "Ceiling of UTF-8 byte length divided by four; not a model tokenizer or measured model usage.",
+                  "May overcount or undercount, especially for Unicode, code, and short text; excludes chat framing and tools."
+                ]
+              }
+            },
+            "delta": -2
+          }
+        }
+      ],
+      "readiness": {
+        "status": "needs-evidence",
+        "reasons": [
+          "Supply a clear task and sufficient recognizable technical evidence.",
+          "Clarify the task or mixed/unknown source families; unsupported evidence may remain unrecognized."
+        ]
+      }
+    }
+  ]
+}

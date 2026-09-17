@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -51,18 +51,27 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.match(result.modifiedPrompt, /AUTOMATIC PASTE REVIEW/);
   assert.match(result.modifiedPrompt, /Evidence sufficiency: \d+%/);
   assert.match(result.modifiedPrompt, /Estimated context: \d+ -> \d+ tokens; reduced by \d+/);
-  assert.match(result.modifiedPrompt, /Update evidence or Go ahead with this evidence/);
+  assert.match(result.modifiedPrompt, /Wait for the user's decision in the review panel/);
+  assert.doesNotMatch(result.modifiedPrompt, /Go ahead with original prompt|Use edited prompt and rescore|Go ahead with edited prompt/);
   assert.doesNotMatch(result.modifiedPrompt, /not ok 421/);
   assert.ok(result.summary.savedTokens > 0);
+  assert.equal(result.summary.signals.length, 7);
+  assert.ok(result.summary.suggestions.length > 0);
 
   const pendingGate = await workflow.writeGate();
   assert.equal(pendingGate?.decision, "deny");
 
-  const continued = await workflow.continueWithPreparedContext();
-  assert.ok(continued.prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX));
+  const pending = await workflow.current();
+  assert.ok(pending?.schemaVersion === 2 && pending.pipeline !== null);
+  const continued = await workflow.continueWithPreparedContext({
+    binding: pending.binding,
+    projectionDigest: pending.pipeline.projectionDigest,
+  });
+  assert.equal(continued.prompt, result.summary.suggestedPrompt);
   assert.match(continued.prompt, /not ok 421/);
   assert.match(continued.prompt, /RateTable\.cs:87/);
   assert.doesNotMatch(continued.prompt, /ok 200 - /);
+  assert.doesNotMatch(continued.prompt, /Context Overflow v1|Case: blob:|retrieve blob:|transform-\d/);
 
   const activeGate = await workflow.writeGate();
   assert.notEqual(activeGate?.decision, "deny");
@@ -70,20 +79,42 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.equal(await workflow.writeGate(), null);
 });
 
-test("evidence-dense compact logs explain when no safe whole-line reduction is available", async (context) => {
+test("mixed diagnostic and log evidence still reduces exact repetition", async (context) => {
   const directory = await temporaryDirectory(context);
-  const source = Array.from({ length: 3 }, (_, index) => JSON.stringify({
-    t: `2026-09-15T12:00:0${index}Z`,
-    l: "Error",
-    x: `System.TimeoutException: Distinct synthetic failure ${index}. ${`frame-${index} `.repeat(1_000)}`,
-  })).join("\n");
+  const source = [
+    "Error: expired token",
+    "    at authenticate (C:\\workspace\\src\\app.ts:4:9)",
+    ...Array.from({ length: 70 }, () => "INFO: heartbeat ok"),
+    "exit code: 1",
+  ].join("\n");
   const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
+
   const result = await workflow.handlePrompt(`Diagnose this failure\n\n${source}`);
+
   assert.equal(result.kind, "review");
   if (result.kind !== "review") throw new Error("Expected an automatic review.");
-  assert.equal(result.summary.savedTokens, 0);
-  assert.equal(result.summary.savedPercent, 0);
-  assert.match(result.modifiedPrompt, /No safe whole-line omission was available/);
+  assert.ok(result.summary.savedTokens > 0);
+  assert.equal(result.summary.signals.find((signal) => signal.id === "CQ-04")?.status, "present");
+  assert.equal(result.summary.selectedSignal?.id, "CQ-04");
+});
+
+test("automatic paste timing is opt-in and reports one aggregate record", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  const timings: Array<{ operation: string; totalMs: number; stages: Readonly<Record<string, number>> }> = [];
+  const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"), {
+    onTiming: (timing) => timings.push(timing),
+  });
+
+  const result = await workflow.handlePrompt(`Diagnose this failure\n\n${source}`);
+  assert.equal(result.kind, "review");
+  assert.equal(timings.length, 1);
+  assert.equal(timings[0]?.operation, "handle-prompt");
+  assert.ok((timings[0]?.totalMs ?? -1) >= 0);
+  assert.ok(typeof timings[0]?.stages["open-store"] === "number");
+  assert.ok(typeof timings[0]?.stages["prepare-context"] === "number");
+  assert.ok(typeof timings[0]?.stages["start-review"] === "number");
+  assert.ok(typeof timings[0]?.stages["save-state"] === "number");
 });
 
 test("additional pasted evidence is added locally and rescored before continuation", async (context) => {
@@ -106,6 +137,78 @@ test("additional pasted evidence is added locally and rescored before continuati
   assert.deepEqual(await reloaded.current(), after);
 });
 
+test("automatic paste review uses compact evidence gap copy", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
+  const result = await workflow.handlePrompt(`Diagnose this failure\n\n${source}`);
+  assert.equal(result.kind, "review");
+  if (result.kind !== "review") throw new Error("Expected an automatic review.");
+  assert.ok(result.summary.missing.length > 0);
+  assert.ok(result.summary.missing.every((item) => item.length < 160));
+  assert.ok(result.summary.missing.some((item) => item.startsWith("Failure type - ")));
+  assert.ok(result.summary.suggestions.includes("Add missing evidence to the prompt, then rescore."));
+  assert.doesNotMatch(result.summary.missing.join("\n"), /Next:/);
+});
+
+test("the original prompt and edited prompt choices dispatch their exact selected text", async (context) => {
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  const originalPrompt = `Diagnose this failure\n\n${source}`;
+
+  const originalWorkflow = createAutomaticPasteWorkflow(join(await temporaryDirectory(context), "original"));
+  const originalResult = await originalWorkflow.handlePrompt(originalPrompt);
+  assert.equal(originalResult.kind, "review");
+  const originalPending = await originalWorkflow.current();
+  assert.ok(originalPending?.schemaVersion === 2 && originalPending.pipeline !== null);
+  let originalSent = "";
+  const originalContinuation = await originalWorkflow.continueWithOriginalPrompt(
+    { binding: originalPending.binding, projectionDigest: originalPending.pipeline.projectionDigest },
+    async (prompt) => { originalSent = prompt; },
+  );
+  assert.equal(originalContinuation.prompt, originalPrompt);
+  assert.equal(originalSent, originalPrompt);
+
+  const editedWorkflow = createAutomaticPasteWorkflow(join(await temporaryDirectory(context), "edited"));
+  const editedResult = await editedWorkflow.handlePrompt(originalPrompt);
+  assert.equal(editedResult.kind, "review");
+  const editedPending = await editedWorkflow.current();
+  assert.ok(editedPending?.schemaVersion === 2 && editedPending.pipeline !== null);
+  const editedPromptWithoutHostContext = `${editedPending.summary.suggestedPrompt}\n\nAdditional terminal evidence: exit code 1`;
+  const editedPrompt = `${editedPromptWithoutHostContext}\n\n<canvas-context>\n- name="closed-terminal" type="terminal" panel="closed"\n</canvas-context>`;
+  const rescored = await editedWorkflow.rescoreEditedPrompt(editedPrompt);
+  assert.equal(rescored.stage, "awaiting-decision");
+  assert.notEqual(rescored.binding.caseHandle, editedPending.binding.caseHandle);
+  assert.ok(rescored.schemaVersion === 2 && rescored.pipeline !== null);
+  assert.doesNotMatch(rescored.summary.suggestedPrompt, /canvas-context|closed-terminal/);
+
+  let editedSent = "";
+  const editedContinuation = await editedWorkflow.continueWithPreparedContext(
+    { binding: rescored.binding, projectionDigest: rescored.pipeline.projectionDigest, prompt: editedPrompt },
+    async (prompt) => { editedSent = prompt; },
+  );
+  assert.equal(editedContinuation.prompt, editedPromptWithoutHostContext);
+  assert.equal(editedSent, editedPromptWithoutHostContext);
+});
+
+test("persisted reviews created before prompt previews regenerate on load", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const root = join(directory, "automatic-paste");
+  const source = await readFile("fixtures/ask/full-test-run.tap", "utf8");
+  const workflow = createAutomaticPasteWorkflow(root);
+  const result = await workflow.handlePrompt(`Fix this failing test\n\n${source}`);
+  assert.equal(result.kind, "review");
+
+  const statePath = join(root, "state.json");
+  const stored = JSON.parse(await readFile(statePath, "utf8")) as { summary: { suggestedPrompt?: string } };
+  delete stored.summary.suggestedPrompt;
+  await writeFile(statePath, `${JSON.stringify(stored)}\n`, "utf8");
+
+  const reloaded = createAutomaticPasteWorkflow(root);
+  const migrated = await reloaded.current();
+  assert.equal(migrated?.summary.suggestedPrompt, result.kind === "review" ? result.summary.suggestedPrompt : "");
+  assert.match(await readFile(statePath, "utf8"), /"suggestedPrompt":/);
+});
+
 test("Go ahead with incomplete evidence permits normal actions with an uncertainty caution", async (context) => {
   const directory = await temporaryDirectory(context);
   const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
@@ -115,8 +218,14 @@ test("Go ahead with incomplete evidence permits normal actions with an uncertain
   if (result.kind !== "review") throw new Error("Expected an automatic review.");
   assert.equal(result.summary.verdict, "insufficient");
 
-  const continued = await workflow.continueWithPreparedContext();
-  assert.match(continued.prompt, /USER APPROVED INCOMPLETE EVIDENCE/);
+  const pending = await workflow.current();
+  assert.ok(pending?.schemaVersion === 2 && pending.pipeline !== null);
+  const continued = await workflow.continueWithPreparedContext({
+    binding: pending.binding,
+    projectionDigest: pending.pipeline.projectionDigest,
+  });
+  assert.doesNotMatch(continued.prompt, /Evidence status:/);
+  assert.doesNotMatch(continued.prompt, /Do not infer facts absent from the supplied evidence/);
   const activeGate = await workflow.writeGate();
   assert.equal(activeGate?.decision, "caution");
   assert.match(activeGate?.decision === "caution" ? activeGate.message : "", /explicitly chose to continue/);
@@ -130,5 +239,14 @@ test("cancelling an automatic paste removes the write gate without releasing con
   const cancelled = await workflow.cancel();
   assert.equal(cancelled.stage, "cancelled");
   assert.equal(await workflow.writeGate(), null);
-  await assert.rejects(() => workflow.continueWithPreparedContext(), /awaiting a Go ahead decision/);
+  const pending = await workflow.current();
+  if (pending === null || pending.schemaVersion !== 2 || pending.pipeline === null) {
+    throw new Error("Expected a pipeline-bound automatic paste state.");
+  }
+  const binding = pending.binding;
+  const projectionDigest = pending.pipeline.projectionDigest;
+  await assert.rejects(() => workflow.continueWithPreparedContext({
+    binding,
+    projectionDigest,
+  }), /awaiting a Go ahead decision/);
 });

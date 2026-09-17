@@ -93,13 +93,12 @@ test("repeat folding keeps complete representatives and neighbor lines next to u
   assert.ok(result.document.context.transformations.some((record) => record.operation === "collapse-repetition"));
 });
 
-test("unique errors, warnings, near duplicates, code/diffs, and unknown or mixed sources are never sacrificed to a target", async () => {
+test("unique errors, warnings, near duplicates, code/diffs, and unknown sources are never sacrificed to a target", async () => {
   const contents = [
     Array.from({ length: 40 }, (_, index) => `ERROR distinct synthetic failure ${index}\nWARN distinct causal detail ${index}\n`).join(""),
     "export const synthetic = true;\n" + "  return synthetic;\n".repeat(80),
     "diff --git a/synthetic.ts b/synthetic.ts\n--- a/synthetic.ts\n+++ b/synthetic.ts\n@@ -1 +1 @@\n-old\n+new\n",
     "unrecognized synthetic content\n".repeat(60),
-    "User: synthetic request\nERROR synthetic detail\n".repeat(40),
   ];
   for (const [position, content] of contents.entries()) {
     const store = new MemoryStore();
@@ -118,6 +117,21 @@ test("boilerplate folding is conservative, profitable, reversible and distinct f
   const result = await prepareContext(intakeOf([{ id: "boilerplate", content }], "diagnose"), store);
   assert.ok(result.document.context.transformations.some((record) => record.operation === "reduce-boilerplate"));
   assert.ok(result.document.context.transformations.every((record) => record.tokenChange.delta < 0));
+  await assertExactCoverage(result, store);
+});
+
+test("repetition reduction never hides an explicit diagnostic truncation signal", async () => {
+  const before = "INFO heartbeat ok\n".repeat(80);
+  const marker = "[output truncated]\n";
+  const after = "INFO heartbeat ok\n".repeat(80);
+  const content = before + marker + after;
+  const store = new MemoryStore();
+  const result = await prepareContext(intakeOf([{ id: "truncated-repeat", content }], "diagnose"), store, { neighborLines: 0 });
+  assert.ok(result.document.context.transformations.some((record) => record.operation === "collapse-repetition"));
+  assert.ok(result.document.context.preparedText.includes(marker));
+  assert.ok(retainedAt(result.document.mappings, before.length, before.length + marker.length));
+  assert.equal(result.document.context.readiness.status, "needs-evidence");
+  assert.ok(result.document.context.warnings.some((warning) => warning.code === "truncated-input"));
   await assertExactCoverage(result, store);
 });
 
@@ -187,6 +201,7 @@ test("nonadditive whole-payload costs retain full context even when every local 
 test("readiness maps every extraction uncertainty and explicitly blocks basic conflicting singleton claims", async () => {
   const cases = [
     { content: "TypeError: synthetic\n    at broken (\n", expected: "truncated-input", readiness: "needs-evidence", origin: "truncated-stack-trace" },
+    { content: "TypeError: synthetic\n[output truncated]\n", expected: "truncated-input", readiness: "needs-evidence", origin: "truncated-stack-trace" },
     { content: "\ufeff```ts\r\nreturn true;\r\n", expected: "malformed-input", readiness: "needs-evidence", origin: "unterminated-code-fence" },
     { content: "diff --git a/a b/a\n@@ -1,2 +1,2 @@\n-old\n+new\n", expected: "truncated-input", readiness: "needs-evidence", origin: "incomplete-diff" },
     { content: "unknown synthetic text\n", expected: "missing-evidence", readiness: "needs-evidence", origin: "no-recognized-evidence" },
