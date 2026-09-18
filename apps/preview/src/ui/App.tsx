@@ -274,6 +274,9 @@ function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSum
   const canProceed = summary.schemaVersion === 2
     ? summary.gate.decision === "proceed"
     : summary.readiness.status === "ready";
+  const readinessReasons = summary.readiness.status === "ready"
+    ? []
+    : summary.readiness.reasons;
   return <>
     {summary.schemaVersion === 2
       ? <EvidenceCoveragePanel summary={summary} session={session} />
@@ -318,7 +321,7 @@ function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSum
         {canProceed
           ? <p className="readiness-conclusion">Eligible for an explicit human decision. Warnings may still need your attention.</p>
           : <><strong className="readiness-conclusion">Approval is blocked. Recorded reasons:</strong><ul className="readiness-reasons">
-            {summary.readiness.reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}
+            {readinessReasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}
           </ul></>}
       </section>
       <section className="warning-card" aria-labelledby="warnings-title">
