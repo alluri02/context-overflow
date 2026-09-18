@@ -179,6 +179,9 @@ test("the original prompt and edited prompt choices dispatch their exact selecte
   assert.equal(rescored.stage, "awaiting-decision");
   assert.notEqual(rescored.binding.caseHandle, editedPending.binding.caseHandle);
   assert.ok(rescored.schemaVersion === 2 && rescored.pipeline !== null);
+  assert.equal(rescored.summary.originalTokens, editedPending.summary.originalTokens);
+  assert.equal(rescored.summary.savedTokens,
+    Math.max(0, editedPending.summary.originalTokens - rescored.summary.preparedTokens));
   assert.doesNotMatch(rescored.summary.suggestedPrompt, /canvas-context|closed-terminal/);
 
   let editedSent = "";
