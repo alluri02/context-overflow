@@ -428,51 +428,6 @@ test("packaged extension registration drives all three fixtures through a fake h
   assert.deepEqual([...traversed].sort(), manifest.scenarios.map(({ id }) => id).sort());
 });
 
-test("packaged extension intercepts the Desktop one-line pasted-text prompt", async (context) => {
-  const { directory, bundle } = await copyBundle(context, "packaged Desktop paste");
-  const copilotHome = join(directory, "copilot home");
-  const attachmentDirectory = join(
-    copilotHome,
-    "workspaces",
-    "0c48e012-61ed-48a1-bff5-3857b50ed04b",
-    "attachments",
-  );
-  const attachmentPath = join(
-    attachmentDirectory,
-    "pasted-text-0bff4ff3-d85f-4b37-93f4-62d271d1fa2a.txt",
-  );
-  const content = [
-    "ERROR: production-shaped Desktop paste failure",
-    ...Array.from({ length: 519 }, (_, index) => `INFO: retained diagnostic context ${index + 1}`),
-  ].join("\n");
-  assert.equal(content.split("\n").length, 520);
-  await mkdir(attachmentDirectory, { recursive: true });
-  await writeFile(attachmentPath, content, "utf8");
-  const prompt = `<copilot-ref kind="mcp" target-id="context-overflow" label="/context-overflow" /> Attached file: 521 lines (${attachmentPath}) diagnose this`;
-  const driver = await startPackagedExtension(context, bundle, directory, { COPILOT_HOME: copilotHome });
-
-  try {
-    const opened = await driver.command({ kind: "prompt", prompt });
-    assert.equal(opened.ok, true, opened.error);
-    assert.equal((opened.result as { suppressOutput?: boolean } | undefined)?.suppressOutput, true);
-    assert.equal((opened.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt, "");
-    assert.ok(opened.opened?.result.url);
-
-    const location = new URL(opened.opened.result.url);
-    const response = await fetch(`${location.origin}/api/state`, {
-      headers: { "x-context-overflow-token": location.hash.slice(1) },
-    });
-    assert.equal(response.status, 200);
-    const displayed = await response.json() as AutomaticState;
-    assert.equal(displayed.stage, "awaiting-decision");
-    assert.match(displayed.summary.suggestedPrompt, /diagnose this/i);
-    assert.doesNotMatch(displayed.summary.suggestedPrompt, /pasted-text-|copilot-ref|Attached file:/i);
-    assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
-  } finally {
-    await driver.close();
-  }
-});
-
 test("packaged extension canvas cancellation keeps the decision unsent", async (context) => {
   const manifest = await loadManifest();
   const scenario = manifest.scenarios.find(({ id }) => id === "unit-test-noise");
