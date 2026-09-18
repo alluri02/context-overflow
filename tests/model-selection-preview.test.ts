@@ -25,6 +25,8 @@ test("configured browser bundle does not initialize the Node-only review journal
   }
   assert.match(bundle, /Model suggestion/);
   assert.doesNotMatch(bundle, /Model fit after 7 context checks|Refresh model review/);
+  assert.match(bundle, /AI inference cost reduced by/);
+  assert.doesNotMatch(bundle, /vendor-quoted or billed price|per 1M tokens/);
 });
 
 function http(url: string, path: string, method = "GET", body?: unknown, headers: OutgoingHttpHeaders = {}) {

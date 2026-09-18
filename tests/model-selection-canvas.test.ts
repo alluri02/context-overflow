@@ -92,6 +92,8 @@ test("canvas HTTP with real controller: all models, reject, accept, and separate
   const html = await (await fetch(f.url.origin)).text();
   assert.match(html, /Model suggestion/);
   assert.doesNotMatch(html, /Model fit after 7 context checks|id="model-refresh"/);
+  assert.match(html, /model-cost-value|AI inference cost reduced by/);
+  assert.doesNotMatch(html, /vendor-quoted or billed price|per 1M tokens/);
   assert.match(html, /Accept model suggestion/);
   assert.match(html, /Reject suggestion/);
   let advice = await f.refresh();

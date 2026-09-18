@@ -330,6 +330,7 @@ textarea {
 .model-card { margin-top: 18px; padding: 16px; border: 1px solid var(--border-color-default, #30363d); border-radius: 8px; }
 .model-catalog { max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
 .model-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.model-cost-value { color: var(--true-color-green, #3fb950); font-size: 17px; font-weight: 700; }
 @media (max-width: 620px) { .metrics { grid-template-columns: 1fr; } .signal-row { grid-template-columns: 1fr; gap: 3px; } }
 </style>
 </head>
@@ -460,10 +461,16 @@ function renderModelAdvice(view) {
   const original = displayedState.summary.originalTokens;
   const savedTokens = Math.max(0, original - tokens);
   const rate = view.currentModelCostPerMillionTokens;
-  byId("model-cost").textContent = rate == null
-    ? "Estimated AI inference cost is unknown for the current model."
-    : "Estimated AI inference cost reduced by ~$" + (savedTokens * rate / 1_000_000).toFixed(4)
-      + " for this prompt (editorial estimate, $" + rate.toFixed(2) + " per 1M tokens; not a vendor-quoted or billed price).";
+  const cost = byId("model-cost");
+  cost.replaceChildren();
+  if (rate == null) {
+    cost.textContent = "Estimated AI inference cost is unknown for the current model.";
+  } else {
+    const amount = document.createElement("strong");
+    amount.className = "model-cost-value";
+    amount.textContent = "$" + (savedTokens * rate / 1_000_000).toFixed(4);
+    cost.append("AI inference cost reduced by ", amount);
+  }
   byId("model-message").textContent = view.message;
   byId("model-accept").disabled = !view.canAccept || view.decision !== "pending";
   byId("model-reject").disabled = view.decision !== "pending" || view.result.recommendedModelId === null;
