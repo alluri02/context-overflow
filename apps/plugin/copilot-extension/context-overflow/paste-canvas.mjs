@@ -463,9 +463,7 @@ function renderModelAdvice(view) {
   const rate = view.currentModelCostPerMillionTokens;
   const cost = byId("model-cost");
   cost.replaceChildren();
-  if (rate == null) {
-    cost.textContent = "Estimated AI inference cost is unknown for the current model.";
-  } else {
+  if (view.result.action === "recommend-model" && view.result.recommendedModelId != null && rate != null) {
     const amount = document.createElement("strong");
     amount.className = "model-cost-value";
     amount.textContent = "$" + (savedTokens * rate / 1_000_000).toFixed(4);
