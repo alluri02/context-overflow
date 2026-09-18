@@ -182,11 +182,53 @@ const NAMED_FILE = /\.(?:[cm]?[jt]sx?|pyi?|go|rs|cs|c|cc|cpp|cxx|h|hpp|java|kt|r
 // and a false block is worse than a missed one.
 const ORACLE_MARKER = /\b(?:acceptance criteri|success criteri|definition of done|done when|expected(?:\s+(?:behaviou?r|result|output|response|value))?|should\s+(?:return|respond|reject|allow|fail|succeed|be|have|not)|must\s+(?:return|respond|reject|allow|fail|succeed|be|have|not)|so that\b|verif(?:y|ies|ication)|assert(?:s|ion)?\b|test(?:s|ing)? (?:that|for)\b|given\b[^.\n]{0,60}\bwhen\b[^.\n]{0,60}\bthen\b)/i;
 
-// A stated boundary on the work: what may not change, break, or be exceeded.
-const CONSTRAINT_MARKER = /\b(?:must not|should not|do not (?:change|modify|break|touch|remove)|don't (?:change|modify|break|touch|remove)|without (?:breaking|changing|modifying)|backwards?[- ]compat|no breaking change|breaking change|existing (?:tests?|behaviou?r|clients?|callers?|api)|keep\b[^.\n]{0,40}\bunchanged|preserve\b[^.\n]{0,40}\bbehaviou?r|constraint|budget|deadline|sla\b|rate limit|must remain|cannot (?:change|break))/i;
+// A stated boundary on the work: what may not change, break, or be exceeded. Feature
+// names must not appear here - "rate limit" is the thing being built, not a limit on
+// building it, and matching it let the request satisfy its own constraint class.
+const CONSTRAINT_MARKER = /\b(?:must not|should not|do not (?:change|modify|break|touch|remove)|don't (?:change|modify|break|touch|remove)|without (?:breaking|changing|modifying)|backwards?[- ]compat|no breaking change|breaking change|existing (?:tests?|behaviou?r|clients?|callers?|api)|keep\b[^.\n]{0,40}\bunchanged|preserve\b[^.\n]{0,40}\bbehaviou?r|constraint|budget|deadline|sla\b|must remain|cannot (?:change|break))/i;
 
 // Enough structure to indicate the developer pasted code rather than only prose.
 const CODE_SHAPE = /^\s*(?:(?:export\s+)?(?:async\s+)?function\b|class\b|def\b|const\b|let\b|var\b|public\b|private\b|func\b|fn\b|type\b|interface\b|import\b|from\b|@\w+|\}|\)\s*=>)/m;
+
+// A single line of code rather than a sentence. Prose does not end in a semicolon or a
+// brace, and does not open an arrow function.
+const CODE_LINE = /^\s*(?:(?:export\s+)?(?:async\s+)?function\b|class\b|def\b|const\b|let\b|var\b|public\b|private\b|protected\b|func\b|fn\b|type\b|interface\b|import\b|from\b|package\b|using\b|@\w+)|[;{}]\s*$|\)\s*=>|^\s*[}\])]/;
+
+// A delimiter a developer writes around a pasted file, such as "--- src/app.ts ---".
+const ARTIFACT_DELIMITER = /^\s*[-=*_#]{2,}[^\n]*[-=*_#]{2,}\s*$|^\s*[-=*_#]{3,}\s*\S+\.\w{1,6}\s*$/;
+
+// What the developer actually wrote about this task, with pasted artifacts removed.
+//
+// A done-condition found inside pasted code is a done-condition for whatever that code
+// already does - a test file asserting how authentication behaves says nothing about
+// whether a rate-limiting request is specified. Counting it lets a larger paste satisfy
+// the axis without the developer having decided anything, which rewards dumping over
+// investigating. Only prose the developer wrote can establish intent about the work.
+function narrativeOf(sources: readonly SufficiencySource[]): string {
+  const kept: string[] = [];
+  for (const source of sources) {
+    let fenced = false;
+    let inArtifact = false;
+    for (const line of source.content.split(/\r?\n/)) {
+      if (/^\s*(?:```|~~~)/.test(line)) {
+        fenced = !fenced;
+        continue;
+      }
+      if (fenced) {
+        continue;
+      }
+      if (ARTIFACT_DELIMITER.test(line)) {
+        inArtifact = true;
+        continue;
+      }
+      if (inArtifact || CODE_LINE.test(line)) {
+        continue;
+      }
+      kept.push(line);
+    }
+  }
+  return kept.join("\n");
+}
 
 function cite(spans: readonly EvidenceSpan[]): string[] {
   return spans.slice(0, SUFFICIENCY_LIMITS.maxCitations).map((span) => span.id);
@@ -463,10 +505,10 @@ export function scoreSufficiency(input: SufficiencyInput): SufficiencyReport {
       : { id: "reproduction", status: "absent", observed: 0, satisfiedBy: [], finding: "no command that reproduces the failure is present in the context you provided.", nextAction: "Supply the exact invocation, including flags and environment, that produced this run." },
   ];
 
-  const prose = input.sources.map((source) => source.content).join("\n");
-  const statedOracle = ORACLE_MARKER.test(prose);
-  const statedConstraints = CONSTRAINT_MARKER.test(prose);
-  const pastedCode = CODE_SHAPE.test(prose);
+  const narrative = narrativeOf(input.sources);
+  const statedOracle = ORACLE_MARKER.test(narrative);
+  const statedConstraints = CONSTRAINT_MARKER.test(narrative);
+  const pastedCode = CODE_SHAPE.test(input.sources.map((source) => source.content).join("\n"));
 
   const axisDraft: Omit<SufficiencyRequirement, "weight" | "credit" | "label">[] = [
     paths.length > 0
@@ -475,11 +517,13 @@ export function scoreSufficiency(input: SufficiencyInput): SufficiencyReport {
         ? { id: "task-target", status: "partial", observed: 0, satisfiedBy: [], finding: "code is present, but nothing in the context you provided names the file or module the work belongs in.", nextAction: "Name the file, module, or component this work applies to." }
         : { id: "task-target", status: "absent", observed: 0, satisfiedBy: [], finding: "nothing in the context you provided says which file, module, or component this work applies to.", nextAction: "Name the file, module, or component this work applies to." },
     statedOracle
-      ? { id: "task-oracle", status: "present", observed: 1, satisfiedBy: [], finding: "a done-condition is stated, so the finished work can be checked against it.", nextAction: null }
-      : { id: "task-oracle", status: "absent", observed: 0, satisfiedBy: [], finding: "nothing in the context you provided states what the finished work must satisfy.", nextAction: "State the expected behaviour, the acceptance criteria, or the test that should pass." },
+      ? { id: "task-oracle", status: "present", observed: 1, satisfiedBy: [], finding: "a done-condition is stated in the request, so the finished work can be checked against it.", nextAction: null }
+      : pastedCode
+        ? { id: "task-oracle", status: "absent", observed: 0, satisfiedBy: [], finding: "nothing you wrote states what the finished work must satisfy; a done-condition found inside pasted code describes that code, not this task.", nextAction: "State the expected behaviour, the acceptance criteria, or the test that should pass. Pasting more code cannot supply this." }
+        : { id: "task-oracle", status: "absent", observed: 0, satisfiedBy: [], finding: "nothing you wrote states what the finished work must satisfy.", nextAction: "State the expected behaviour, the acceptance criteria, or the test that should pass." },
     statedConstraints
-      ? { id: "task-constraints", status: "present", observed: 1, satisfiedBy: [], finding: "at least one limit on what this work may change is stated.", nextAction: null }
-      : { id: "task-constraints", status: "absent", observed: 0, satisfiedBy: [], finding: "no limit is stated on what this work may change.", nextAction: "State what must not break - existing callers, the public API, or a performance budget - or confirm there is no such limit." },
+      ? { id: "task-constraints", status: "present", observed: 1, satisfiedBy: [], finding: "at least one limit on what this work may change is stated in the request.", nextAction: null }
+      : { id: "task-constraints", status: "absent", observed: 0, satisfiedBy: [], finding: "nothing you wrote limits what this work may change.", nextAction: "State what must not break - existing callers, the public API, or a performance budget - or confirm there is no such limit." },
   ];
 
   const selected = new Set(Object.keys(weights) as SufficiencyRequirementId[]);

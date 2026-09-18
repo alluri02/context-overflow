@@ -350,6 +350,19 @@ rater cannot offer that. False alarms are the failure mode that matters most her
 — a gate that blocks a well-specified request is worse than no gate — so absent
 constraints cost a well-specified task 15 points rather than blocking it.
 
+**Volume must not be able to buy a score.** If pasting more could raise the
+number, the cheapest way to pass would be to dump everything — which is the
+behaviour this project exists to discourage. So the two axes that require a
+decision are read only from what the developer wrote, with fenced blocks,
+delimited artifacts and code lines removed. A test file asserting how
+authentication behaves is a done-condition for *that code*, not for the rate
+limiting being requested, and it no longer counts as one. Concretely: `Add rate
+limiting please` plus a code dump scores **40% and is refused**, while the same
+request stating where it goes, what returns `429`, and what must not break scores
+**100%**. Reference tracing has the same property in the opposite direction — the
+more the evidence names, the more can be found absent, so a larger paste cannot
+quietly improve its own standing.
+
 The actionable output is `namedButAbsent`: files the protected evidence refers to
 that you never supplied. That is the list that tells you what to fetch next.
 
