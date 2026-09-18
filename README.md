@@ -179,9 +179,18 @@ flowchart TD
 ```
 
 Nothing in that flow calls a model. The score, the gate and the contract are all
-deterministic, because a model asked whether it has enough evidence answers from
-the same distribution that produced the confident wrong answer — it cannot report
-an absence it is unable to perceive.
+deterministic — not because a model cannot notice that something is missing, but
+because it cannot be relied on to. In the ICLR 2025 study that established context
+sufficiency as a measurable property, fine-tuning models specifically to abstain on
+insufficient context [did not produce more abstentions than standard
+RAG](https://openreview.net/forum?id=Jjr2Odj8DJ); those models kept answering, and were
+still wrong at least 31% of the time. Models also [cannot reliably correct their own
+reasoning without external feedback](https://arxiv.org/abs/2310.01798).
+
+Enforcement needs a stronger property than *usually right*. A gate whose failure mode is
+correlated with the generator's failure mode cannot bound it, and a sampled judgement
+cannot be replayed, audited, or shown to be untampered months later. Determinism is what
+makes the verdict reviewable — by you now, and by anyone re-running the case file later.
 
 ## Score a log in 30 seconds
 
