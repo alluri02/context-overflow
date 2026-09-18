@@ -182,6 +182,9 @@ test("the original prompt and edited prompt choices dispatch their exact selecte
     throw new Error("Expected a pipeline-bound rescored state.");
   }
   const projectionDigest = rescored.pipeline.projectionDigest;
+  assert.equal(rescored.summary.originalTokens, editedPending.summary.originalTokens);
+  assert.equal(rescored.summary.savedTokens,
+    Math.max(0, editedPending.summary.originalTokens - rescored.summary.preparedTokens));
   assert.doesNotMatch(rescored.summary.suggestedPrompt, /canvas-context|closed-terminal/);
 
   let editedSent = "";
@@ -195,6 +198,21 @@ test("the original prompt and edited prompt choices dispatch their exact selecte
   );
   assert.equal(editedContinuation.prompt, editedPromptWithoutHostContext);
   assert.equal(editedSent, editedPromptWithoutHostContext);
+});
+
+test("rescoring a generated suggestion does not nest its evidence wrapper", async (context) => {
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  const workflow = createAutomaticPasteWorkflow(join(await temporaryDirectory(context), "stable-rescore"));
+  const result = await workflow.handlePrompt(`Diagnose this failure\n\n${source}`);
+  assert.equal(result.kind, "review");
+  if (result.kind !== "review") throw new Error("Expected an automatic review.");
+
+  const first = await workflow.rescoreEditedPrompt(result.summary.suggestedPrompt);
+  const second = await workflow.rescoreEditedPrompt(first.summary.suggestedPrompt);
+
+  assert.equal(second.summary.suggestedPrompt, first.summary.suggestedPrompt);
+  assert.equal(second.summary.preparedTokens, first.summary.preparedTokens);
+  assert.equal(second.summary.suggestedPrompt.match(/^Evidence:$/gm)?.length, 1);
 });
 
 test("persisted reviews created before prompt previews regenerate on load", async (context) => {
