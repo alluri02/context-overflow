@@ -398,6 +398,9 @@ export interface PipelineMutationOptions {
 function pipelineClassificationInput(intake: ValidatedPreparation["root"]["intake"]) {
   return {
     request: intake.request,
+    ...(intake.intent.status === "explicit" && intake.intent.intent !== null
+      ? { explicitIntent: intake.intent.intent }
+      : {}),
     sources: intake.sources.map(({ artifact }) => ({
       id: artifact.id,
       name: artifact.name,

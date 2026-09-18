@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { FileSystemStore } from "@context-overflow/retrieval";
-import { loadPreparedContext } from "@context-overflow/reducer";
+import { loadReview } from "@context-overflow/review";
 import { recordUserDecision } from "@context-overflow/review/interactive";
 import { ReceiptSchema } from "../apps/plugin/dist/contracts.js";
 import { pluginFixture } from "./plugin-helpers.ts";
@@ -196,7 +196,10 @@ for await (const line of input) {
     if (command.kind === "prompt") {
       const current = host();
       const opened = current.state.opened.length;
-      const result = await current.config.hooks.onUserPromptSubmitted({ prompt: command.prompt });
+      const result = await current.config.hooks.onUserPromptSubmitted({
+        prompt: command.prompt,
+        workingDirectory: process.env.CONTEXT_OVERFLOW_PROJECT_WORKSPACE || process.cwd(),
+      });
       await waitFor(() => current.state.opened.length > opened);
       respond({ ok: true, result, opened: current.state.opened.at(-1) });
     } else if (command.kind === "cancel") {
@@ -261,6 +264,7 @@ async function startPackagedExtension(
       CONTEXT_OVERFLOW_TEST_BUNDLE: bundle,
       CONTEXT_OVERFLOW_EXTENSION: join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"),
       CONTEXT_OVERFLOW_HOST_WORKSPACE: join(directory, "host workspace"),
+      CONTEXT_OVERFLOW_PROJECT_WORKSPACE: directory,
       ...extraEnvironment,
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -311,8 +315,15 @@ test("packaged extension registration drives all three fixtures through a fake h
 
   for (const scenario of manifest.scenarios) {
     const { directory, bundle } = await copyBundle(context, `packaged extension ${scenario.id}`);
+    const projectWorkspace = join(directory, "project workspace");
+    await mkdir(projectWorkspace, { recursive: true });
+    for (const source of initialSources(scenario)) {
+      await writeFile(join(projectWorkspace, source.displayName), await readSource(source), "utf8");
+    }
     let prompt: string;
-    const extraEnvironment: Record<string, string> = {};
+    const extraEnvironment: Record<string, string> = {
+      CONTEXT_OVERFLOW_PROJECT_WORKSPACE: projectWorkspace,
+    };
     if (scenario.id === "runtime-gap-conflict") {
       const copilotHome = join(directory, "copilot home");
       const attachmentDirectory = join(copilotHome, "workspaces", "host-session", "attachments");
@@ -407,6 +418,12 @@ test("packaged extension registration drives all three fixtures through a fake h
         binding: accepted.binding,
         projectionDigest: accepted.pipeline?.projectionDigest,
       });
+      if (scenario.id === "runtime-gap-conflict") {
+        assert.equal(continued.status, 422);
+        assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
+        traversed.add(scenario.id);
+        continue;
+      }
       assert.equal(continued.status, 200);
       assert.equal((await continued.json() as AutomaticState).stage, "active");
       const captured = await driver.command({ kind: "capture" });
@@ -535,11 +552,16 @@ test("packaged configured-source handoff stays separate and sends one exact appr
     const rows = await captureRows(capturePath);
     const sends = methodRows(rows, "session.send");
     assert.equal(sends.length, 1);
-    const prepared = await loadPreparedContext(store, pending.binding.anchorCaseHandle);
     const transmitted = sends[0]?.params?.prompt;
     assert.equal(typeof transmitted, "string");
     if (typeof transmitted !== "string") throw new Error("The packaged provider did not receive a prompt.");
-    assertExactBytes(transmitted, prepared.document.context.preparedText);
+    const review = await loadReview(
+      store,
+      pending.binding.anchorCaseHandle,
+      approved.binding,
+    );
+    assert.ok(review.evidenceCoverage?.body.deliveryProjection.text);
+    assertExactBytes(transmitted, review.evidenceCoverage.body.deliveryProjection.text);
     assert.equal(methodRows(rows, "session.create").length, 1);
     assert.equal(diagnostics.join(""), "");
   } finally {

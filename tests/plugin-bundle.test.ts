@@ -8,8 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { recordUserDecision } from "@context-overflow/review/interactive";
-import { inspectReceipt } from "@context-overflow/review";
-import { loadPreparedContext } from "@context-overflow/reducer";
+import { inspectReceipt, loadReview } from "@context-overflow/review";
 import { HandoffResultSchema, OpenReviewSchema, PageSchema, ReceiptSchema, RetrievalPageSchema } from "../apps/plugin/dist/contracts.js";
 import { pluginFixture, syntheticSource } from "./plugin-helpers.ts";
 
@@ -164,7 +163,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   const { sufficiencyStatus } = (await import(pathToFileURL(canvasStatus).href)) as {
     sufficiencyStatus(percent: unknown, detail: unknown, fallback: string): string;
   };
-  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Sufficiency 43% · insufficient");
+  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Evidence Coverage 43% · insufficient");
   assert.equal(sufficiencyStatus(undefined, "insufficient", "Current receipt"), "Current receipt");
   const locator = join(bundle, "com.github.copilot", "extensions", "context-overflow", "runtime-locator.mjs");
   assert.match(await readFile(locator, "utf8"), /extension-runtime\.mjs/);
@@ -174,7 +173,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
     join(bundle, "runtime", "extension-runtime.mjs"),
   );
   assert.match(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "paste-canvas.mjs"), "utf8"),
-    /Go ahead with original prompt/);
+    /Go ahead with bound prompt/);
   await import(pathToFileURL(join(bundle, "runtime", "extension-runtime.mjs")).href);
   assert.ok(!(await readdir(bundle)).includes(".claude-plugin"));
   assert.ok(!(await readdir(bundle)).includes(".mcp.json"));
@@ -222,7 +221,8 @@ test("complete packaged MCP-to-approved-handoff uses the real bundled SDK with a
     const capture = (await readFile(join(fixture.directory, "capture.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     const sends = capture.filter((row) => row.method === "session.send");
     assert.equal(sends.length, 1);
-    assert.equal(sends[0].params.prompt, (await loadPreparedContext(store, anchor)).document.context.preparedText);
+    const review = await loadReview(store, anchor, approved.binding);
+    assert.equal(sends[0].params.prompt, review.evidenceCoverage?.body.deliveryProjection.text);
     assert.deepEqual(Object.keys(sends[0].params).sort(), ["prompt", "sessionId"]);
     assert.deepEqual((await inspectReceipt(store, anchor)).binding, approved.binding);
     assert.equal(diagnostics.join(""), "");
