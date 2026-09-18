@@ -208,9 +208,10 @@ function BoundModelAdvicePanel({ binding, originalTokens }: { binding: ReviewBin
       <h4>Reasons</h4>
       {advice.result.reasons.length === 0 ? <p>No reasons available.</p>
         : <ul>{advice.result.reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>}
-      <p className="model-cost">{advice.currentModelCostPerMillionTokens === null
-        ? "Estimated AI inference cost is unknown for the current model."
-        : <>AI inference cost reduced by <strong>${(Math.max(0, originalTokens - advice.result.inputTokens.count) * advice.currentModelCostPerMillionTokens / 1_000_000).toFixed(4)}</strong></>}</p>
+      {advice.result.action === "recommend-model"
+        && advice.result.recommendedModelId !== null
+        && advice.currentModelCostPerMillionTokens !== null
+        && <p className="model-cost">AI inference cost reduced by <strong>${(Math.max(0, originalTokens - advice.result.inputTokens.count) * advice.currentModelCostPerMillionTokens / 1_000_000).toFixed(4)}</strong></p>}
     </>}
     <div className="button-group">
       <button type="button" className="button primary" disabled={busy || advice === null || !canAccept(advice)} onClick={() => { void perform("accept"); }}>Accept model suggestion</button>
