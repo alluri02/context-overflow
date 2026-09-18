@@ -329,6 +329,9 @@ function compactRequirement(requirement: SufficiencyRequirement): string {
     "causal-chain": "Add the inner exception or diagnostic output that identifies the cause.",
     "implicated-source": "Add the source files named by the failure.",
     reproduction: "Add the command, flags, and environment used to reproduce it.",
+    "task-target": "Name the file, module, or component this work applies to.",
+    "task-oracle": "State the expected behaviour, acceptance criteria, or the test that should pass.",
+    "task-constraints": "State what must not break, or confirm there is no such limit.",
   };
   const labelById: Record<SufficiencyRequirement["id"], string> = {
     "failure-signal": "Failure signal",
@@ -337,6 +340,9 @@ function compactRequirement(requirement: SufficiencyRequirement): string {
     "causal-chain": "Failure cause",
     "implicated-source": "Named source files",
     reproduction: "Reproduction command",
+    "task-target": "Where the work applies",
+    "task-oracle": "How we will know it is done",
+    "task-constraints": "What must not break",
   };
   return `${labelById[requirement.id]} - ${requirement.status === "partial" ? "Incomplete." : "Missing."} ${actionById[requirement.id]}`;
 }

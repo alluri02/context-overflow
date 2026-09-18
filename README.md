@@ -302,13 +302,17 @@ Add `--json` for the machine-readable gate, including `requestedAction`,
 
 ### 1. Evidence sufficiency, before the agent answers
 
-A deterministic weighted score of the evidence classes a task actually requires:
-an observed failure, its declared type, its location in code, the cause it points
-at, the files it names, and a way to reproduce it. Weights depend only on the
-declared intent and always sum to 100. Partially satisfied classes earn half
-weight.
+A deterministic weighted score of the evidence classes a task actually requires.
+**The class set itself depends on the task, not only the weights** — because a
+task that has no failure cannot be scored on failure evidence. Weights always sum
+to 100 within a profile, and partially satisfied classes earn half weight.
 
-**Where the six classes come from.** They descend from established
+| Profile | Evidence classes scored |
+| --- | --- |
+| `diagnose`, `explain`, `summarize` | An observed failure, its declared type, its location in code, the cause it points at, the files it names, and a way to reproduce it |
+| `implement`, `review` | Where the work applies, how we will know it is done, and what must not break |
+
+**Where the diagnosis classes come from.** They descend from established
 software-engineering research rather than being invented here. *What Makes a Good
 Bug Report?* ([Bettenburg et al., FSE 2008](https://doi.org/10.1145/1453101.1453146);
 extended in [IEEE TSE 36(5), 2010](https://doi.org/10.1109/TSE.2010.63)) surveyed
@@ -319,13 +323,32 @@ developers actually need. That is evidence-class-based sufficiency scoring for
 diagnosis, published in 2008, for humans. The contribution here is automating it
 and enforcing it at an agent's write boundary — not the idea that classes matter.
 
+**Why the other profiles use three axes instead.** *Information is All You Need:
+Requirements Engineering Quality Reframed* ([Femmer & Frattini, RE 2026](https://doi.org/10.1109/re68928.2026.00054))
+reframes specification quality as information sufficiency **relative to the
+consuming task**. On that reading the six bug-report classes are the *debugging
+instantiation* of a more general frame — steps to reproduce are a debugging
+oracle; a stack trace is a debugging target. For work that changes or judges code
+the same frame instantiates as target, oracle and constraints: *do I know where,
+do I know done, do I know what not to break.*
+
+**Be clear about what is and is not grounded.** The diagnosis classes are
+literature-backed, and code review has a direct analogue in
+[Pascarella et al., CSCW 2018](https://doi.org/10.1145/3274404). For feature work
+there is **no equivalent empirically-derived taxonomy in the literature at all** —
+no "what makes a good feature request" study, and none for test authoring either.
+Extending the Bettenburg frame to those task types is a contribution claim, not a
+citation, and it is stated here as one.
+
 **Calibration is future work, and the weights are inspectable.** The per-intent
 weights are a reasoned starting point, not a validated instrument; no calibration
 study against resolution outcomes has been run yet. What the design does
 guarantee is that the weights are visible, adjustable and versioned as
 `evidence-sufficiency-v1` — so disagreeing with a score is a configuration change
 with a recorded diff, not an argument with an opaque judgement. A model-based
-rater cannot offer that.
+rater cannot offer that. False alarms are the failure mode that matters most here
+— a gate that blocks a well-specified request is worse than no gate — so absent
+constraints cost a well-specified task 15 points rather than blocking it.
 
 The actionable output is `namedButAbsent`: files the protected evidence refers to
 that you never supplied. That is the list that tells you what to fetch next.
