@@ -214,7 +214,7 @@ return the full payload, originals, source paths, root or diagnostic document.
 | `context_restore` | Restore an exact omitted transformation; new case/review, fresh decision required |
 | `context_reprepare` | Retain restoration choices while invalidating prior approval |
 | `context_revoke` | Explicit invalidation; cannot retract an in-flight transmitted prompt |
-| `context_handoff` | Verify the human decision and send only approved context to a fresh tool-denied session |
+| `context_handoff` | Verify the human decision, send only approved context to a fresh tool-denied session, and return an answer receipt grounding the answer's claims in the approved bytes |
 
 The preferred app flow opens canvas ID `context-overflow-review` with only the
 `anchorCaseHandle` returned by `context_prepare`. The panel reports its evidence
@@ -352,6 +352,30 @@ Receipts additionally expose the deterministic evidence sufficiency score and th
 two-outcome evidence gate, with their inputs, reasons and uncertainty. The gate
 grants no approval, selects no model, and never changes the exact model
 configured for handoff.
+
+### Answer receipt
+
+Every handoff result also carries a `grounding` block. The isolated session
+receives the frozen approved `preparedText` and nothing else, so each claim the
+answer quotes is resolved byte-exactly against those same approved bytes. A quote
+that resolves is `supported`; one that does not resolve was produced rather than
+read, and is reported as `unsupported` with `absent-from-approved-context` or
+`occurrence-not-reached`. Resolution uses the identical non-overlapping
+occurrence lookup the evaluation harness uses, so a product answer and a bundled
+fixture are checked the same way.
+
+Status is `grounded`, `ungrounded`, `uncited` or `unstructured`. Only
+`ungrounded` asserts that an answer quoted something it was never shown;
+`uncited` and `unstructured` are honest abstentions meaning the answer made no
+checkable claim, and neither is reported as grounded. Unsupported quotes are
+echoed as a truncated `quotePreview`, never as the exact cited bytes.
+
+This runs with no oracle, fixture or expected answer, which is why it works on
+unseen cases. It is byte-level traceability, **not** a correctness judgement, a
+confidence score, or a guarantee that a grounded answer is right. To obtain
+checkable claims, ask for structured citations through the existing
+`context_prepare` `request` parameter; `preparedText` itself is never rewritten,
+because it is hashed and human-approved.
 
 ## Separate paired evaluation CLI
 

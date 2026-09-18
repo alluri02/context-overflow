@@ -337,7 +337,7 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
         return { status: "invalidated", anchor };
       }),
     defineTool("context_handoff",
-      "Revalidate a HUMAN-issued decision for the independently saved anchor and full binding, then send ONLY frozen approved preparedText to a NEW isolated read-only Copilot session with all tools denied. Explicit configured model/auth required. One call, no retries, no old conversation or arbitrary extra prompt.",
+      "Revalidate a HUMAN-issued decision for the independently saved anchor and full binding, then send ONLY frozen approved preparedText to a NEW isolated read-only Copilot session with all tools denied. Explicit configured model/auth required. One call, no retries, no old conversation or arbitrary extra prompt. Returns an answer receipt resolving every claim the answer quotes against the exact approved bytes; a quote that does not resolve there was produced, not read.",
       HandoffSchema, HandoffResultSchema, false, async (input, signal) => {
         if (options.adapter === undefined) {
           throw new PluginError("handoff-unavailable", "Configure an installed supported Copilot executable and explicit model locally, authenticate through the host, then restart this server. No model or provider is guessed.");

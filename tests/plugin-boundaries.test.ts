@@ -207,6 +207,39 @@ test("approved handoff sends only exact frozen payload to a labeled deterministi
   await assert.rejects(() => approvedHandoff(store, input, changing, signal()), /changed/);
 });
 
+test("an approved handoff returns an answer receipt that resolves the answer's own claims against the exact bytes it was shown", async () => {
+  const store = new MemoryReviewStore();
+  const preparation = await prepareContext(intakeOf([{ id: "synthetic", content: syntheticSource }], "diagnose"), store, { neighborLines: 0 });
+  const review = await startReview(store, preparation.caseHandle);
+  const approved = await recordUserDecision(store, preparation.caseHandle, review.binding, "approve");
+  assert.ok(approved.state.decision);
+  const input = { anchor: preparation.caseHandle, binding: approved.binding, decisionId: approved.state.decision.id };
+  const shown = preparation.document.context.preparedText;
+  const quote = shown.split("\n").filter((line) => line.trim().length > 12 && line.length <= 200).sort((a, b) => b.length - a.length)[0] ?? "";
+  assert.ok(quote.length > 0, "the prepared context must contain a quotable line");
+  const answering = (citations: unknown[]): FreshContextAdapter => ({
+    model: "deterministic-test-fake",
+    async run(prompt) { await prompt(); return JSON.stringify({ status: "diagnosed", citations }); },
+  });
+
+  const honest = await approvedHandoff(store, input, answering([{ sourceId: "synthetic", quote, occurrence: 1 }]), signal());
+  assert.equal(honest.grounding.status, "grounded");
+  assert.deepEqual(honest.grounding.claims, { total: 1, supported: 1, unsupported: 0 });
+
+  const invented = await approvedHandoff(store, input, answering([
+    { sourceId: "synthetic", quote, occurrence: 1 },
+    { sourceId: "synthetic", quote: "TimeoutException: the settlement batch expired after 30s.", occurrence: 1 },
+  ]), signal());
+  assert.equal(invented.grounding.status, "ungrounded");
+  assert.deepEqual(invented.grounding.claims, { total: 2, supported: 1, unsupported: 1 });
+  assert.equal(invented.grounding.unsupported[0]?.reason, "absent-from-approved-context");
+
+  // An answer that makes no checkable claim abstains; it is never called grounded.
+  const prose = await approvedHandoff(store, input, { model: "deterministic-test-fake", async run(prompt) { await prompt(); return "The delimiter is wrong."; } }, signal());
+  assert.equal(prose.grounding.status, "unstructured");
+  assert.deepEqual(prose.grounding.claims, { total: 0, supported: 0, unsupported: 0 });
+});
+
 test("unsafe, tampered and cancelled handoffs fail closed; provider failures and oversized responses are explicit", async () => {
   const store = new MemoryReviewStore();
   const prepared = await prepareContext(intakeOf([{ id: "synthetic", content: "unknown source" }], "diagnose"), store);

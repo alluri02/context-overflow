@@ -5,7 +5,7 @@ import {
   EvidenceGateSchema, PREPARATION_LIMITS, ReductionOptionsSchema, RestorationChoiceSchema, RetrievalHandleSchema,
   ScopedRangeRoleSchema, SourceMappingSchema, SourceRangeSchema, TextSchema, TokenChangeSchema, TransformationRecordSchema,
   DeveloperSignalMatrixSchema, MissingFactsReportSchema, ModelFitFactsSchema, ReductionFactsSchema,
-  RepetitionCandidatesSchema, SourceMatchesReportSchema,
+  RepetitionCandidatesSchema, SourceMatchesReportSchema, AnswerGroundingSchema,
 } from "@context-overflow/core";
 import {
   DecisionSchema, PageRequestSchema, PipelineFactsSummarySchema, PipelineReceiptProjectionSchema, ReviewBindingSchema, REVIEW_LIMITS, TextRequestSchema,
@@ -198,4 +198,5 @@ export const HandoffResultSchema = z.strictObject({
     text: TextSchema.max(PLUGIN_LIMITS.maxProviderOutputBytes * 6),
     hash: HashSchema, utf8Bytes: Count.max(PLUGIN_LIMITS.maxProviderOutputBytes),
   }),
+  grounding: AnswerGroundingSchema,
 });
