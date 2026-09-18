@@ -221,7 +221,7 @@ function isKnownNotSent(error) {
         && error.automaticPasteSendOutcome === "not-sent";
 }
 
-function html(token, nonce) {
+function html(token, nonce, modelReviewEnabled = false) {
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -327,6 +327,10 @@ textarea {
 .hidden { display: none; }
 .notice { margin-top: 12px; min-height: 20px; }
 .prompt-help { margin-top: -2px; }
+.model-card { margin-top: 18px; padding: 16px; border: 1px solid var(--border-color-default, #30363d); border-radius: 8px; }
+.model-catalog { max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
+.model-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.model-cost-value { color: var(--true-color-green, #3fb950); font-size: 17px; font-weight: 700; }
 @media (max-width: 620px) { .metrics { grid-template-columns: 1fr; } .signal-row { grid-template-columns: 1fr; gap: 3px; } }
 </style>
 </head>
@@ -379,6 +383,18 @@ textarea {
         <button id="cancel-terminal" type="button">Cancel</button>
       </div>
     </div>
+    <section id="model-review" class="model-card hidden" aria-labelledby="model-title">
+      <h2 id="model-title">Model suggestion</h2>
+      <p>Current host model: <strong id="model-current">Unavailable</strong></p>
+      <p>Suggested model: <strong id="model-suggested">Pending</strong></p>
+      <ul id="model-reasons"></ul>
+      <p id="model-cost" class="muted"></p>
+      <div class="model-actions">
+        <button id="model-accept" type="button" disabled>Accept model suggestion</button>
+        <button id="model-reject" type="button" disabled>Reject suggestion</button>
+      </div>
+      <p id="model-message" role="status" aria-live="polite"></p>
+    </section>
     <h2>What would you like to do?</h2>
     <p class="muted">Choose one option. Rescoring uses the edited prompt and opens a fresh evidence review.</p>
     <div class="actions">
@@ -403,10 +419,101 @@ const canvasPipelineSummary = ${canvasPipelineSummary.toString()};
 const validateAutomaticPasteState = ${validateAutomaticPasteState.toString()};
 const stripHostContext = ${stripHostContext.toString()};
 const token = ${JSON.stringify(token)};
+const modelReviewEnabled = ${JSON.stringify(modelReviewEnabled)};
 const byId = (id) => document.getElementById(id);
 const format = (value) => new Intl.NumberFormat().format(value);
 let displayedState = null;
 let mentionRange = null;
+let modelView = null;
+let modelSequence = 0;
+let modelPrompt = null;
+let modelBusy = false;
+function invalidateModelAdvice() {
+  modelSequence++;
+  modelView = null;
+  byId("model-accept").disabled = true;
+  byId("model-reject").disabled = true;
+  byId("model-message").textContent = "Prompt changed. Refresh model advice for this exact edit; the evidence score still describes the last rescore.";
+}
+function modelInput() {
+  if (displayedState?.stage !== "awaiting-decision" || !displayedState.pipeline?.projectionDigest) {
+    throw new Error("Refresh the pending review before reviewing models.");
+  }
+  return { binding: displayedState.binding, projectionDigest: displayedState.pipeline.projectionDigest,
+    prompt: stripHostContext(byId("suggested-prompt").value) };
+}
+function renderModelAdvice(view) {
+  if (!view || view.schemaVersion !== 1 || typeof view.adviceId !== "string"
+    || !view.result || !Array.isArray(view.availableModels) || !Array.isArray(view.result.reasons)
+    || !view.result.inputTokens || !Number.isSafeInteger(view.result.inputTokens.count)
+    || view.availableModels.some((item) => !item || typeof item.id !== "string" || typeof item.name !== "string" || typeof item.enabled !== "boolean")) {
+    throw new Error("The host model result could not be validated. Refresh model advice.");
+  }
+  modelView = view;
+  const name = (id) => view.availableModels.find((item) => item.id === id)?.name || id;
+  byId("model-current").textContent = view.observedCurrentModelId ? name(view.observedCurrentModelId) + " (" + view.observedCurrentModelId + ")" : "Unavailable";
+  byId("model-suggested").textContent = view.result.recommendedModelId
+    ? name(view.result.recommendedModelId) + " (" + view.result.recommendedModelId + ")"
+    : view.result.status === "unavailable" ? "Recommendation unavailable" : "Keep current model";
+  const list = byId("model-reasons"); list.replaceChildren();
+  for (const text of view.result.reasons) { const item = document.createElement("li"); item.textContent = text; list.append(item); }
+  const tokens = view.result.inputTokens.count;
+  const original = displayedState.summary.originalTokens;
+  const savedTokens = Math.max(0, original - tokens);
+  const rate = view.currentModelCostPerMillionTokens;
+  const cost = byId("model-cost");
+  cost.replaceChildren();
+  if (rate == null) {
+    cost.textContent = "Estimated AI inference cost is unknown for the current model.";
+  } else {
+    const amount = document.createElement("strong");
+    amount.className = "model-cost-value";
+    amount.textContent = "$" + (savedTokens * rate / 1_000_000).toFixed(4);
+    cost.append("AI inference cost reduced by ", amount);
+  }
+  byId("model-message").textContent = view.message;
+  byId("model-accept").disabled = !view.canAccept || view.decision !== "pending";
+  byId("model-reject").disabled = view.decision !== "pending" || view.result.recommendedModelId === null;
+}
+async function refreshModelAdvice() {
+  if (!modelReviewEnabled || modelBusy || displayedState?.stage !== "awaiting-decision") return;
+  const sequence = ++modelSequence;
+  modelView = null;
+  byId("model-accept").disabled = true; byId("model-reject").disabled = true;
+  byId("model-message").textContent = "Reading this session's model catalog and evaluating the selected prompt…";
+  try {
+    const input = modelInput(); modelPrompt = input.prompt;
+    const result = await request("/api/model-review", { method: "POST", body: JSON.stringify(input) });
+    if (sequence !== modelSequence || modelPrompt !== stripHostContext(byId("suggested-prompt").value)) return;
+    renderModelAdvice(result);
+  } catch (error) {
+    if (sequence === modelSequence) byId("model-message").textContent = error instanceof Error ? error.message : "Model advice is unavailable.";
+  }
+}
+async function decideModel(choice) {
+  if (!modelView || modelBusy || modelPrompt !== stripHostContext(byId("suggested-prompt").value)) return;
+  const view = modelView;
+  const sequence = ++modelSequence;
+  modelBusy = true;
+  // Prevent prompt dispatch/rescore racing an explicitly accepted host mutation.
+  for (const button of document.querySelectorAll("button")) button.disabled = true;
+  byId("suggested-prompt").disabled = true;
+  byId("model-message").textContent = choice === "accept" ? "Requesting the selected model change…" : "Rejecting suggestion…";
+  try {
+    const result = await request("/api/model-decision", { method: "POST", body: JSON.stringify({
+      ...modelInput(), adviceId: view.adviceId, choice,
+    }) });
+    if (sequence === modelSequence) renderModelAdvice(result);
+  } catch (error) {
+    modelView = null;
+    byId("model-message").textContent = error instanceof Error ? error.message : "Model decision could not be confirmed. Check the host selector.";
+  } finally {
+    modelBusy = false; byId("suggested-prompt").disabled = false;
+    for (const id of ["go-ahead", "go-original", "rescore", "mention-toggle", "add-file", "add-terminal", "insert-terminal", "cancel-terminal"]) {
+      byId(id).disabled = displayedState?.stage !== "awaiting-decision";
+    }
+  }
+}
 function setHidden(element, hidden) {
   element.classList.toggle("hidden", hidden);
   element.setAttribute?.("aria-hidden", String(hidden));
@@ -507,6 +614,11 @@ function render(state) {
     ? "Estimated with " + summary.tokenizer + " (" + summary.tokenMethod + "); these are context estimates, not actual model usage."
     : "";
   byId("suggested-prompt").value = stripHostContext(summary?.suggestedPrompt || "");
+  if (modelReviewEnabled) {
+    setHidden(byId("model-review"), false);
+    invalidateModelAdvice();
+    if (state.stage === "awaiting-decision") void refreshModelAdvice();
+  }
   const gaps = byId("gaps");
   gaps.replaceChildren();
   const items = summary?.missing?.length ? summary.missing : ["No evidence-class gaps were detected."];
@@ -576,6 +688,8 @@ async function refresh() {
   }
 }
 async function continueReview(path, prompt, message) {
+  if (modelBusy) return;
+  modelSequence++;
   byId("notice").textContent = message;
   for (const button of document.querySelectorAll("button")) button.disabled = true;
   try {
@@ -602,6 +716,7 @@ byId("go-ahead").addEventListener("click", async () => {
   await continueReview("/api/continue", stripHostContext(byId("suggested-prompt").value), "Sending the edited reduced prompt…");
 });
 byId("suggested-prompt").addEventListener("input", () => {
+  if (modelReviewEnabled) invalidateModelAdvice();
   if (captureMentionRange()) showMentionMenu();
   else hideMentionMenu();
 });
@@ -647,6 +762,8 @@ byId("insert-terminal").addEventListener("click", () => {
   byId("terminal-input").value = "";
 });
 byId("rescore").addEventListener("click", async () => {
+  if (modelBusy) return;
+  modelSequence++;
   const prompt = stripHostContext(byId("suggested-prompt").value);
   if (prompt.trim().length === 0) {
     byId("notice").textContent = "Add content to the reduced prompt before rescoring.";
@@ -659,24 +776,30 @@ byId("rescore").addEventListener("click", async () => {
     byId("notice").textContent = "Prompt rescored. Review the updated receipt before continuing.";
   } catch (error) { byId("notice").textContent = error.message; await refresh(); }
 });
+if (modelReviewEnabled) {
+  byId("model-accept").addEventListener("click", () => { void decideModel("accept"); });
+  byId("model-reject").addEventListener("click", () => { void decideModel("reject"); });
+}
 void refresh();
 </script>
 </body>
 </html>`;
 }
 
-export async function startAutomaticPasteCanvas({ workflow, onContinue }) {
+export async function startAutomaticPasteCanvas({ workflow, onContinue, modelReview }) {
     const token = randomBytes(24).toString("hex");
     const nonce = randomBytes(18).toString("base64");
     let baseUrl = "";
+    let mutation = false;
     const server = createServer(async (request, response) => {
+      let ownsMutation = false;
         try {
             const url = new URL(request.url || "/", baseUrl || "http://127.0.0.1");
             if (request.method === "GET" && url.pathname === "/") {
                 securityHeaders(response, nonce);
                 response.statusCode = 200;
                 response.setHeader("Content-Type", "text/html; charset=utf-8");
-                response.end(html(token, nonce));
+                response.end(html(token, nonce, modelReview !== undefined));
                 return;
             }
             const suppliedToken = request.headers["x-context-overflow-token"];
@@ -693,6 +816,22 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue }) {
                 sendJson(response, 200, state ?? { stage: "missing", summary: null }, nonce);
                 return;
             }
+              if (request.method === "POST" && mutation) {
+                sendJson(response, 409, { error: "A review operation is in progress. Wait before trying another decision." }, nonce);
+                return;
+              }
+              if (request.method === "POST") { mutation = true; ownsMutation = true; }
+              if (request.method === "POST" && (url.pathname === "/api/model-review" || url.pathname === "/api/model-decision")) {
+                if (!modelReview) throw new Error("Model review is unavailable in this host.");
+                const body = await readJson(request);
+                if (url.pathname === "/api/model-review") {
+                  sendJson(response, 200, await modelReview.refresh(body), nonce);
+                } else {
+                  const { adviceId, choice, ...input } = body;
+                  sendJson(response, 200, await modelReview.decide(input, { adviceId, choice }), nonce);
+                }
+                return;
+              }
             if (request.method === "POST" && url.pathname === "/api/evidence") {
                 const body = await readJson(request);
                 if (typeof body.content !== "string" || body.content.length === 0) {
@@ -738,6 +877,9 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue }) {
             sendJson(response, 404, { error: "Unknown local review route." }, nonce);
         } catch (error) {
             sendJson(response, 422, { error: error instanceof Error ? error.message : "The local review request failed." }, nonce);
+        } finally {
+          // Only the request that acquired the mutation guard may release it.
+            if (ownsMutation) mutation = false;
         }
     });
     await new Promise((resolve, reject) => {
@@ -753,6 +895,7 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue }) {
     return {
         url: `${baseUrl}/#${token}`,
         close: () => new Promise((resolve, reject) => {
+          modelReview?.close();
             server.close((error) => error ? reject(error) : resolve());
         }),
     };

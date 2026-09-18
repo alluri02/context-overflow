@@ -2,7 +2,7 @@ import type {
   LedgerRow, PageRequest, ReceiptPage, ReceiptSummary, ReviewBinding,
   ReviewRetrievalTarget, TextPage, TextRequest,
 } from "@context-overflow/review";
-import { PipelineFactsSummarySchema } from "@context-overflow/review";
+import { PipelineFactsSummarySchema } from "@context-overflow/review/pipeline-facts-schema";
 import { EvidenceGateSchema } from "@context-overflow/core/gate";
 import { SufficiencyDeltaSchema } from "@context-overflow/core/sufficiency";
 import type { SufficiencyDelta } from "@context-overflow/core/sufficiency";

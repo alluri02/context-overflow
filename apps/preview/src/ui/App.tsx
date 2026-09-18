@@ -3,6 +3,7 @@ import type { ReceiptSummary, ReviewSection } from "@context-overflow/review";
 import { bindingKey } from "./api";
 import { display, Hash, humanize, Metadata, number, SectionHeading } from "./components";
 import { Ledger } from "./Ledger";
+import { ModelAdvicePanel } from "./ModelAdvicePanel";
 import { SourceWorkspace } from "./TextPanel";
 import type { SourceView } from "./TextPanel";
 import { useReceipt } from "./useReceipt";
@@ -232,6 +233,7 @@ function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSum
       </div>
     </section>
     <PipelineOverview summary={summary} />
+    <ModelAdvicePanel binding={summary.binding} originalTokens={summary.tokenChange.before.count} />
     <div className="metrics-grid">
       <div className="metric"><span className="field-label">Original rendered tokens</span><strong>{number(summary.tokenChange.before.count)}</strong>
         <span>{number(summary.original.utf8Bytes)} original source bytes</span><small>UTF-8 · source content only</small></div>
@@ -404,7 +406,7 @@ export function App() {
       </section>
       <aside className="privacy-note" aria-label="Local review privacy boundary">
         <span className="privacy-icon" aria-hidden="true">⌂</span>
-        <div><strong>Preparation, inspection, evidence addition and approval stay local.</strong><p>This page talks only to its same-origin <code>127.0.0.1</code> server and makes no model, analytics, telemetry, font or remote-service requests. Approval records a local decision and sends nothing. Only a later explicit <code>context_handoff</code> sends the frozen approved payload to the owner-configured Copilot runtime.</p></div>
+        <div><strong>Preparation, inspection, evidence addition and approval stay local.</strong><p>This page talks only to its same-origin <code>127.0.0.1</code> server and makes no direct inference, analytics, telemetry, font or remote-service requests. When model review is enabled, that server reads the joined host session's model metadata; only explicit model acceptance requests a host model change. Approval records a local decision and sends nothing. Only a later explicit <code>context_handoff</code> sends the frozen approved payload to the owner-configured Copilot runtime.</p></div>
       </aside>
       <p className="store-note"><strong>One active review per trusted store.</strong> Other tabs and processes can supersede it. Opening or refreshing this page is read-only; it never starts or reopens a review.</p>
       <div className="review-toolbar">

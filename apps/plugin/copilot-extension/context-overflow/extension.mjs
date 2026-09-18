@@ -24,9 +24,7 @@ async function automaticWorkflow() {
         automaticWorkflowPromise = (async () => {
             const activeSession = session;
             if (!activeSession) throw new Error("The extension session is not ready.");
-            const base = activeSession.workspacePath
-                ? resolve(activeSession.workspacePath, "files", "context-overflow-paste")
-                : resolve(tmpdir(), "context-overflow-paste", activeSession.sessionId);
+            const base = resolve(tmpdir(), "context-overflow-paste", activeSession.sessionId);
             return (await runtime()).createAutomaticPasteWorkflow(base);
         })().catch((error) => {
             // A failed build or an unready session must not permanently disable the workflow.
@@ -81,7 +79,7 @@ const reviewCanvas = createCanvas({
         }
         if (current) await closeReview(ctx.instanceId);
         try {
-            const opened = await (await runtime()).openCanvasReview(anchor);
+            const opened = await (await runtime()).openCanvasReview(anchor, session);
             const status = sufficiencyStatus(opened.sufficiency?.percent, opened.sufficiency?.verdict, "Current receipt");
             openReviews.set(ctx.instanceId, { ...opened, anchor, status });
             manualGateActive = true;
@@ -137,6 +135,7 @@ const automaticPasteCanvas = createCanvas({
             const workflow = await automaticWorkflow();
             const opened = await startAutomaticPasteCanvas({
                 workflow,
+                modelReview: (await runtime()).createAutomaticModelReview(session, workflow),
                 onContinue: async (prompt) => {
                     await session.send({ prompt });
                 },

@@ -12,6 +12,7 @@
   },
   "workspaces": [
     "packages/core",
+    "packages/model-selection",
     "packages/classifiers",
     "packages/intake",
     "packages/evidence",
@@ -32,6 +33,7 @@
     "bundle": "node scripts/bundle.mjs",
     "typecheck": "tsc -b && tsc -p tests/tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.ts",
+    "test:model-selection": "npm run build && node --test tests/model-selection*.test.ts tests/pipeline-plugin-e2e.test.ts tests/plugin-bundle.test.ts tests/plugin-boundaries.test.ts",
     "cli": "node apps/cli/bin/context-overflow.js",
     "demo": "node apps/cli/bin/context-overflow.js demo",
     "demo:video": "node scripts/demo-video.mjs",
