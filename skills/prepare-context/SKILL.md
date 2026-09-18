@@ -62,10 +62,16 @@ In the GitHub Copilot app, this skill is invoked as
    `preparedText` to a **new isolated Copilot session with zero available tools**.
    Host/model/auth errors are failures, not reasons to switch models, relax
    isolation, retry automatically or use `copilot -p`.
-9. Present the returned response as read-only reasoning, not code changes. Token
-   counts in the receipt are byte-based estimates, not actual model usage or a
-   demonstrated diagnostic-quality improvement. Sufficiency is evidence coverage,
-   not a correctness guarantee.
+9. Present the returned response as read-only reasoning, not code changes. Read
+   its `grounding` block before you rely on it: `ungrounded` means the answer
+   quoted text that was never in the approved context, so surface those
+   `unsupported` claims to the user instead of repeating them as fact.
+   `uncited` and `unstructured` mean nothing was checked, not that the answer is
+   sound; say so rather than implying it was verified. Grounding is byte-level
+   traceability, not a correctness judgement. Token counts in the receipt are
+   byte-based estimates, not actual model usage or a demonstrated
+   diagnostic-quality improvement. Sufficiency is evidence coverage, not a
+   correctness guarantee.
 
 To produce a portable, hash-verified record of a case that others can verify and
 replay later, tell the user to run `context-overflow casefile export` in their own

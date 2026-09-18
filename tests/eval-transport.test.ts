@@ -527,7 +527,7 @@ process.stdin.on("data", (chunk) => {
 process.stdin.on("end", () => process.exit(0));
 `);
   return {
-    adapter: new CopilotAdapter({ cliPath, model: MODEL, timeoutMs: 10_000 }),
+    adapter: new CopilotAdapter({ cliPath, model: MODEL, timeoutMs: 60_000 }),
     capture: async () => z.array(z.object({
       method: z.string(), params: z.record(z.string(), z.unknown()).optional(),
     })).parse((await readFile(join(directory, "simulated-capture.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line))),

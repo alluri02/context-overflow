@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./pipeline-facts-schema": { "types": "./dist/pipeline-facts-schema.d.ts", "import": "./dist/pipeline-facts-schema.js" },
     "./interactive": { "types": "./dist/interactive.d.ts", "import": "./dist/interactive.js" },
     "./display": { "types": "./dist/display.d.ts", "import": "./dist/display.js" }
   },

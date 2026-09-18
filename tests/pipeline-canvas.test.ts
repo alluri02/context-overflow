@@ -183,7 +183,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
   assert.doesNotMatch(html, /pipeline-verification/);
   assert.match(html, /Go ahead with original prompt/);
   assert.match(html, /Use edited prompt and rescore/);
-  assert.match(html, /Go ahead with assessed prompt/);
+  assert.match(html, /Go ahead with edited prompt/);
   assert.match(html, /validateAutomaticPasteState/);
 
   const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];

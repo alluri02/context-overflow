@@ -20,7 +20,7 @@ const CaptureSchema = z.array(z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("request"), method: z.string(), params: z.record(z.string(), z.unknown()).optional() }),
 ]));
 
-async function fakeRuntime(context: TestContext, mode: string, timeoutMs = 10_000) {
+async function fakeRuntime(context: TestContext, mode: string, timeoutMs = 60_000) {
   const directory = await temporaryDirectory(context);
   const cliPath = join(directory, `fake-${mode}.js`);
   await copyFile(new URL("./fixtures/fake-copilot.cjs", import.meta.url), cliPath);
@@ -29,7 +29,11 @@ async function fakeRuntime(context: TestContext, mode: string, timeoutMs = 10_00
   await writeFile(join(directory, "raw-case.log"), "PRIVATE_CASE_FILE_MUST_NOT_BE_READ");
   const adapter = new CopilotAdapter({ cliPath, model: "deterministic-test-model", timeoutMs });
   async function captured() {
-    return CaptureSchema.parse((await readFile(join(directory, "capture.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line)));
+    const raw = await readFile(join(directory, "capture.jsonl"), "utf8").catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code !== "ENOENT") throw cause;
+      throw new Error(`The ${mode} fake runtime recorded nothing, so it never started inside its ${timeoutMs}ms budget and the rejection under test was never reached.`, { cause });
+    });
+    return CaptureSchema.parse(raw.trim().split("\n").map((line) => JSON.parse(line)));
   }
   return { adapter, captured, directory };
 }

@@ -121,3 +121,29 @@ test("an extension restart reuses the audit session and opens a new producer str
   assert.equal(streams.length, 2);
   assert.ok(!reread.sessions[0]?.issues.some((issue) => issue.code === "stream-unclosed"));
 });
+
+test("an edited unassessed prompt invalidates the offer instead of claiming assessment acceptance", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const auditRoot = join(directory, "telemetry");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"), {
+    telemetry: { auditRoot, appVersion: "0.3.0", host: "copilot" },
+  });
+  const source = await readFile("fixtures/ask/full-test-run.tap", "utf8");
+  await workflow.handlePrompt(`Fix this failing test\n\n${source}`);
+  const state = await workflow.current();
+  assert.ok(state?.schemaVersion === 2 && state.pipeline !== null);
+  const request = { binding: state.binding, projectionDigest: state.pipeline.projectionDigest };
+  await workflow.recordPresented(request);
+  await workflow.continueWithPreparedContext({
+    ...request,
+    prompt: `${state.summary.suggestedPrompt}\n\nAdditional user edit.`,
+  }, async () => undefined);
+  await workflow.closeTelemetry(true);
+
+  const report = aggregateAudit(await readAuditDirectory(auditRoot));
+  assert.equal(report.metrics.suggestions, 1);
+  assert.equal(report.metrics.acceptances, 0);
+  assert.equal(report.metrics.invalidated, 1);
+  assert.equal(report.metrics.submissions, 0);
+  assert.equal(report.quality.issues.length, 0);
+});

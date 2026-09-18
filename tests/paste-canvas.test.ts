@@ -131,7 +131,7 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.match(pageText, /What would you like to do\?/);
   assert.match(pageText, /Go ahead with original prompt/);
   assert.match(pageText, /Use edited prompt and rescore/);
-  assert.match(pageText, /Go ahead with assessed prompt/);
+  assert.match(pageText, /Go ahead with edited prompt/);
   assert.match(pageText, /estimated tokens/);
   assert.match(pageText, /Selected context action/);
   assert.match(pageText, /Workflow classification/);

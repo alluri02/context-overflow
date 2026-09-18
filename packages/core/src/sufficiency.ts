@@ -11,6 +11,11 @@ export const SUFFICIENCY_LIMITS = Object.freeze({
   chainPointerLines: 3,
 });
 
+// Sufficiency is a function of the consuming task, so the evidence classes are too.
+// The first six are the debugging instantiation and apply to tasks that reason over
+// captured output. The last three are the task-independent axes - where the work
+// applies, how we know it is done, and what must not break - and apply to tasks that
+// change or judge code, where no failure has occurred and failure classes cannot exist.
 export const SufficiencyRequirementIdSchema = z.enum([
   "failure-signal",
   "failure-type",
@@ -18,6 +23,9 @@ export const SufficiencyRequirementIdSchema = z.enum([
   "causal-chain",
   "implicated-source",
   "reproduction",
+  "task-target",
+  "task-oracle",
+  "task-constraints",
 ]);
 
 export type SufficiencyRequirementId = z.infer<typeof SufficiencyRequirementIdSchema>;
@@ -58,13 +66,21 @@ export const SufficiencyReportSchema = z.strictObject({
   score: z.number().min(0).max(1),
   verdict: z.enum(["insufficient", "partial", "sufficient"]),
   statement: DescriptionSchema,
-  requirements: z.array(SufficiencyRequirementSchema).length(SufficiencyRequirementIdSchema.options.length),
+  requirements: z.array(SufficiencyRequirementSchema).min(1).max(SufficiencyRequirementIdSchema.options.length),
   namedButAbsent: z.array(NamedReferenceSchema).max(SUFFICIENCY_LIMITS.maxNamedReferences),
   blockers: z.array(DescriptionSchema),
   uncertainty: z.literal(
     "Deterministic coverage of required evidence classes, not a probability, a confidence score, a correctness guarantee, or approval to send anything.",
   ),
 }).superRefine((report, context) => {
+  const ids = report.requirements.map((requirement) => requirement.id);
+  if (new Set(ids).size !== ids.length) {
+    context.addIssue({ code: "custom", path: ["requirements"], message: "Each evidence class may be reported at most once." });
+  }
+  const declared = report.requirements.reduce((sum, requirement) => sum + requirement.weight, 0);
+  if (declared > 100) {
+    context.addIssue({ code: "custom", path: ["requirements"], message: "The reported evidence classes may not exceed the full weight of the profile." });
+  }
   const total = report.requirements.reduce((sum, requirement) => sum + requirement.credit, 0);
   if (Math.round(total) !== report.percent) {
     context.addIssue({ code: "custom", path: ["percent"], message: "The score must be the exact sum of earned requirement credit." });
@@ -99,12 +115,15 @@ export interface SufficiencyInput {
   readonly integrity: "validated" | "unvalidated" | "failed";
 }
 
-const WEIGHTS: Readonly<Record<Intent, Readonly<Record<SufficiencyRequirementId, number>>>> = {
+// The class set itself is per intent, not only the weights. A task that changes or
+// judges code has no captured failure, so the failure classes are not merely
+// low-weight there - they are unsatisfiable, and scoring them would guarantee zero.
+const WEIGHTS: Readonly<Record<Intent, Readonly<Partial<Record<SufficiencyRequirementId, number>>>>> = {
   diagnose: { "failure-signal": 20, "failure-type": 15, "failure-location": 16, "causal-chain": 25, "implicated-source": 16, reproduction: 8 },
   explain: { "failure-signal": 12, "failure-type": 18, "failure-location": 15, "causal-chain": 20, "implicated-source": 25, reproduction: 10 },
   summarize: { "failure-signal": 34, "failure-type": 20, "failure-location": 16, "causal-chain": 15, "implicated-source": 10, reproduction: 5 },
-  review: { "failure-signal": 8, "failure-type": 10, "failure-location": 17, "causal-chain": 12, "implicated-source": 43, reproduction: 10 },
-  implement: { "failure-signal": 8, "failure-type": 8, "failure-location": 12, "causal-chain": 10, "implicated-source": 47, reproduction: 15 },
+  review: { "task-target": 40, "task-oracle": 45, "task-constraints": 15 },
+  implement: { "task-target": 40, "task-oracle": 45, "task-constraints": 15 },
 };
 
 const LABELS: Readonly<Record<SufficiencyRequirementId, string>> = {
@@ -114,7 +133,38 @@ const LABELS: Readonly<Record<SufficiencyRequirementId, string>> = {
   "causal-chain": "The cause the failure points at",
   "implicated-source": "The source files the failure names",
   reproduction: "A command that reproduces the failure",
+  "task-target": "Where the work applies",
+  "task-oracle": "How we will know it is done",
+  "task-constraints": "What must not break",
 };
+
+// The three axes read differently depending on what the developer is asking for.
+const AXIS_LABELS: Readonly<Partial<Record<Intent, Readonly<Partial<Record<SufficiencyRequirementId, string>>>>>> = {
+  implement: {
+    "task-target": "Where the change applies",
+    "task-oracle": "How we will know the change is done",
+    "task-constraints": "What the change must not break",
+  },
+  review: {
+    "task-target": "The code under review",
+    "task-oracle": "What the review is meant to check",
+    "task-constraints": "The standards the review must apply",
+  },
+};
+
+function labelFor(profile: Intent, id: SufficiencyRequirementId): string {
+  return AXIS_LABELS[profile]?.[id] ?? LABELS[id];
+}
+
+// Each profile selects its own classes, so a profile that forgets to rebalance after
+// gaining or losing one would silently cap its own maximum score. Catch that here,
+// where it is a developer error, rather than in a stored record.
+for (const [intent, weights] of Object.entries(WEIGHTS)) {
+  const total = Object.values(weights).reduce((sum, weight) => sum + weight, 0);
+  if (total !== 100) {
+    throw new Error(`Sufficiency profile ${intent} must distribute exactly 100 points across its evidence classes, not ${total}.`);
+  }
+}
 
 const CREDIT: Readonly<Record<SufficiencyStatus, number>> = { present: 1, partial: 0.5, absent: 0 };
 
@@ -126,6 +176,59 @@ const EXCEPTION_TOKEN = /[A-Za-z_$][A-Za-z0-9_.$]*(?:Error|Exception)\b/g;
 // Only references that name an actual file participate in coverage. Fractions such as
 // "1/3" and bare directories are paths to the extractor but are not artifacts to supply.
 const NAMED_FILE = /\.(?:[cm]?[jt]sx?|pyi?|go|rs|cs|c|cc|cpp|cxx|h|hpp|java|kt|rb|php|sh|ps1|json|ya?ml|toml|xml|ini|config|log|txt|md|sql|vue|svelte|html|css|lock|so|dll|exe)$/i;
+
+// A done-condition: any statement of what the finished work must satisfy. Deliberately
+// broad, because failing to detect one blocks a developer who did specify their task,
+// and a false block is worse than a missed one.
+const ORACLE_MARKER = /\b(?:acceptance criteri|success criteri|definition of done|done when|expected(?:\s+(?:behaviou?r|result|output|response|value))?|should\s+(?:return|respond|reject|allow|fail|succeed|be|have|not)|must\s+(?:return|respond|reject|allow|fail|succeed|be|have|not)|so that\b|verif(?:y|ies|ication)|assert(?:s|ion)?\b|test(?:s|ing)? (?:that|for)\b|given\b[^.\n]{0,60}\bwhen\b[^.\n]{0,60}\bthen\b)/i;
+
+// A stated boundary on the work: what may not change, break, or be exceeded. Feature
+// names must not appear here - "rate limit" is the thing being built, not a limit on
+// building it, and matching it let the request satisfy its own constraint class.
+const CONSTRAINT_MARKER = /\b(?:must not|should not|do not (?:change|modify|break|touch|remove)|don't (?:change|modify|break|touch|remove)|without (?:breaking|changing|modifying)|backwards?[- ]compat|no breaking change|breaking change|existing (?:tests?|behaviou?r|clients?|callers?|api)|keep\b[^.\n]{0,40}\bunchanged|preserve\b[^.\n]{0,40}\bbehaviou?r|constraint|budget|deadline|sla\b|must remain|cannot (?:change|break))/i;
+
+// Enough structure to indicate the developer pasted code rather than only prose.
+const CODE_SHAPE = /^\s*(?:(?:export\s+)?(?:async\s+)?function\b|class\b|def\b|const\b|let\b|var\b|public\b|private\b|func\b|fn\b|type\b|interface\b|import\b|from\b|@\w+|\}|\)\s*=>)/m;
+
+// A single line of code rather than a sentence. Prose does not end in a semicolon or a
+// brace, and does not open an arrow function.
+const CODE_LINE = /^\s*(?:(?:export\s+)?(?:async\s+)?function\b|class\b|def\b|const\b|let\b|var\b|public\b|private\b|protected\b|func\b|fn\b|type\b|interface\b|import\b|from\b|package\b|using\b|@\w+)|[;{}]\s*$|\)\s*=>|^\s*[}\])]/;
+
+// A delimiter a developer writes around a pasted file, such as "--- src/app.ts ---".
+const ARTIFACT_DELIMITER = /^\s*[-=*_#]{2,}[^\n]*[-=*_#]{2,}\s*$|^\s*[-=*_#]{3,}\s*\S+\.\w{1,6}\s*$/;
+
+// What the developer actually wrote about this task, with pasted artifacts removed.
+//
+// A done-condition found inside pasted code is a done-condition for whatever that code
+// already does - a test file asserting how authentication behaves says nothing about
+// whether a rate-limiting request is specified. Counting it lets a larger paste satisfy
+// the axis without the developer having decided anything, which rewards dumping over
+// investigating. Only prose the developer wrote can establish intent about the work.
+function narrativeOf(sources: readonly SufficiencySource[]): string {
+  const kept: string[] = [];
+  for (const source of sources) {
+    let fenced = false;
+    let inArtifact = false;
+    for (const line of source.content.split(/\r?\n/)) {
+      if (/^\s*(?:```|~~~)/.test(line)) {
+        fenced = !fenced;
+        continue;
+      }
+      if (fenced) {
+        continue;
+      }
+      if (ARTIFACT_DELIMITER.test(line)) {
+        inArtifact = true;
+        continue;
+      }
+      if (inArtifact || CODE_LINE.test(line)) {
+        continue;
+      }
+      kept.push(line);
+    }
+  }
+  return kept.join("\n");
+}
 
 function cite(spans: readonly EvidenceSpan[]): string[] {
   return spans.slice(0, SUFFICIENCY_LIMITS.maxCitations).map((span) => span.id);
@@ -233,6 +336,21 @@ interface Reference {
   covered: boolean;
 }
 
+// A dotted token in call position - express.json(), app.listen() - is a method on an
+// object, not a file. Directing a developer to supply it sends them after something
+// that was never a file, which is worse than staying silent. A glob is a pattern, not
+// an artifact, so it cannot be supplied either.
+function isNotAnArtifact(prose: string, token: string): boolean {
+  if (/[*?]/.test(token)) {
+    return true;
+  }
+  if (token.includes("/") || token.includes("\\")) {
+    return false;
+  }
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escaped}\\s*\\(`).test(prose);
+}
+
 function collectReferences(input: SufficiencyInput): Reference[] {
   const supplied = new Set<string>();
   for (const source of input.sources) {
@@ -240,6 +358,7 @@ function collectReferences(input: SufficiencyInput): Reference[] {
     supplied.add(basenameOf(source.id));
     supplied.add(normalizeReference(source.name));
   }
+  const prose = input.sources.map((source) => source.content).join("\n");
   const references = new Map<string, Reference>();
   for (const span of input.evidence) {
     if (span.category !== "path") {
@@ -248,6 +367,9 @@ function collectReferences(input: SufficiencyInput): Reference[] {
     const normalized = normalizeReference(span.content);
     const basename = basenameOf(span.content);
     if (basename.length === 0 || !NAMED_FILE.test(basename)) {
+      continue;
+    }
+    if (isNotAnArtifact(prose, span.content)) {
       continue;
     }
     const existing = references.get(normalized);
@@ -344,7 +466,7 @@ export function scoreSufficiency(input: SufficiencyInput): SufficiencyReport {
   const chainBroken = chain.dangling > 0 || (chain.declared === 0 && chain.elisions > 0);
   const assertionGap = missingAssertionValue(input.sources);
 
-  const draft: Omit<SufficiencyRequirement, "weight" | "credit" | "label">[] = [
+  const failureDraft: Omit<SufficiencyRequirement, "weight" | "credit" | "label">[] = [
     signals.length > 0
       ? { id: "failure-signal", status: "present", observed: signals.length, satisfiedBy: cite(signals), finding: `${signals.length} observed error or failing-test line(s) are present.`, nextAction: null }
       : { id: "failure-signal", status: "absent", observed: 0, satisfiedBy: [], finding: "no observed failure line is present in the context you provided.", nextAction: "Supply the log, test output, or console transcript that actually recorded the failure." },
@@ -383,11 +505,35 @@ export function scoreSufficiency(input: SufficiencyInput): SufficiencyReport {
       : { id: "reproduction", status: "absent", observed: 0, satisfiedBy: [], finding: "no command that reproduces the failure is present in the context you provided.", nextAction: "Supply the exact invocation, including flags and environment, that produced this run." },
   ];
 
+  const narrative = narrativeOf(input.sources);
+  const statedOracle = ORACLE_MARKER.test(narrative);
+  const statedConstraints = CONSTRAINT_MARKER.test(narrative);
+  const pastedCode = CODE_SHAPE.test(input.sources.map((source) => source.content).join("\n"));
+
+  const axisDraft: Omit<SufficiencyRequirement, "weight" | "credit" | "label">[] = [
+    paths.length > 0
+      ? { id: "task-target", status: "present", observed: paths.length, satisfiedBy: cite(paths), finding: `${paths.length} named file(s) or path(s) say where this work applies.`, nextAction: null }
+      : pastedCode
+        ? { id: "task-target", status: "partial", observed: 0, satisfiedBy: [], finding: "code is present, but nothing in the context you provided names the file or module the work belongs in.", nextAction: "Name the file, module, or component this work applies to." }
+        : { id: "task-target", status: "absent", observed: 0, satisfiedBy: [], finding: "nothing in the context you provided says which file, module, or component this work applies to.", nextAction: "Name the file, module, or component this work applies to." },
+    statedOracle
+      ? { id: "task-oracle", status: "present", observed: 1, satisfiedBy: [], finding: "a done-condition is stated in the request, so the finished work can be checked against it.", nextAction: null }
+      : pastedCode
+        ? { id: "task-oracle", status: "absent", observed: 0, satisfiedBy: [], finding: "nothing you wrote states what the finished work must satisfy; a done-condition found inside pasted code describes that code, not this task.", nextAction: "State the expected behaviour, the acceptance criteria, or the test that should pass. Pasting more code cannot supply this." }
+        : { id: "task-oracle", status: "absent", observed: 0, satisfiedBy: [], finding: "nothing you wrote states what the finished work must satisfy.", nextAction: "State the expected behaviour, the acceptance criteria, or the test that should pass." },
+    statedConstraints
+      ? { id: "task-constraints", status: "present", observed: 1, satisfiedBy: [], finding: "at least one limit on what this work may change is stated in the request.", nextAction: null }
+      : { id: "task-constraints", status: "absent", observed: 0, satisfiedBy: [], finding: "nothing you wrote limits what this work may change.", nextAction: "State what must not break - existing callers, the public API, or a performance budget - or confirm there is no such limit." },
+  ];
+
+  const selected = new Set(Object.keys(weights) as SufficiencyRequirementId[]);
+  const draft = [...failureDraft, ...axisDraft].filter((entry) => selected.has(entry.id));
+
   const requirements = draft.map((entry) => SufficiencyRequirementSchema.parse({
     ...entry,
-    label: LABELS[entry.id],
-    weight: weights[entry.id],
-    credit: weights[entry.id] * CREDIT[entry.status],
+    label: labelFor(profile, entry.id),
+    weight: weights[entry.id] ?? 0,
+    credit: (weights[entry.id] ?? 0) * CREDIT[entry.status],
   }));
   const blockers = blockersFor(input);
   const percent = Math.round(requirements.reduce((sum, requirement) => sum + requirement.credit, 0));

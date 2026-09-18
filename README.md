@@ -179,9 +179,18 @@ flowchart TD
 ```
 
 Nothing in that flow calls a model. The score, the gate and the contract are all
-deterministic, because a model asked whether it has enough evidence answers from
-the same distribution that produced the confident wrong answer — it cannot report
-an absence it is unable to perceive.
+deterministic — not because a model cannot notice that something is missing, but
+because it cannot be relied on to. In the ICLR 2025 study that established context
+sufficiency as a measurable property, fine-tuning models specifically to abstain on
+insufficient context [did not produce more abstentions than standard
+RAG](https://openreview.net/forum?id=Jjr2Odj8DJ); those models kept answering, and were
+still wrong at least 31% of the time. Models also [cannot reliably correct their own
+reasoning without external feedback](https://arxiv.org/abs/2310.01798).
+
+Enforcement needs a stronger property than *usually right*. A gate whose failure mode is
+correlated with the generator's failure mode cannot bound it, and a sampled judgement
+cannot be replayed, audited, or shown to be untampered months later. Determinism is what
+makes the verdict reviewable — by you now, and by anyone re-running the case file later.
 
 ## Explore the local audit dashboard
 
@@ -324,15 +333,70 @@ Add `--json` for the machine-readable gate, including `requestedAction`,
 | `eval` | Offline paired evaluation over synthetic fixtures |
 | `handoff` | Send an approved case to a fresh, tool-denied Copilot session |
 
-## The three things this does
+## The four things this does
 
 ### 1. Evidence sufficiency, before the agent answers
 
-A deterministic weighted score of the evidence classes a task actually requires:
-an observed failure, its declared type, its location in code, the cause it points
-at, the files it names, and a way to reproduce it. Weights depend only on the
-declared intent and always sum to 100. Partially satisfied classes earn half
-weight.
+A deterministic weighted score of the evidence classes a task actually requires.
+**The class set itself depends on the task, not only the weights** — because a
+task that has no failure cannot be scored on failure evidence. Weights always sum
+to 100 within a profile, and partially satisfied classes earn half weight.
+
+| Profile | Evidence classes scored |
+| --- | --- |
+| `diagnose`, `explain`, `summarize` | An observed failure, its declared type, its location in code, the cause it points at, the files it names, and a way to reproduce it |
+| `implement`, `review` | Where the work applies, how we will know it is done, and what must not break |
+
+**Where the diagnosis classes come from.** They descend from established
+software-engineering research rather than being invented here. *What Makes a Good
+Bug Report?* ([Bettenburg et al., FSE 2008](https://doi.org/10.1145/1453101.1453146);
+extended in [IEEE TSE 36(5), 2010](https://doi.org/10.1109/TSE.2010.63)) surveyed
+developers on which report elements — steps to reproduce, stack traces, test
+cases, observed versus expected behaviour — determine whether a defect is
+fixable, and quantified the mismatch between what reporters supply and what
+developers actually need. That is evidence-class-based sufficiency scoring for
+diagnosis, published in 2008, for humans. The contribution here is automating it
+and enforcing it at an agent's write boundary — not the idea that classes matter.
+
+**Why the other profiles use three axes instead.** *Information is All You Need:
+Requirements Engineering Quality Reframed* ([Femmer & Frattini, RE 2026](https://doi.org/10.1109/re68928.2026.00054))
+reframes specification quality as information sufficiency **relative to the
+consuming task**. On that reading the six bug-report classes are the *debugging
+instantiation* of a more general frame — steps to reproduce are a debugging
+oracle; a stack trace is a debugging target. For work that changes or judges code
+the same frame instantiates as target, oracle and constraints: *do I know where,
+do I know done, do I know what not to break.*
+
+**Be clear about what is and is not grounded.** The diagnosis classes are
+literature-backed, and code review has a direct analogue in
+[Pascarella et al., CSCW 2018](https://doi.org/10.1145/3274404). For feature work
+there is **no equivalent empirically-derived taxonomy in the literature at all** —
+no "what makes a good feature request" study, and none for test authoring either.
+Extending the Bettenburg frame to those task types is a contribution claim, not a
+citation, and it is stated here as one.
+
+**Calibration is future work, and the weights are inspectable.** The per-intent
+weights are a reasoned starting point, not a validated instrument; no calibration
+study against resolution outcomes has been run yet. What the design does
+guarantee is that the weights are visible, adjustable and versioned as
+`evidence-sufficiency-v1` — so disagreeing with a score is a configuration change
+with a recorded diff, not an argument with an opaque judgement. A model-based
+rater cannot offer that. False alarms are the failure mode that matters most here
+— a gate that blocks a well-specified request is worse than no gate — so absent
+constraints cost a well-specified task 15 points rather than blocking it.
+
+**Volume must not be able to buy a score.** If pasting more could raise the
+number, the cheapest way to pass would be to dump everything — which is the
+behaviour this project exists to discourage. So the two axes that require a
+decision are read only from what the developer wrote, with fenced blocks,
+delimited artifacts and code lines removed. A test file asserting how
+authentication behaves is a done-condition for *that code*, not for the rate
+limiting being requested, and it no longer counts as one. Concretely: `Add rate
+limiting please` plus a code dump scores **40% and is refused**, while the same
+request stating where it goes, what returns `429`, and what must not break scores
+**100%**. Reference tracing has the same property in the opposite direction — the
+more the evidence names, the more can be found absent, so a larger paste cannot
+quietly improve its own standing.
 
 The actionable output is `namedButAbsent`: files the protected evidence refers to
 that you never supplied. That is the list that tells you what to fetch next.
@@ -417,12 +481,90 @@ npm run --silent cli -- attack --store $store --case $case
 | `tamper-case-root` | The stored root must be the canonical case the caller named |
 | `forge-package-record` | The persisted package encoding must be canonical and unduplicated |
 
+### 4. An answer receipt, after the agent answers
+
+Sufficiency scores what goes in. Nothing scored what came back. The isolated
+session receives the frozen approved payload and nothing else — no repository, no
+tools, no earlier conversation — so every claim the answer quotes can be resolved
+byte-exactly against those same approved bytes, with no oracle, no fixture and no
+expected answer.
+
+```json
+"grounding": {
+  "status": "ungrounded",
+  "claims": { "total": 4, "supported": 3, "unsupported": 1 },
+  "unsupported": [
+    { "sourceId": "settlement-log", "reason": "absent-from-approved-context",
+      "quotePreview": "TimeoutException: the batch expired after 30s.", "occurrence": 1 }
+  ]
+}
+```
+
+That quote was produced, not read. The session could not have read it, because it
+was never shown it.
+
+| Status | Meaning |
+| --- | --- |
+| `grounded` | Every cited claim resolves to exact text in the approved context |
+| `ungrounded` | At least one claim quotes text the session was never shown |
+| `uncited` | The answer cites no evidence, so nothing in it is traceable |
+| `unstructured` | The answer makes no checkable claim |
+
+`uncited` and `unstructured` are abstentions, not passes: an answer that was never
+checked is never reported as grounded. Unsupported quotes are echoed truncated, so
+a receipt never restates fabricated text as if it were evidence.
+
+This is the same non-overlapping occurrence lookup the evaluation harness uses on
+bundled fixtures, promoted into the product path — which is the whole point.
+Grading a fixture proves the harness works; grading an unseen answer live, with no
+expected answer to compare against, is what turns traceability into a control
+instead of a benchmark. Ask for citations through the `request` you already pass
+to preparation; the approved payload is never rewritten to obtain them, because it
+is hashed and human-approved.
+
+It is byte-level traceability, **not** a correctness judgement. A grounded answer
+can still be wrong. It just cannot be invented.
+
 ## What it does not do
 
 It does not host a service, approve content automatically, select or switch
 models, edit target code, or remove content that was already pasted into an
 existing agent conversation. Sources whose family is not confidently recognized
 are never reduced at all.
+
+## Related work
+
+**The intervention point is validated.**
+[CodeScout](https://arxiv.org/abs/2603.05744) (arXiv, March 2026) enhances
+underspecified problem statements *before* a software agent runs, reporting a 20%
+relative improvement in resolution — up to 27 additional issues on SWE-bench
+Verified — without modifying the agent's scaffold. Independent evidence that
+acting before execution, from outside the agent, is the right place to stand.
+
+**This complements it rather than competing.** CodeScout closes gaps by
+pre-exploring the codebase. The canonical missing artifact here is
+`/var/log/payments/settlement-inner-8f2c1.txt` — a runtime log the failure
+references and nobody attached. It is not in the repository, so code exploration
+cannot reach it, and a codebase-only enhancer would still emit a confident,
+enhanced, unanswerable statement. The two stack: CodeScout is a remedy when a gap
+is fillable from the repo; this is the instrument that tells you whether it is
+fillable at all, and names the artifact when it is not.
+
+**Sufficiency is measurable; enforcement is the gap.**
+[Sufficient Context](https://openreview.net/forum?id=Jjr2Odj8DJ) (ICLR 2025)
+established that whether context suffices to answer is a well-defined, measurable
+property, and reported abstention gains of 2–10%. What is missing is the
+deterministic, replayable, auditable form of that verdict — the form that can gate
+a durable write and still be re-checked by a human months later.
+
+**The part with no prior work we could find.** Retrieval augmentation asks whether
+the right documents were fetched.
+[Attribution](https://aclanthology.org/2023.cl-4.2/) asks whether a claim
+is supported by what was retrieved. Clarification asks the user a question. None
+of them parse the evidence already supplied to extract identifiers of artifacts
+that the evidence *names but does not contain*. The output type — a named
+filesystem path, not a score, a category, or a question — is the piece we searched
+for and did not find.
 
 ## Prerequisites
 

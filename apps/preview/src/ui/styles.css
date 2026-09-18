@@ -171,6 +171,7 @@ a:hover { color: #c0f3e1; }
 .warning-count { display: flex; align-items: center; justify-content: space-between; width: 100%; background: transparent; border: 0; border-bottom: 1px solid #30343b; color: #c5b9a5; text-align: left; padding: 9px 0; min-height: 40px; gap: 10px; font-size: .75rem; }
 .warning-count:hover { color: #ffdaa8; }
 .warning-count strong { color: #edc186; font-family: var(--mono); font-size: .8rem; }
+.model-cost strong { color: #edc186; font-size: 1.05rem; font-weight: 700; }
 .identity-panel { background: #13181f; border: 1px solid var(--border); border-radius: 8px; padding: 0 20px; margin-top: 17px; }
 .identity-panel > summary { font-size: .8rem; padding: 16px 0; }
 .identity-summary { margin-left: 16px; color: var(--muted); font-size: .7rem; }
