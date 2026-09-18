@@ -308,6 +308,25 @@ at, the files it names, and a way to reproduce it. Weights depend only on the
 declared intent and always sum to 100. Partially satisfied classes earn half
 weight.
 
+**Where the six classes come from.** They descend from established
+software-engineering research rather than being invented here. *What Makes a Good
+Bug Report?* ([Bettenburg et al., FSE 2008](https://doi.org/10.1145/1453101.1453146);
+extended in [IEEE TSE 36(5), 2010](https://doi.org/10.1109/TSE.2010.63)) surveyed
+developers on which report elements — steps to reproduce, stack traces, test
+cases, observed versus expected behaviour — determine whether a defect is
+fixable, and quantified the mismatch between what reporters supply and what
+developers actually need. That is evidence-class-based sufficiency scoring for
+diagnosis, published in 2008, for humans. The contribution here is automating it
+and enforcing it at an agent's write boundary — not the idea that classes matter.
+
+**Calibration is future work, and the weights are inspectable.** The per-intent
+weights are a reasoned starting point, not a validated instrument; no calibration
+study against resolution outcomes has been run yet. What the design does
+guarantee is that the weights are visible, adjustable and versioned as
+`evidence-sufficiency-v1` — so disagreeing with a score is a configuration change
+with a recorded diff, not an argument with an opaque judgement. A model-based
+rater cannot offer that.
+
 The actionable output is `namedButAbsent`: files the protected evidence refers to
 that you never supplied. That is the list that tells you what to fetch next.
 
