@@ -289,7 +289,7 @@ Add `--json` for the machine-readable gate, including `requestedAction`,
 | `eval` | Offline paired evaluation over synthetic fixtures |
 | `handoff` | Send an approved case to a fresh, tool-denied Copilot session |
 
-## The three things this does
+## The four things this does
 
 ### 1. Evidence sufficiency, before the agent answers
 
@@ -381,6 +381,50 @@ npm run --silent cli -- attack --store $store --case $case
 | `tamper-omission-blob` | An omission must return exactly the bytes that were removed |
 | `tamper-case-root` | The stored root must be the canonical case the caller named |
 | `forge-package-record` | The persisted package encoding must be canonical and unduplicated |
+
+### 4. An answer receipt, after the agent answers
+
+Sufficiency scores what goes in. Nothing scored what came back. The isolated
+session receives the frozen approved payload and nothing else — no repository, no
+tools, no earlier conversation — so every claim the answer quotes can be resolved
+byte-exactly against those same approved bytes, with no oracle, no fixture and no
+expected answer.
+
+```json
+"grounding": {
+  "status": "ungrounded",
+  "claims": { "total": 4, "supported": 3, "unsupported": 1 },
+  "unsupported": [
+    { "sourceId": "settlement-log", "reason": "absent-from-approved-context",
+      "quotePreview": "TimeoutException: the batch expired after 30s.", "occurrence": 1 }
+  ]
+}
+```
+
+That quote was produced, not read. The session could not have read it, because it
+was never shown it.
+
+| Status | Meaning |
+| --- | --- |
+| `grounded` | Every cited claim resolves to exact text in the approved context |
+| `ungrounded` | At least one claim quotes text the session was never shown |
+| `uncited` | The answer cites no evidence, so nothing in it is traceable |
+| `unstructured` | The answer makes no checkable claim |
+
+`uncited` and `unstructured` are abstentions, not passes: an answer that was never
+checked is never reported as grounded. Unsupported quotes are echoed truncated, so
+a receipt never restates fabricated text as if it were evidence.
+
+This is the same non-overlapping occurrence lookup the evaluation harness uses on
+bundled fixtures, promoted into the product path — which is the whole point.
+Grading a fixture proves the harness works; grading an unseen answer live, with no
+expected answer to compare against, is what turns traceability into a control
+instead of a benchmark. Ask for citations through the `request` you already pass
+to preparation; the approved payload is never rewritten to obtain them, because it
+is hashed and human-approved.
+
+It is byte-level traceability, **not** a correctness judgement. A grounded answer
+can still be wrong. It just cannot be invented.
 
 ## What it does not do
 
