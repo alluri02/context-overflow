@@ -532,6 +532,38 @@ opening a clean checkout never auto-loads a source extension whose ignored
 `dist` runtime is absent. The installed built artifact contributes the extension,
 skill, and MCP runtime together.
 
+## Keep an installed bundle current
+
+Release bundles include an updater that checks the stable GitHub release channel
+at most once every 24 hours during interactive CLI use. Checks only print a
+notice; they never install without confirmation. Run the bundled launcher:
+
+```powershell
+# Windows
+& "$plugin\context-overflow.cmd" update check
+& "$plugin\context-overflow.cmd" update apply
+
+# Inspect or change preferences
+& "$plugin\context-overflow.cmd" update settings
+& "$plugin\context-overflow.cmd" update settings --interval-hours 6
+& "$plugin\context-overflow.cmd" update settings --channel preview
+& "$plugin\context-overflow.cmd" update settings --enabled false
+```
+
+On Linux use `"$plugin/context-overflow" update ...`. Non-interactive
+installation must name the exact reviewed version, for example
+`update apply --accept 0.4.0`; there is no unbounded `--yes` mode. Set
+`CONTEXT_OVERFLOW_NO_UPDATE_CHECK=1` to suppress only the periodic prompt.
+
+The updater prefers a release delta for the exact installed version. It verifies
+the package and every resulting file with SHA-256 before switching the installed
+directory. A missing, corrupt, or incompatible delta falls back to the full
+package. The previous installation remains as a rollback backup until the new
+tree passes its complete manifest and runtime-file checks. A transaction journal
+recovers an interrupted switch, and an exclusive lock prevents concurrent
+updaters from touching the same installation. Restart Copilot or Agency after a
+successful update so the host loads the new runtime.
+
 Close any existing GitHub Copilot app process, then restart the app. In a new
 project session, paste recognized developer evidence such as test output, build
 output, a stack trace, plain or structured logs (including compact `l`/`@l`

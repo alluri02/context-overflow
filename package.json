@@ -30,6 +30,7 @@
   "scripts": {
     "build": "tsc -b && npm run build:client --workspace=@context-overflow/preview && npm run bundle",
     "bundle": "node scripts/bundle.mjs",
+    "update:assets": "node scripts/build-update-assets.mjs",
     "typecheck": "tsc -b && tsc -p tests/tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.ts",
     "cli": "node apps/cli/bin/context-overflow.js",

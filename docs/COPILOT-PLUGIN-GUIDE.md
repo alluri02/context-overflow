@@ -35,8 +35,9 @@ copilot --no-auto-update plugin install context-overflow@context-overflow-local
 copilot --no-auto-update plugin list
 ```
 
-After rebuilding, run the install command again before starting a new Copilot
-session. The installed copy is not assumed to update itself.
+After rebuilding a development checkout, run the install command again before
+starting a new Copilot session. Published release bundles also include the
+automatic update flow described below.
 
 ## Option B: GitHub Copilot Desktop
 
@@ -163,6 +164,31 @@ Useful MCP operations include `context_sources`, `context_prepare`,
 `context_handoff`. Content-returning retrieval is disabled unless
 `allowContentTools` is explicitly set to `true`.
 
+## Update an installed release
+
+The bundle includes platform launchers for its updater:
+
+```powershell
+& "$plugin\context-overflow.cmd" update check
+& "$plugin\context-overflow.cmd" update apply
+& "$plugin\context-overflow.cmd" update settings --interval-hours 6
+```
+
+On Linux use `"$plugin/context-overflow"`. Interactive CLI use checks at most
+once every 24 hours by default and prints a prompt when a newer release exists.
+It never installs automatically. Non-interactive use must pass the exact
+available version with `update apply --accept <version>`.
+
+The updater uses a matching delta when available, verifies the release package
+and complete staged tree, and falls back to the full package if the delta fails.
+The old installation is retained until the new one validates; journal recovery
+and an exclusive lock prevent failed or concurrent updates from leaving a
+half-installed tool. Restart the host after a successful update.
+
+Use `update settings --enabled false` to disable periodic checks, or set
+`CONTEXT_OVERFLOW_NO_UPDATE_CHECK=1` for a process-local suppression. Settings
+live outside the plugin directory.
+
 ## Update the development install
 
 After pulling or editing code:
@@ -174,7 +200,8 @@ agency --no-aec plugin install "local:$plugin" --engine copilot --cache-policy s
 ```
 
 For Copilot CLI, repeat its `plugin install` command. Then fully restart the host.
-Recreate `$plugin` with `Resolve-Path` first if this is a new terminal.
+Recreate `$plugin` with `Resolve-Path` first if this is a new terminal. The
+self-updater is for published release assets, not unpublished source changes.
 
 ## Troubleshooting
 
@@ -205,8 +232,8 @@ Recreate `$plugin` with `Resolve-Path` first if this is a new terminal.
 ### A rebuilt plugin still behaves like the old version
 
 Reinstall it in the correct host inventory and fully restart the host. Copilot
-CLI and Desktop/Agency do not share an inventory, and an installed copy is not
-assumed to refresh automatically.
+CLI and Desktop/Agency do not share an inventory. A successful release update
+also requires a restart because existing processes keep their loaded modules.
 
 For the full security and tool-boundary reference, see `PLUGIN.md` in the
 repository root.

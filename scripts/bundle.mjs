@@ -1,10 +1,12 @@
 import { build } from "esbuild";
-import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeUpdateState } from "./update-package-utils.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const pluginManifest = JSON.parse(await readFile(join(root, "plugin.json"), "utf8"));
 const destination = join(root, "dist", "context-overflow");
 await rm(destination, { recursive: true, force: true });
 await mkdir(join(destination, "runtime"), { recursive: true });
@@ -58,9 +60,18 @@ await cp(
 );
 await cp(join(root, "apps", "preview", "dist", "client"), join(destination, "client"), { recursive: true });
 await writeFile(join(destination, "package.json"), `${JSON.stringify({
-  name: "context-overflow-local-plugin", version: "0.3.0", private: true,
+  name: "context-overflow-local-plugin", version: pluginManifest.version, private: true,
   type: "module", license: "Apache-2.0", engines: { node: ">=24.13.1 <25" },
 }, null, 2)}\n`);
+await writeFile(
+  join(destination, "context-overflow.cmd"),
+  '@echo off\r\nnode "%~dp0runtime\\cli.mjs" %*\r\n',
+);
+await writeFile(
+  join(destination, "context-overflow"),
+  '#!/usr/bin/env sh\nexec node "$(dirname "$0")/runtime/cli.mjs" "$@"\n',
+);
+if (process.platform !== "win32") await chmod(join(destination, "context-overflow"), 0o755);
 
 const packages = new Map();
 async function includePackage(path) {
@@ -113,4 +124,5 @@ for (const [id, { directory, manifest }] of [...packages].sort(([left], [right])
 }
 await writeFile(join(destination, "THIRD_PARTY_NOTICES.txt"), `${notices.join("\n")}\n`);
 await writeFile(join(destination, "runtime-dependencies.json"), `${JSON.stringify(inventory, null, 2)}\n`);
+await writeUpdateState(destination, pluginManifest.version);
 process.stdout.write("Built Agent Plugins 1.0 artifact: dist/context-overflow (Node 24; no npm install at runtime).\n");

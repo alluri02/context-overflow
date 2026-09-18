@@ -117,6 +117,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   const help = run("cli.mjs", ["--help"]);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /handoff/);
+  assert.match(help.stdout, /update <check\|apply\|settings>/);
   const worker = run("copilot-worker.mjs", []);
   assert.equal(worker.status, 0, worker.stderr);
   assert.equal(worker.stdout, "");
@@ -146,6 +147,11 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
     JSON.parse(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "copilot-extension.json"), "utf8")),
     { name: "context-overflow", version: 1 },
   );
+  assert.match(await readFile(join(bundle, "context-overflow.cmd"), "utf8"), /runtime\\cli\.mjs/);
+  assert.match(await readFile(join(bundle, "context-overflow"), "utf8"), /runtime\/cli\.mjs/);
+  const updateState = JSON.parse(await readFile(join(bundle, "update-state.json"), "utf8"));
+  assert.equal(updateState.version, "0.3.0");
+  assert.ok(updateState.files.some((file: { path?: unknown }) => file.path === "runtime/cli.mjs"));
   const extension = await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"), "utf8");
   assert.match(extension, /context-overflow-review/);
   assert.match(extension, /context-overflow-paste-review/);

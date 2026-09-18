@@ -28,7 +28,9 @@ The complete distributable is `dist\context-overflow`. It contains the root
 Agent Plugins manifests, `runtime`, `client`, `skills`, the Copilot extension
 under `com.github.copilot\extensions\context-overflow`, and license notices. It
 needs neither checkout sources nor `node_modules` nor an npm install at first
-tool call. CI also uploads this directory as a private workflow artifact.
+tool call. It also contains `context-overflow.cmd` and `context-overflow`
+launchers plus `update-state.json`, the hash inventory used to validate staged
+updates. CI also uploads this directory as a private workflow artifact.
 
 The Copilot extension source intentionally lives under
 `apps\plugin\copilot-extension\context-overflow`, outside the host's
@@ -89,7 +91,8 @@ Start-Process "$env:LOCALAPPDATA\Programs\GitHub Copilot\github.exe"
 Close all GitHub Copilot app processes and restart the app after setting
 `CONTEXT_OVERFLOW_CONFIG`, because extension and MCP children inherit the app
 environment. After rebuilding, run the same marketplace install command again
-and restart rather than assuming an installed copy updates itself. The
+and restart. Published release bundles can update themselves using the updater
+below; unpublished development builds still require reinstalling. The
 repository-local marketplace is for development only and is not a public
 publication.
 
@@ -111,6 +114,73 @@ step; automated smoke installs use isolated disposable host homes only.
 On Linux use native absolute paths and the same marketplace commands after
 `export CONTEXT_OVERFLOW_CONFIG=/home/me/context/config.json`. Windows and Linux
 are the supported/tested bundle platforms; macOS is not claimed.
+
+## Automatic release updates
+
+An installed release bundle checks for a new stable version at most once every
+24 hours when its CLI runs interactively. The check is advisory: it prints the
+available version and exact install command, but it never changes files on its
+own. Use the launcher in the installed plugin root:
+
+```powershell
+& "$plugin\context-overflow.cmd" update check
+& "$plugin\context-overflow.cmd" update apply
+& "$plugin\context-overflow.cmd" update settings
+```
+
+Linux uses `"$plugin/context-overflow"`. `update apply` asks before installing.
+Automation must pass the exact version it already reviewed:
+
+```powershell
+& "$plugin\context-overflow.cmd" update apply --accept 0.4.0
+```
+
+Preferences are stored outside the plugin tree in
+`%APPDATA%\context-overflow\updates.json` on Windows or
+`${XDG_CONFIG_HOME:-$HOME/.config}/context-overflow/updates.json` on Linux:
+
+```powershell
+& "$plugin\context-overflow.cmd" update settings --enabled false
+& "$plugin\context-overflow.cmd" update settings --interval-hours 6
+& "$plugin\context-overflow.cmd" update settings --channel preview
+& "$plugin\context-overflow.cmd" update settings --manifest-url default
+```
+
+`CONTEXT_OVERFLOW_UPDATE_CONFIG` may select an absolute settings path.
+`CONTEXT_OVERFLOW_NO_UPDATE_CHECK=1` suppresses periodic prompts without
+disabling explicit checks. A custom manifest URL must use HTTPS.
+
+The updater downloads a delta only when the release manifest names the exact
+installed version. The manifest pins both the package and the complete target
+tree by SHA-256. Any delta download, format, hash, staging, or validation failure
+is reported and falls back to the full package. The full tree is staged beside
+the install, validated before activation, and switched while retaining the old
+tree as a rollback backup. The journal restores the prior bundle after a failed
+switch and completes cleanup after an interrupted successful switch. An
+exclusive process lock prevents concurrent update operations. Configuration and
+case stores remain outside the plugin tree and are never part of an update.
+
+After success, restart Copilot CLI, Desktop, or Agency. Existing processes keep
+their already-loaded JavaScript modules.
+
+### Publishing update assets
+
+Maintainers build release assets entirely from local artifacts; runtime users do
+not need npm or extraction tools:
+
+```powershell
+npm run build
+npm run update:assets -- `
+  --previous C:\release-inputs\context-overflow-0.3.0 `
+  --base-url https://github.com/alluri02/context-overflow/releases/download/v0.4.0/ `
+  --released-at 2026-09-18T00:00:00.000Z
+```
+
+Upload every file from `dist\update-assets` to the versioned GitHub release.
+The latest stable release must expose `update-manifest.json`; preview releases
+use `--channel preview` and `update-manifest-preview.json`. Omitting
+`--previous` intentionally emits only the full package. Keep the trailing slash
+on `--base-url`.
 
 ## Owner-selected files and stable writable state
 

@@ -19,6 +19,7 @@ import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError, readSource } from "./input.js";
 import { prepare, retrieve } from "./preparation.js";
 import { previewCommand, reviewCommand } from "./review.js";
+import { UpdateError } from "./updater.js";
 
 const HELP = `Context Overflow - the evidence layer for coding agents
 
@@ -42,6 +43,7 @@ Usage:
     [--model <concrete-model>] [--max-calls <1-24>]
     [--live --cli-path <absolute Copilot executable> --consent <exact-offline-plan-fingerprint>]
   context-overflow eval finding <report.json> <report.json> [...] [--json]
+  context-overflow update <check|apply|settings> [options]
   context-overflow handoff [--config <absolute JSON path>] --anchor <saved-review-anchor>
     --receipt <absolute saved CLI/MCP receipt JSON path>
   context-overflow preview [--store <directory>] --case <saved-case-handle> [--port <0-65535>]
@@ -175,6 +177,11 @@ async function main(args: string[]): Promise<void> {
     await evaluationCommand(args.slice(1));
     return;
   }
+  if (args[0] === "update") {
+    const { updateCommand } = await import("./update.js");
+    await updateCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "demo") {
     const { demoCommand } = await import("./demo.js");
     await demoCommand(args.slice(1));
@@ -209,7 +216,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ask, ingest, extract, prep, retrieve, review, preview, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ask, ingest, extract, prep, retrieve, review, preview, casefile, gate, attack, demo, handoff, eval, or update. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),
@@ -244,6 +251,10 @@ async function main(args: string[]): Promise<void> {
 
 try {
   await main(process.argv.slice(2));
+  if (process.argv[2] !== "update") {
+    const { maybeCheckForUpdates } = await import("./update.js");
+    await maybeCheckForUpdates().catch(() => {});
+  }
 } catch (error) {
   let message: string;
   if (process.argv[2] === "handoff") {
@@ -251,6 +262,10 @@ try {
     message = `[${details.code}] ${details.message}`;
   } else if (error instanceof PluginError || error instanceof EvaluationError || error instanceof CaseFileError) {
     message = `[${error.code}] ${error.message}`;
+  } else if (error instanceof UpdateError) {
+    message = `[${error.code}] ${error.message}`;
+  } else if (process.argv[2] === "update" && error instanceof Error) {
+    message = `[update-operation-failed] ${error.message}`;
   } else if (error instanceof ContractError) {
     message = error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ");
   } else if (error instanceof InputError || error instanceof EvidenceLimitError || error instanceof PreparationLimitError
