@@ -442,6 +442,40 @@ models, edit target code, or remove content that was already pasted into an
 existing agent conversation. Sources whose family is not confidently recognized
 are never reduced at all.
 
+## Related work
+
+**The intervention point is validated.**
+[CodeScout](https://arxiv.org/abs/2603.05744) (arXiv, March 2026) enhances
+underspecified problem statements *before* a software agent runs, reporting a 20%
+relative improvement in resolution — up to 27 additional issues on SWE-bench
+Verified — without modifying the agent's scaffold. Independent evidence that
+acting before execution, from outside the agent, is the right place to stand.
+
+**This complements it rather than competing.** CodeScout closes gaps by
+pre-exploring the codebase. The canonical missing artifact here is
+`/var/log/payments/settlement-inner-8f2c1.txt` — a runtime log the failure
+references and nobody attached. It is not in the repository, so code exploration
+cannot reach it, and a codebase-only enhancer would still emit a confident,
+enhanced, unanswerable statement. The two stack: CodeScout is a remedy when a gap
+is fillable from the repo; this is the instrument that tells you whether it is
+fillable at all, and names the artifact when it is not.
+
+**Sufficiency is measurable; enforcement is the gap.**
+[Sufficient Context](https://openreview.net/forum?id=Jjr2Odj8DJ) (ICLR 2025)
+established that whether context suffices to answer is a well-defined, measurable
+property, and reported abstention gains of 2–10%. What is missing is the
+deterministic, replayable, auditable form of that verdict — the form that can gate
+a durable write and still be re-checked by a human months later.
+
+**The part with no prior work we could find.** Retrieval augmentation asks whether
+the right documents were fetched.
+[Attribution](https://aclanthology.org/2023.cl-4.2/) asks whether a claim
+is supported by what was retrieved. Clarification asks the user a question. None
+of them parse the evidence already supplied to extract identifiers of artifacts
+that the evidence *names but does not contain*. The output type — a named
+filesystem path, not a score, a category, or a question — is the piece we searched
+for and did not find.
+
 ## Prerequisites
 
 - Node.js **24.13.1 or newer in the 24.x line**
