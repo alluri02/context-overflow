@@ -251,6 +251,13 @@ function originalPromptFor(preparation: ValidatedPreparation): string {
   ].join("\n\n");
 }
 
+function editedEvidenceFor(prompt: string, request: string): string {
+  const generatedPrefix = `${request}\n\nEvidence:\n`;
+  return prompt.startsWith(generatedPrefix)
+    ? prompt.slice(generatedPrefix.length)
+    : prompt;
+}
+
 function projectionFactoryFor(intake: IntakeOutput): (context: ContextPipelineProjectionContext) => {
   kind: "automatic-conversation";
   policyVersion: string;
@@ -869,7 +876,7 @@ export class AutomaticPasteWorkflow {
       const store = await this.#store();
       const intake = await ingestCaptured(
         this.#state.request,
-        [anonymousEvidence("edited-prompt-1", prompt)],
+        [anonymousEvidence("edited-prompt-1", editedEvidenceFor(prompt, this.#state.request))],
       );
       const review = await prepareAutomaticPipelineReview(store, intake);
       const receipt = createReceiptSummary(review);
