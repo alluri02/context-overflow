@@ -6,24 +6,20 @@ export const primaryFailurePointFactProvider = Object.freeze({
   derive(context) {
     const failures = context.failureSet.failures.map((material) => {
       const resolution = context.sourceResolutions.get(material.failure.failureId);
-      const evidenceIds = material.accessibleEvidenceIds;
       if (resolution === undefined) {
-        return record(material, "absent", evidenceIds, ["source-resolver-unavailable"]);
+        return record(material, "absent", [], ["source-resolver-unavailable"]);
       }
-      if (resolution.revisionStatus === "incompatible") {
-        return record(material, "conflicting", evidenceIds, ["source-revision-incompatible"]);
-      }
-      if (resolution.candidates !== 1 || !resolution.readable || !resolution.inspectable
-        || resolution.revisionStatus === "unknown"
-        || resolution.revisionStatus === "unverifiable") {
+      const accessible = new Set(material.accessibleEvidenceIds);
+      const evidenceIds = resolution.diagnosticEvidenceIds.filter((id) =>
+        accessible.has(id));
+      if (resolution.candidates !== 1 || !resolution.exists || evidenceIds.length === 0) {
         return record(material, "absent", evidenceIds, ["source-resolution-unverified"]);
       }
       return record(
         material,
-        resolution.resolutionComplete ? "satisfied" : "partial",
+        "satisfied",
         evidenceIds,
-        [resolution.resolutionComplete
-          ? "source-resolution-complete" : "source-resolution-partial"],
+        ["source-resolution-complete"],
       );
     });
     const sourceProvenanceIds = failures.flatMap(({ failureId }) => {
@@ -37,8 +33,8 @@ export const primaryFailurePointFactProvider = Object.freeze({
       failures,
       derivedEvidenceIds,
       provenanceIds: [
-        ...provenanceForRecords(context, failures),
         ...sourceProvenanceIds,
+        ...provenanceForRecords(context, failures),
       ].slice(0, 16),
     };
   },

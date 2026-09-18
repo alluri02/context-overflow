@@ -50,7 +50,7 @@ test("pipeline assessment stays unchanged while review state binds an immutable 
 test("insufficient Evidence Coverage cannot be approved or consumed", async (context) => {
   const prepared = await prepareGoldenPipeline(context, "unit-test-noise");
   const review = await startPipelineReview(prepared.store, prepared.assessment);
-  assert.equal(review.evidenceCoverage?.body.result.coverage, 57.5);
+  assert.equal(review.evidenceCoverage?.body.result.coverage, 60);
   assert.equal(review.evidenceCoverage?.body.gate.decision, "gather-more-evidence");
   assert.equal(review.evidenceCoverage?.body.deliveryProjection.status, "blocked");
   await assert.rejects(
@@ -84,33 +84,15 @@ test("partial Evidence Coverage binds its warning into the exact delivered promp
             sourcePath: source.name,
             symbol: "total",
             range: null,
-            sourceHash: source.hash,
-            revisionStatus: "compatible",
-            readable: true,
-            inspectable: true,
-            resolutionComplete: true,
+            exists: true,
             diagnosticEvidenceIds: input.diagnosticEvidenceIds,
-            authorizationScopeDigest: hashText("fixture-authorized-scope"),
-          };
-        },
-      },
-      dependencyResolver: {
-        id: "fixture-dependencies",
-        version: "fixture-dependencies-v1",
-        async resolve() {
-          return {
-            availability: "partial",
-            relevantDependencies: ["total.test.ts"],
-            resolvedDependencies: [],
-            missingNoncriticalDependencies: [],
-            missingCriticalDependencies: [],
             authorizationScopeDigest: hashText("fixture-authorized-scope"),
           };
         },
       },
     },
   });
-  assert.equal(record.body.result.coverage, 81.5);
+  assert.equal(record.body.result.coverage, 90);
   assert.equal(record.body.result.verdict, "partial");
   assert.equal(record.body.gate.enforcement, "caution");
   assert.equal(record.body.deliveryProjection.status, "sendable");

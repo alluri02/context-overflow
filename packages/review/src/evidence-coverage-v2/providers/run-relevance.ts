@@ -7,6 +7,7 @@ export const runRelevanceFactProvider = Object.freeze({
       .flatMap(({ accessibleEvidenceIds }) => accessibleEvidenceIds);
     return {
       runIdentity: context.runIdentity,
+      failureSetPresent: context.failureSet.includedFailureCount > 0,
       failureSetBound: context.failureSet.includedFailureCount > 0
         && context.failureSet.excludedFailureCount === 0,
       revisionStatus: context.revisionStatus,

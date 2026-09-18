@@ -43,11 +43,3 @@ export function provenanceForRecords(
 ): string[] {
   return context.provenanceIdsForEvidence(records.flatMap(({ evidenceIds }) => evidenceIds));
 }
-
-export function sourceContent(
-  context: PipelineEvidenceCoverageAdapterContext,
-  sourceId: string,
-): string {
-  return context.input.intake.sources
-    .find(({ artifact }) => artifact.id === sourceId)?.artifact.content ?? "";
-}

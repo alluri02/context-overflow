@@ -15,7 +15,6 @@ const PARAMETER_IDS = [
   "run_relevance",
   "event_sequence",
   "primary_failure_point_resolution",
-  "dependency_context_coverage",
 ] as const;
 
 test("review owns one deterministic provider for every Evidence Coverage parameter", () => {

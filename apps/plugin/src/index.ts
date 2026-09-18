@@ -13,7 +13,6 @@ export {
   preparePipelineReview,
 } from "./pipeline-composition.js";
 export { createConfiguredSourceResolver } from "./evidence-coverage/configured-source-resolver.js";
-export { createConfiguredDependencyResolver } from "./evidence-coverage/dependency-resolver.js";
 export { configuredRetrievalCapability } from "./evidence-coverage/retrieval-capability.js";
 export { pluginRunIdentityProviders } from "./evidence-coverage/run-identity.js";
 export type {

@@ -12,26 +12,25 @@ export const runRelevanceParameter = Object.freeze({
   },
   evaluate: ({ assessment }) => {
     const fact = assessment.facts.runRelevance;
-    const revisionIdentified = fact.runIdentity?.sha !== null
-      || fact.runIdentity?.ref !== null;
     const status = fact.revisionStatus === "incompatible" ? "conflicting"
-      : fact.failureSetBound && revisionIdentified
-        && fact.revisionStatus === "compatible" ? "satisfied"
-        : fact.failureSetBound || fact.runIdentity !== null ? "partial" : "absent";
+      : fact.failureSetBound ? "satisfied"
+        : fact.failureSetPresent || fact.runIdentity !== null ? "partial" : "absent";
     return evaluateVerifiedParameter(assessment, {
       id: "run_relevance",
       status,
       provenanceIds: fact.provenanceIds,
       requiredSupport: [["visible-evidence", "verified-retrieval", "run-revision"]],
       finding: status === "satisfied"
-        ? "Verified run and revision identity ties the combined failure set to the target occurrence."
+        ? "The complete material failure set is bound to one coherent diagnostic context."
         : status === "partial"
-          ? "The failure occurrence is bounded, but its run or revision identity is incomplete."
+          ? fact.runIdentity !== null
+            ? "Some run identity is available, but the complete material failure set is not bounded."
+            : "Some material failures are available, but the complete reported failure set was not parsed."
           : status === "conflicting"
-            ? "Verified run or revision identity conflicts with the target investigation."
+            ? "Upstream analysis reports stale or incompatible evidence."
             : "The evidence cannot be tied to the target failure occurrence.",
       nextAction: status === "satisfied" ? null
-        : "Supply the target run/job identity and relevant failing revision.",
+        : "Supply one coherent diagnostic context covering all material failures.",
     });
   },
   score: scoreEvidenceCoverageParameter,

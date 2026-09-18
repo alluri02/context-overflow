@@ -13,13 +13,20 @@ const openReviews = new Map();
 let session;
 let manualGateActive = false;
 let automaticWorkflowPromise;
+let automaticSourceRoot;
 let automaticGateActive = false;
 const automaticCanvasId = "context-overflow-paste-review";
 let automaticInstanceSequence = 0;
 let activeAutomaticInstanceId;
 const pastedTextHint = /pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt/i;
 
-async function automaticWorkflow() {
+async function automaticWorkflow(sourceRoot = automaticSourceRoot) {
+    if (sourceRoot) {
+        if (automaticSourceRoot && automaticSourceRoot !== sourceRoot) {
+            throw new Error("The automatic paste workspace changed during the session.");
+        }
+        automaticSourceRoot = sourceRoot;
+    }
     if (!automaticWorkflowPromise) {
         automaticWorkflowPromise = (async () => {
             const activeSession = session;
@@ -27,14 +34,18 @@ async function automaticWorkflow() {
             const base = activeSession.workspacePath
                 ? resolve(activeSession.workspacePath, "files", "context-overflow-paste")
                 : resolve(tmpdir(), "context-overflow-paste", activeSession.sessionId);
-            return (await runtime()).createAutomaticPasteWorkflow(base);
+            return (await runtime()).createAutomaticPasteWorkflow(base, {
+                sourceRoot: automaticSourceRoot,
+            });
         })().catch((error) => {
             // A failed build or an unready session must not permanently disable the workflow.
             automaticWorkflowPromise = undefined;
             throw error;
         });
     }
-    return automaticWorkflowPromise;
+    const workflow = await automaticWorkflowPromise;
+    if (sourceRoot) workflow.setSourceRoot(sourceRoot);
+    return workflow;
 }
 
 function isContextOverflowTool(serverName, toolName) {
@@ -212,7 +223,7 @@ void joinSession({
                 const expanded = extensionRuntime.hasCopilotPastedTextReference(input.prompt)
                     ? await extensionRuntime.expandCopilotPastedTextPrompt(input.prompt, session.sessionId)
                     : null;
-                const result = await (await automaticWorkflow()).handlePrompt(
+                const result = await (await automaticWorkflow(input.workingDirectory)).handlePrompt(
                     expanded?.prompt ?? input.prompt,
                     expanded ?? undefined,
                 );

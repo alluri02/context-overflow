@@ -7,7 +7,10 @@ import type {
   EvidenceCoverageV2Status,
   NormalizedEvidenceCoverageV2Assessment,
 } from "../contracts.js";
-import { EvidenceCoverageV2ParameterAssessmentSchema } from "../contracts.js";
+import {
+  EVIDENCE_COVERAGE_V2_LIMITS,
+  EvidenceCoverageV2ParameterAssessmentSchema,
+} from "../contracts.js";
 import { evaluateEvidenceCoverageStatus } from "./status.js";
 import type { EvidenceCoverageV2ParameterEvaluation } from "./types.js";
 
@@ -59,7 +62,8 @@ export function evaluateVerifiedParameter(
   const supportingEvidenceIds = [...new Set(provenance.flatMap((item) =>
     item.kind === "visible-evidence" || item.kind === "verified-retrieval"
       ? [item.occurrence.evidenceId]
-      : item.kind === "authorized-source-resolution" ? item.diagnosticEvidenceIds : []))];
+      : item.kind === "authorized-source-resolution" ? item.diagnosticEvidenceIds : []))]
+    .slice(0, EVIDENCE_COVERAGE_V2_LIMITS.maxCitationsPerParameter);
   const parameter: EvidenceCoverageV2ParameterAssessment =
     EvidenceCoverageV2ParameterAssessmentSchema.parse({
       id: input.id,

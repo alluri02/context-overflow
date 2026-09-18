@@ -7,7 +7,6 @@ export { evidenceConsistencyParameter } from "./evidence-consistency.js";
 export { runRelevanceParameter } from "./run-relevance.js";
 export { eventSequenceParameter } from "./event-sequence.js";
 export { primaryFailurePointResolutionParameter } from "./primary-failure-point-resolution.js";
-export { dependencyContextCoverageParameter } from "./dependency-context-coverage.js";
 export { evaluateEvidenceCoverageStatus, scoreEvidenceCoverageParameter } from "./status.js";
 export type {
   EvidenceCoverageV2ParameterEvaluation,
@@ -18,7 +17,6 @@ export type {
 } from "./types.js";
 
 import { causalChainParameter } from "./causal-chain.js";
-import { dependencyContextCoverageParameter } from "./dependency-context-coverage.js";
 import { eventSequenceParameter } from "./event-sequence.js";
 import { evidenceCompletenessParameter } from "./evidence-completeness.js";
 import { evidenceConsistencyParameter } from "./evidence-consistency.js";
@@ -38,5 +36,4 @@ export const EVIDENCE_COVERAGE_V2_PARAMETERS = Object.freeze([
   runRelevanceParameter,
   eventSequenceParameter,
   primaryFailurePointResolutionParameter,
-  dependencyContextCoverageParameter,
 ]);

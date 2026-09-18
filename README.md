@@ -40,8 +40,7 @@ weight, arithmetic, and mandatory-gate policy:
 
 - CI diagnosis: task intent, observed failure, failure locus, causal chain,
   completeness, consistency, run relevance, and event sequence.
-- Bug-fix readiness: the same eight plus primary failure-point resolution and
-  dependency-context coverage.
+- Bug-fix readiness: the same eight plus primary failure-point resolution.
 
 Reducer `ValidatedPreparation` is the integrity prerequisite. `invalid` has no
 numeric coverage and exits `3`; `insufficient` blocks with exit `2`; `partial`
@@ -50,8 +49,8 @@ proceeds with a deterministic warning prepended to the exact delivered prompt;
 pipeline reviews cannot be approved, automatically continued, handed off, or
 used to authorize a durable write.
 
-Bug-fix source and dependency credit requires explicit authorized resolver
-results at the relevant revision. Stored-only evidence earns model-available
+Bug-fix source credit requires an explicit authorized repository resolver
+result for every material failure. Stored-only evidence earns model-available
 credit only when an explicit bounded retrieval capability is present. Missing
 resolvers never cause the scorer to guess.
 
@@ -189,7 +188,7 @@ flowchart TD
     A["Pasted log, test output, or local files"] --> B["Intake and family classification"]
     B --> C["Deterministic evidence extraction"]
     C --> D["Resolve scoring profile<br/>explicit intent wins · 'fix this' plus failure evidence<br/>escalates to diagnose · no intent defaults to diagnose"]
-    D --> E["Evidence Coverage v2<br/>8 CI or 10 bug-fix parameters"]
+    D --> E["Evidence Coverage v2<br/>8 CI or 9 bug-fix parameters"]
     E --> F{"Evidence Coverage gate"}
     F -->|"sufficient"| G["proceed"]
     F -->|"action=read"| H["advisory<br/>answers anyway · exit 0"]

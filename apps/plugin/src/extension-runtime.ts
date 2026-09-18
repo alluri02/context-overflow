@@ -65,6 +65,7 @@ export async function openCanvasReview(anchor: string) {
       return addEvidenceReview(store, anchor, binding, evidence, {
         evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
           retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+          sourceScope: config.sources,
         }),
       });
     },

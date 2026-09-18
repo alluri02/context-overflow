@@ -7,7 +7,6 @@ import { BUG_FIX_GATES, CI_FAILURE_GATES } from "./gates/index.js";
 import {
   EVIDENCE_COVERAGE_V2_PARAMETERS,
   causalChainParameter,
-  dependencyContextCoverageParameter,
   eventSequenceParameter,
   evidenceCompletenessParameter,
   evidenceConsistencyParameter,
@@ -53,7 +52,6 @@ const BUG_FIX_PARAMETER_STRATEGIES = Object.freeze([
   runRelevanceParameter,
   eventSequenceParameter,
   primaryFailurePointResolutionParameter,
-  dependencyContextCoverageParameter,
 ]);
 
 function parameterStatus(
@@ -72,6 +70,18 @@ export const CI_FAILURE_PROFILE = Object.freeze({
   parameters: CI_PARAMETER_STRATEGIES.map((strategy) => profileParameter(strategy, "ci-failure")),
   thresholds: { sufficient: 80, partial: 60 },
   mandatoryGates: CI_FAILURE_GATES,
+  capVerdict: (
+    _assessment: NormalizedEvidenceCoverageV2Assessment,
+    parameters: ReadonlyMap<string, EvidenceCoverageV2ParameterResult>,
+    verdict: "insufficient" | "partial" | "sufficient",
+  ) => verdict === "sufficient" && [
+    "observed_failure",
+    "failure_locus",
+    "causal_chain",
+    "evidence_consistency",
+    "run_relevance",
+    "event_sequence",
+  ].some((id) => parameterStatus(parameters, id) !== "satisfied") ? "partial" : verdict,
 } satisfies EvidenceCoverageV2ProfileDefinition);
 
 export const BUG_FIX_PROFILE = Object.freeze({
@@ -88,8 +98,15 @@ export const BUG_FIX_PROFILE = Object.freeze({
     if (primary === "absent" || primary === "conflicting") {
       return "insufficient";
     }
-    const dependency = parameterStatus(parameters, "dependency_context_coverage");
-    if (verdict === "sufficient" && (primary === "partial" || dependency !== "satisfied")) {
+    if (verdict === "sufficient" && [
+      "observed_failure",
+      "failure_locus",
+      "causal_chain",
+      "evidence_consistency",
+      "run_relevance",
+      "event_sequence",
+      "primary_failure_point_resolution",
+    ].some((id) => parameterStatus(parameters, id) !== "satisfied")) {
       return "partial";
     }
     return verdict;

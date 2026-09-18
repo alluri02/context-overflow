@@ -16,7 +16,7 @@ test("pipeline receipt v2 exposes Evidence Coverage first and no public legacy s
   assert.equal(summary.schemaVersion, 2);
   if (summary.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
 
-  assert.equal(summary.evidenceCoverage.coverage, 92.5);
+  assert.equal(summary.evidenceCoverage.coverage, 95);
   assert.equal(summary.gate.reportDigest, summary.evidenceCoverage.reportDigest);
   assert.equal(summary.pipeline.verification.source, "verification-placeholder-v1");
   const projection = projectPipelineSummary(summary.pipeline);
@@ -26,7 +26,7 @@ test("pipeline receipt v2 exposes Evidence Coverage first and no public legacy s
 
   const transport = projectReceipt(summary);
   assert.equal(transport.schemaVersion, 2);
-  assert.equal(transport.evidenceCoverage.coverage, 92.5);
+  assert.equal(transport.evidenceCoverage.coverage, 95);
   const encoded = JSON.stringify(transport);
   assert.equal(encoded.includes("legacyScore"), false);
   assert.equal(encoded.includes("legacySufficiency"), false);

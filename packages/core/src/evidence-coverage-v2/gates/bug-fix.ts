@@ -13,21 +13,10 @@ function bugFixFacts(context: EvidenceCoverageV2GateContext) {
 }
 
 function sourceResolution(context: EvidenceCoverageV2GateContext) {
-  const facts = bugFixFacts(context);
-  const ids = new Set(facts.primaryFailurePoint.provenanceIds);
   return context.assessment.provenance
     .filter((item): item is Extract<EvidenceCoverageV2Provenance, {
       kind: "authorized-source-resolution";
-    }> => ids.has(item.id) && item.kind === "authorized-source-resolution");
-}
-
-function dependencyResolution(context: EvidenceCoverageV2GateContext) {
-  const facts = bugFixFacts(context);
-  const ids = new Set(facts.dependencyContext.provenanceIds);
-  return context.assessment.provenance
-    .find((item): item is Extract<EvidenceCoverageV2Provenance, {
-      kind: "authorized-dependency-resolution";
-    }> => ids.has(item.id) && item.kind === "authorized-dependency-resolution");
+    }> => item.kind === "authorized-source-resolution");
 }
 
 export const BUG_FIX_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Object.freeze([
@@ -43,6 +32,17 @@ export const BUG_FIX_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Object.
     ),
   }),
   Object.freeze({
+    id: "failure-locus-identified",
+    label: "Failure locus",
+    evaluate: (context: EvidenceCoverageV2GateContext) =>
+      usableStatus(context, "failure_locus") ? null : failedGate(
+        "failure-locus-identified",
+        "Failure locus",
+        "The failed test, component, stack frame, function, or code area cannot be identified.",
+        "Supply diagnostics that locate every material failure.",
+      ),
+  }),
+  Object.freeze({
     id: "causal-connection-supported",
     label: "Causal connection",
     evaluate: (context: EvidenceCoverageV2GateContext) =>
@@ -52,6 +52,28 @@ export const BUG_FIX_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Object.
       "The causal connection to the suspected code is unsupported.",
       "Supply evidence connecting the final symptom to the behavior or condition in the suspected code.",
     ),
+  }),
+  Object.freeze({
+    id: "critical-evidence-complete",
+    label: "Critical evidence completeness",
+    evaluate: (context: EvidenceCoverageV2GateContext) =>
+      usableStatus(context, "evidence_completeness") ? null : failedGate(
+        "critical-evidence-complete",
+        "Critical evidence completeness",
+        "Critical evidence is truncated or missing.",
+        "Supply the untruncated failure output or specifically identified missing evidence.",
+      ),
+  }),
+  Object.freeze({
+    id: "failure-sequence-reconstructable",
+    label: "Failure sequence",
+    evaluate: (context: EvidenceCoverageV2GateContext) =>
+      usableStatus(context, "event_sequence") ? null : failedGate(
+        "failure-sequence-reconstructable",
+        "Failure sequence",
+        "The failure sequence cannot be reconstructed sufficiently.",
+        "Supply the ordered diagnostic evidence leading to every material failure.",
+      ),
   }),
   Object.freeze({
     id: "primary-failure-point-derived",
@@ -72,54 +94,13 @@ export const BUG_FIX_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Object.
       const resolutions = sourceResolution(context);
       return resolutions.length === bugFixFacts(context).primaryFailurePoint.failures.length
         && resolutions.every((resolution) =>
-          resolution.candidateCount === 1 && resolution.readable) ? null : failedGate(
-          "primary-failure-point-resolved",
-          "Primary failure-point resolution",
-          "The derived failure point does not resolve uniquely to readable source within the authorized scope.",
-          "Resolve ambiguity and provide authorized read access to the exact source or configuration artifact.",
+        resolution.candidateCount === 1 && resolution.exists) ? null : failedGate(
+        "primary-failure-point-resolved",
+        "Primary failure-point resolution",
+        "The derived failure point does not resolve uniquely to an existing source within the authorized repository.",
+        "Resolve every primary failure point to exactly one existing source or configuration artifact.",
         );
     },
-  }),
-  Object.freeze({
-    id: "source-revision-compatible",
-    label: "Source revision compatibility",
-    evaluate: (context: EvidenceCoverageV2GateContext) => {
-      const revisions = sourceResolution(context).map(({ revisionStatus }) => revisionStatus);
-      return revisions.length === bugFixFacts(context).primaryFailurePoint.failures.length
-        && revisions.every((revision) => revision === "compatible") ? null : failedGate(
-        "source-revision-compatible",
-        "Source revision compatibility",
-        revisions.includes("incompatible")
-          ? "The resolved source belongs to an incompatible revision."
-          : "The resolved source revision is unknown or unverifiable.",
-        "Checkout or supply source that can be verified against the failing run's relevant revision.",
-      );
-    },
-  }),
-  Object.freeze({
-    id: "relevant-source-inspectable",
-    label: "Relevant source inspection",
-    evaluate: (context: EvidenceCoverageV2GateContext) =>
-      sourceResolution(context).length
-        === bugFixFacts(context).primaryFailurePoint.failures.length
-      && sourceResolution(context).every(({ inspectable }) => inspectable) ? null : failedGate(
-      "relevant-source-inspectable",
-      "Relevant source inspection",
-      "The relevant symbol or source section cannot be inspected.",
-      "Provide authorized access to the exact relevant symbol or source section.",
-    ),
-  }),
-  Object.freeze({
-    id: "critical-dependencies-available",
-    label: "Critical dependency context",
-    evaluate: (context: EvidenceCoverageV2GateContext) =>
-      dependencyResolution(context)?.availability !== "critical-missing"
-      ? null : failedGate(
-        "critical-dependencies-available",
-        "Critical dependency context",
-        "A critical dependency required to understand the change is unavailable.",
-        "Provide authorized access to the directly relevant missing dependency.",
-      ),
   }),
   Object.freeze({
     id: "critical-conflicts-resolved",

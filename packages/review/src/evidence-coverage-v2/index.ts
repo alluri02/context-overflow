@@ -11,9 +11,6 @@ export {
 } from "./provider-registry.js";
 export type { EvidenceCoverageFactProvider } from "./provider-registry.js";
 export type {
-  DependencyResolution,
-  DependencyResolverInput,
-  DependencyResolverPort,
   EvidenceCoverageV2Ports,
   EvidenceRetrievalCapability,
   EvidenceRetrievalCapabilityInput,

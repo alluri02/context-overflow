@@ -15,7 +15,7 @@ import {
 
 export const EVIDENCE_COVERAGE_V2_LIMITS = Object.freeze({
   maxParameters: 64,
-  maxProvenance: 128,
+  maxProvenance: 512,
   maxProvenancePerFact: 16,
   maxCitationsPerParameter: 16,
   maxCitedOccurrences: 256,
@@ -88,15 +88,6 @@ export const EvidenceCoverageV2SourceRevisionStatusSchema = z.enum([
 ]);
 export type EvidenceCoverageV2SourceRevisionStatus =
   z.infer<typeof EvidenceCoverageV2SourceRevisionStatusSchema>;
-
-export const EvidenceCoverageV2DependencyAvailabilitySchema = z.enum([
-  "available",
-  "partial",
-  "noncritical-missing",
-  "critical-missing",
-]);
-export type EvidenceCoverageV2DependencyAvailability =
-  z.infer<typeof EvidenceCoverageV2DependencyAvailabilitySchema>;
 
 const ProvenanceIdSchema = IdentifierSchema;
 const ProvenanceIdsSchema = z.array(ProvenanceIdSchema)
@@ -199,62 +190,12 @@ export const EvidenceCoverageV2SourceResolutionProvenanceSchema = z.strictObject
   sourcePath: EvidenceCoverageV2DescriptionSchema,
   symbol: EvidenceCoverageV2DescriptionSchema.nullable(),
   range: SourceRangeSchema.nullable(),
-  sourceHash: HashSchema,
   diagnosticEvidenceIds: z.array(EvidenceIdSchema)
     .min(1)
     .max(EVIDENCE_COVERAGE_V2_LIMITS.maxCitationsPerParameter)
     .refine((ids) => new Set(ids).size === ids.length, "Diagnostic evidence IDs must be unique."),
   candidateCount: z.number().int().min(1).max(1_024),
-  readable: z.boolean(),
-  inspectable: z.boolean(),
-  resolutionComplete: z.boolean(),
-  revisionStatus: EvidenceCoverageV2SourceRevisionStatusSchema,
-});
-
-export const EvidenceCoverageV2DependencyResolutionProvenanceSchema = z.strictObject({
-  id: ProvenanceIdSchema,
-  kind: z.literal("authorized-dependency-resolution"),
-  resolver: IdentifierSchema,
-  authorizationScopeDigest: HashSchema,
-  availability: EvidenceCoverageV2DependencyAvailabilitySchema,
-  relevantDependencies: DescriptionsSchema,
-  resolvedDependencies: DescriptionsSchema,
-  missingNoncriticalDependencies: DescriptionsSchema,
-  missingCriticalDependencies: DescriptionsSchema,
-}).superRefine((resolution, context) => {
-  const relevant = new Set(resolution.relevantDependencies);
-  const resolved = new Set(resolution.resolvedDependencies);
-  const noncritical = new Set(resolution.missingNoncriticalDependencies);
-  const critical = new Set(resolution.missingCriticalDependencies);
-  if (relevant.size !== resolution.relevantDependencies.length
-    || resolved.size !== resolution.resolvedDependencies.length
-    || noncritical.size !== resolution.missingNoncriticalDependencies.length
-    || critical.size !== resolution.missingCriticalDependencies.length) {
-    context.addIssue({ code: "custom", message: "Dependency resolution lists must be unique." });
-  }
-  if ([...resolved, ...noncritical, ...critical].some((dependency) => !relevant.has(dependency))) {
-    context.addIssue({
-      code: "custom",
-      message: "Resolved and missing dependencies must belong to the bounded relevant dependency set.",
-    });
-  }
-  const accountedFor = new Set([...resolved, ...noncritical, ...critical]);
-  if (resolution.availability !== "partial" && accountedFor.size !== relevant.size) {
-    context.addIssue({
-      code: "custom",
-      message: "Every relevant dependency must be classified as resolved, noncritical-missing, or critical-missing.",
-    });
-  }
-  const expected = critical.size > 0 ? "critical-missing"
-    : noncritical.size > 0 ? "noncritical-missing"
-      : accountedFor.size < relevant.size ? "partial" : "available";
-  if (resolution.availability !== expected) {
-    context.addIssue({
-      code: "custom",
-      path: ["availability"],
-      message: "Dependency availability must agree with the resolved and missing dependency sets.",
-    });
-  }
+  exists: z.literal(true),
 });
 
 export const EvidenceCoverageV2ProvenanceSchema = z.discriminatedUnion("kind", [
@@ -263,7 +204,6 @@ export const EvidenceCoverageV2ProvenanceSchema = z.discriminatedUnion("kind", [
   EvidenceCoverageV2RetrievedEvidenceProvenanceSchema,
   EvidenceCoverageV2RunRevisionProvenanceSchema,
   EvidenceCoverageV2SourceResolutionProvenanceSchema,
-  EvidenceCoverageV2DependencyResolutionProvenanceSchema,
 ]);
 export type EvidenceCoverageV2Provenance = z.infer<typeof EvidenceCoverageV2ProvenanceSchema>;
 export type EvidenceCoverageV2ProvenanceKind = EvidenceCoverageV2Provenance["kind"];
@@ -324,6 +264,7 @@ const RunIdentityFactSchema = z.strictObject({
 
 const RunRelevanceFactSchema = z.strictObject({
   runIdentity: RunIdentityFactSchema,
+  failureSetPresent: z.boolean(),
   failureSetBound: z.boolean(),
   revisionStatus: EvidenceCoverageV2SourceRevisionStatusSchema,
   provenanceIds: ProvenanceIdsSchema,
@@ -340,11 +281,6 @@ const PrimaryFailurePointFactSchema = z.strictObject({
   derivedEvidenceIds: z.array(EvidenceIdSchema)
     .max(EVIDENCE_COVERAGE_V2_LIMITS.maxCitationsPerParameter)
     .refine((ids) => new Set(ids).size === ids.length, "Derived evidence IDs must be unique."),
-  provenanceIds: ProvenanceIdsSchema,
-});
-
-const DependencyContextFactSchema = z.strictObject({
-  availability: EvidenceCoverageV2DependencyAvailabilitySchema.nullable(),
   provenanceIds: ProvenanceIdsSchema,
 });
 
@@ -368,7 +304,6 @@ export const BugFixVerifiedFactsSchema = z.strictObject({
   workflow: z.literal("bug-fix"),
   ...SharedFactsShape,
   primaryFailurePoint: PrimaryFailurePointFactSchema,
-  dependencyContext: DependencyContextFactSchema,
 });
 
 export const EvidenceCoverageV2VerifiedFactsSchema = z.discriminatedUnion("workflow", [

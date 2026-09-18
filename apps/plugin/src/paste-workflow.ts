@@ -17,7 +17,7 @@ import {
   sourceLines,
   utf8EstimateTokenizer,
 } from "@context-overflow/core";
-import { ingest } from "@context-overflow/intake";
+import { ingest, LocalFileScope } from "@context-overflow/intake";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import {
@@ -181,6 +181,7 @@ export interface AutomaticPasteTiming {
 
 export interface AutomaticPasteWorkflowOptions {
   readonly onTiming?: (timing: AutomaticPasteTiming) => void;
+  readonly sourceRoot?: string;
 }
 
 function defaultTimingSink(timing: AutomaticPasteTiming): void {
@@ -564,11 +565,19 @@ function pipelineStateFor(review: ValidatedReview): NonNullable<z.infer<typeof P
 async function prepareAutomaticPipelineReview(
   store: FileSystemStore,
   intake: IntakeOutput,
+  sourceRoot?: string,
 ): Promise<ValidatedReview> {
+  const sourceScope = sourceRoot === undefined
+    ? undefined : await LocalFileScope.open(sourceRoot);
   return preparePipelineReview({
     store,
     intake,
-    options: { projectionFactory: projectionFactoryFor(intake) },
+    options: {
+      projectionFactory: projectionFactoryFor(intake),
+      evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
+        ...(sourceScope === undefined ? {} : { sourceScope }),
+      }),
+    },
   });
 }
 
@@ -577,17 +586,23 @@ async function addAutomaticEvidenceReview(
   anchor: string,
   binding: ReviewBinding,
   evidence: AddedEvidence,
+  sourceRoot?: string,
 ): Promise<ValidatedReview> {
   const current = await loadReview(store, anchor, binding);
   const intake = intakeWithEvidence(current.preparation, evidence);
+  const sourceScope = sourceRoot === undefined
+    ? undefined : await LocalFileScope.open(sourceRoot);
   return addEvidenceReview(store, anchor, binding, evidence, {
     projectionFactory: projectionFactoryFor(intake),
-    evidenceCoverage: createPluginEvidenceCoveragePorts(intake),
+    evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
+      ...(sourceScope === undefined ? {} : { sourceScope }),
+    }),
   });
 }
 
 export class AutomaticPasteWorkflow {
   readonly #root: string;
+  #sourceRoot: string | undefined;
   readonly #storePath: string;
   readonly #statePath: string;
   readonly #originalPromptPath: string;
@@ -599,10 +614,18 @@ export class AutomaticPasteWorkflow {
 
   constructor(root: string, options: AutomaticPasteWorkflowOptions = {}) {
     this.#root = root;
+    this.#sourceRoot = options.sourceRoot;
     this.#storePath = join(root, "store");
     this.#statePath = join(root, "state.json");
     this.#originalPromptPath = join(root, "original-prompt.txt");
     this.#onTiming = options.onTiming ?? defaultTimingSink;
+  }
+
+  setSourceRoot(sourceRoot: string): void {
+    if (this.#sourceRoot !== undefined && this.#sourceRoot !== sourceRoot) {
+      throw new Error("The automatic paste workspace changed during the session.");
+    }
+    this.#sourceRoot = sourceRoot;
   }
 
   async #readOriginalPrompt(state: AutomaticPasteState): Promise<string> {
@@ -723,9 +746,16 @@ export class AutomaticPasteWorkflow {
               awaitingState.anchor,
               awaitingState.binding,
               captured[0] as AddedEvidence,
+              this.#sourceRoot,
             );
             for (const evidence of captured.slice(1)) {
-              current = await addAutomaticEvidenceReview(store, awaitingState.anchor, current.binding, evidence);
+              current = await addAutomaticEvidenceReview(
+                store,
+                awaitingState.anchor,
+                current.binding,
+                evidence,
+                this.#sourceRoot,
+              );
             }
             return current;
           });
@@ -775,7 +805,10 @@ export class AutomaticPasteWorkflow {
       const request = captured.request;
       const store = await mark("open-store", () => this.#store(true));
       const intake = await mark("ingest", () => ingestCaptured(request, captured.sources));
-      const review = await mark("prepare-context", () => prepareAutomaticPipelineReview(store, intake));
+      const review = await mark(
+        "prepare-context",
+        () => prepareAutomaticPipelineReview(store, intake, this.#sourceRoot),
+      );
       const startedReview = await mark("start-review", async () => review);
       const receipt = createReceiptSummary(startedReview);
       const summary = summaryFor(
@@ -831,7 +864,13 @@ export class AutomaticPasteWorkflow {
         name: filename,
         content,
       });
-      const review = await addAutomaticEvidenceReview(store, this.#state.anchor, this.#state.binding, evidence);
+      const review = await addAutomaticEvidenceReview(
+        store,
+        this.#state.anchor,
+        this.#state.binding,
+        evidence,
+        this.#sourceRoot,
+      );
       const receipt = createReceiptSummary(review);
       const lineCount = this.#state.lineCount + countLines(content);
       const state = viewFor({
@@ -873,7 +912,7 @@ export class AutomaticPasteWorkflow {
         this.#state.request,
         [anonymousEvidence("edited-prompt-1", prompt)],
       );
-      const review = await prepareAutomaticPipelineReview(store, intake);
+      const review = await prepareAutomaticPipelineReview(store, intake, this.#sourceRoot);
       const receipt = createReceiptSummary(review);
       const lineCount = countLines(prompt);
       const state = viewFor({

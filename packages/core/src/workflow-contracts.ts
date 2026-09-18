@@ -204,6 +204,12 @@ function compatibilityEvidenceContract(
           failureScope: "failure",
           sourceScope: "named-source",
           description: "The nested cause or causal chain for each failure.",
+        }, {
+          requirementId: "implicated-source",
+          applicability: "when-referenced",
+          failureScope: "failure",
+          sourceScope: "named-source",
+          description: "The source artifact named by each failure.",
         }],
   };
 }

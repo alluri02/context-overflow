@@ -1,39 +1,140 @@
-import { basename } from "node:path";
-import { hashText, type AuthorizedSourceComparison, type IntakeOutput } from "@context-overflow/core";
+import { readdir } from "node:fs/promises";
+import {
+  basename,
+  isAbsolute,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
+import { hashText, type IntakeOutput } from "@context-overflow/core";
+import type { LocalFileScope } from "@context-overflow/intake";
 import type {
   PrimarySourceResolverPort,
   PrimarySourceResolverInput,
 } from "@context-overflow/review";
 
-function referencedPaths(input: PrimarySourceResolverInput): string[] {
-  const values = [...input.frames, ...input.messages].flatMap((text) =>
-    [...text.matchAll(/([A-Za-z0-9_.\\/-]+\.[A-Za-z0-9]+)(?::\d+|\(\d+)/g)]
-      .map((match) => match[1])
-      .filter((value): value is string => value !== undefined));
-  return [...new Set(values)];
+interface DiagnosticReference {
+  readonly path: string;
+  readonly evidenceIds: readonly string[];
+}
+
+const MAX_WORKSPACE_ENTRIES = 50_000;
+
+function primaryReference(input: PrimarySourceResolverInput): DiagnosticReference | null {
+  for (const text of [...input.frames, ...input.messages]) {
+    const path = /([A-Za-z0-9_.:\\/-]+\.[A-Za-z0-9]+)(?::\d+|\(\d+)/.exec(text)?.[1];
+    if (path !== undefined) {
+      return { path, evidenceIds: input.diagnosticEvidenceIds };
+    }
+  }
+  return null;
+}
+
+async function directWorkspaceCandidate(
+  workspace: LocalFileScope,
+  reference: string,
+): Promise<string | null> {
+  const absolute = isAbsolute(reference) ? resolve(reference) : null;
+  const normalized = reference.replaceAll("/", sep);
+  const locator = absolute === null
+    ? normalized.startsWith(`.${sep}`) ? normalized.slice(2) : normalized
+    : relative(workspace.directory, absolute);
+  try {
+    const selected = await workspace.file(locator);
+    return relative(workspace.directory, selected.path);
+  } catch {
+    return null;
+  }
+}
+
+async function basenameWorkspaceCandidates(
+  workspace: LocalFileScope,
+  reference: string,
+  signal: AbortSignal,
+): Promise<{ readonly paths: readonly string[]; readonly exhausted: boolean }> {
+  const target = basename(reference.replaceAll("\\", "/")).toLowerCase();
+  const found: string[] = [];
+  const pending = [workspace.directory];
+  let cursor = 0;
+  let visited = 0;
+  await workspace.check();
+  while (cursor < pending.length && found.length < 2 && visited < MAX_WORKSPACE_ENTRIES) {
+    signal.throwIfAborted();
+    const directory = pending[cursor++]!;
+    const entries = await readdir(directory, { withFileTypes: true });
+    entries.sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      visited += 1;
+      if (entry.isSymbolicLink()) continue;
+      const path = resolve(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (![
+          ".git",
+          ".context-overflow",
+          ".venv",
+          "bin",
+          "build",
+          "dist",
+          "node_modules",
+          "obj",
+          "target",
+        ].includes(entry.name)) {
+          pending.push(path);
+        }
+      } else if (entry.isFile() && entry.name.toLowerCase() === target) {
+        const locator = relative(workspace.directory, path);
+        try {
+          await workspace.file(locator);
+          found.push(locator);
+        } catch {
+          // Ignore entries that fail the pinned workspace identity check.
+        }
+      }
+      if (found.length >= 2 || visited >= MAX_WORKSPACE_ENTRIES) break;
+    }
+  }
+  return {
+    paths: found,
+    exhausted: cursor < pending.length || visited >= MAX_WORKSPACE_ENTRIES,
+  };
 }
 
 export function createConfiguredSourceResolver(
   intake: IntakeOutput,
-  comparisons: readonly AuthorizedSourceComparison[] = [],
+  workspace?: LocalFileScope,
 ): PrimarySourceResolverPort {
+  const basenameCache = new Map<string, Promise<{
+    readonly paths: readonly string[];
+    readonly exhausted: boolean;
+  }>>();
   return {
     id: "configured-source-resolver",
-    version: "configured-source-resolver-v1",
+    version: "configured-source-resolver-v2",
     async resolve(input, signal) {
       signal.throwIfAborted();
-      const references = referencedPaths(input);
-      const candidates = intake.sources.filter(({ artifact }) =>
-        references.some((reference) =>
-          basename(reference.replaceAll("\\", "/")).toLowerCase()
-            === basename(artifact.name.replaceAll("\\", "/")).toLowerCase()));
+      if (workspace === undefined) return null;
+      const reference = primaryReference(input);
+      if (reference === null) return null;
+      const hasDirectory = /[\\/]/.test(reference.path);
+      const direct = hasDirectory
+        ? await directWorkspaceCandidate(workspace, reference.path)
+        : null;
+      let candidates: readonly string[];
+      if (direct !== null) {
+        candidates = [direct];
+      } else {
+        const cacheKey = basename(reference.path.replaceAll("\\", "/")).toLowerCase();
+        let search = basenameCache.get(cacheKey);
+        if (search === undefined) {
+          search = basenameWorkspaceCandidates(workspace, reference.path, signal);
+          basenameCache.set(cacheKey, search);
+        }
+        const result = await search;
+        if (result.exhausted) return null;
+        candidates = result.paths;
+      }
       if (candidates.length !== 1) return null;
-      const artifact = candidates[0]!.artifact;
-      const comparison = comparisons.find(({ captured, current }) =>
-        captured.sourceId === artifact.id || current.sourceId === artifact.id);
-      const revisionStatus = comparison?.status === "equal" ? "compatible"
-        : comparison?.status === "mismatch" ? "incompatible"
-          : comparison === undefined ? "unknown" : "unverifiable";
+      const sourcePath = candidates[0]!;
       const symbol = input.frames.flatMap((frame) => {
         const match = /\bat\s+([A-Za-z_$][\w$]*)\s*\(/.exec(frame);
         return match?.[1] === undefined ? [] : [match[1]];
@@ -41,17 +142,19 @@ export function createConfiguredSourceResolver(
       return {
         failureId: input.failureId,
         candidates: 1,
-        sourcePath: artifact.name,
+        sourcePath,
         symbol,
         range: null,
-        sourceHash: artifact.hash,
-        revisionStatus,
-        readable: true,
-        inspectable: true,
-        resolutionComplete: revisionStatus === "compatible",
-        diagnosticEvidenceIds: input.diagnosticEvidenceIds,
+        exists: true,
+        diagnosticEvidenceIds: [...new Set(reference.evidenceIds)],
         authorizationScopeDigest: hashText(JSON.stringify(
-          intake.sources.map(({ artifact: source }) => ({ id: source.id, hash: source.hash })),
+          {
+            workspace: workspace?.directory ?? null,
+            sources: intake.sources.map(({ artifact: source }) => ({
+              id: source.id,
+              hash: source.hash,
+            })),
+          },
         )),
       };
     },

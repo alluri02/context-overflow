@@ -4,28 +4,38 @@ import { unique } from "./support.js";
 export const evidenceCompletenessFactProvider = Object.freeze({
   id: "evidence_completeness",
   derive(context) {
-    const projection = context.input.optimization.originalAnalysis.projection;
-    const failureSourceIds = new Set(
-      context.failureSet.failures.map(({ failure }) => failure.sourceId),
+    const failureIds = new Set(
+      context.failureSet.failures.map(({ failure }) => failure.failureId),
     );
-    const relevant = projection?.completeness.sources
-      .filter(({ sourceId }) => failureSourceIds.has(sourceId)) ?? [];
     const criticalOmissions: string[] = [];
     const noncriticalOmissions: string[] = [];
     if (context.failureSet.failures.length === 0) {
       criticalOmissions.push("No material diagnostic failure is available.");
     }
-    for (const source of relevant) {
-      if (source.status === "complete") continue;
-      const sourceFailures = context.failureSet.failures
-        .filter(({ failure }) => failure.sourceId === source.sourceId);
-      const hasConcreteFailure = sourceFailures.every(
-        ({ accessibleEvidenceIds }) => accessibleEvidenceIds.length > 0,
-      );
-      const description = source.missingBlocks[0]
-        ?? `Diagnostic completeness is ${source.status} for ${source.sourceId}.`;
-      if (hasConcreteFailure) noncriticalOmissions.push(description);
-      else criticalOmissions.push(description);
+    for (const finding of context.input.optimization.gapFindings) {
+      if (finding.failure !== null && !failureIds.has(finding.failure.failureId)) continue;
+      if (finding.evidenceCoverage !== "absent" && finding.evidenceCoverage !== "partial") {
+        continue;
+      }
+      const description = finding.suggestedNextEvidence[0]
+        ?? finding.requirementId
+        ?? finding.factKind
+        ?? finding.findingId;
+      const resolvedPrimarySource =
+        context.input.envelope.routing.kind === "bug-fix"
+        && finding.requirementId === "implicated-source"
+        && finding.failure !== null
+        && context.sourceResolutions.get(finding.failure.failureId)?.exists === true;
+      if (resolvedPrimarySource) continue;
+      const criticalRequirement = finding.requirementId === "failure-signal"
+        || finding.requirementId === "causal-chain"
+        || (context.input.envelope.routing.kind === "bug-fix"
+          && finding.requirementId === "implicated-source");
+      if (criticalRequirement && finding.evidenceCoverage === "absent") {
+        criticalOmissions.push(description);
+      } else {
+        noncriticalOmissions.push(description);
+      }
     }
     const evidenceIds = context.failureSet.failures
       .flatMap(({ accessibleEvidenceIds }) => accessibleEvidenceIds);

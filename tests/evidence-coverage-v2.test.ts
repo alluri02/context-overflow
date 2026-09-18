@@ -110,12 +110,11 @@ test("built-in profiles reproduce Aniket's exact parameter tables and thresholds
     ["evidence_consistency", 5],
     ["run_relevance", 5],
     ["event_sequence", 7],
-    ["primary_failure_point_resolution", 18],
-    ["dependency_context_coverage", 12],
+    ["primary_failure_point_resolution", 30],
   ]);
   assert.deepEqual(BUG_FIX_PROFILE.thresholds, { sufficient: 85, partial: 65 });
-  assert.equal(EVIDENCE_COVERAGE_V2_PARAMETERS.length, 10);
-  assert.equal(new Set(EVIDENCE_COVERAGE_V2_PARAMETERS.map(({ id }) => id)).size, 10);
+  assert.equal(EVIDENCE_COVERAGE_V2_PARAMETERS.length, 9);
+  assert.equal(new Set(EVIDENCE_COVERAGE_V2_PARAMETERS.map(({ id }) => id)).size, 9);
 });
 
 test("status multipliers and optional N/A normalization remain exact", () => {
@@ -200,70 +199,37 @@ test("gate outcomes and parameter statuses derive from the same facts", () => {
   assert.deepEqual(report.failedGates.map(({ id }) => id), ["concrete-failure-present"]);
 });
 
-test("unknown or unverifiable bug-fix source revision blocks with zero primary points", () => {
-  for (const revisionStatus of ["unknown", "unverifiable"] as const) {
-    const input = structuredClone(assessment("bug-fix"));
-    const source = input.provenance.find((item) => item.kind === "authorized-source-resolution");
-    assert.ok(source && source.kind === "authorized-source-resolution");
-    assert.equal(input.facts.workflow, "bug-fix");
-    if (input.facts.workflow !== "bug-fix") throw new Error("Expected bug-fix facts.");
-    source.revisionStatus = revisionStatus;
-    input.facts.primaryFailurePoint.failures[0]!.status = "absent";
-    input.facts.primaryFailurePoint.failures[0]!.reasonCodes = ["source-resolution-unverified"];
-    const report = decideEvidenceCoverageV2(input);
-    const primary = report.parameters.find(({ id }) => id === "primary_failure_point_resolution");
-    assert.equal(primary?.status, "absent");
-    assert.equal(primary?.earnedPoints, 0);
-    assert.equal(report.coverage, 82);
-    assert.equal(report.verdict, "insufficient");
-    assert.equal(report.action, "block");
-    assert.equal(report.proposedExitCode, 2);
-    assert.ok(report.failedGates.some(({ id }) => id === "source-revision-compatible"));
-  }
+test("missing bug-fix primary source blocks with zero primary points", () => {
+  const input = structuredClone(assessment("bug-fix"));
+  input.provenance = input.provenance.filter(
+    (item) => item.kind !== "authorized-source-resolution",
+  );
+  assert.equal(input.facts.workflow, "bug-fix");
+  if (input.facts.workflow !== "bug-fix") throw new Error("Expected bug-fix facts.");
+  input.facts.primaryFailurePoint.failures[0]!.status = "absent";
+  input.facts.primaryFailurePoint.failures[0]!.evidenceIds = [];
+  input.facts.primaryFailurePoint.failures[0]!.reasonCodes = ["source-resolution-unverified"];
+  input.facts.primaryFailurePoint.derivedEvidenceIds = [];
+  input.facts.primaryFailurePoint.provenanceIds = [];
+  const report = decideEvidenceCoverageV2(input);
+  const primary = report.parameters.find(({ id }) => id === "primary_failure_point_resolution");
+  assert.equal(primary?.status, "absent");
+  assert.equal(primary?.earnedPoints, 0);
+  assert.equal(report.coverage, 70);
+  assert.equal(report.verdict, "insufficient");
+  assert.equal(report.action, "block");
+  assert.equal(report.proposedExitCode, 2);
+  assert.ok(report.failedGates.some(({ id }) => id === "primary-failure-point-derived"));
 });
 
-test("partial and noncritical dependency resolution lowers coverage and caps verdict", () => {
-  for (const availability of ["partial", "noncritical-missing"] as const) {
-    const input = structuredClone(assessment("bug-fix"));
-    const dependency = input.provenance.find(
-      (item) => item.kind === "authorized-dependency-resolution",
-    );
-    assert.ok(dependency && dependency.kind === "authorized-dependency-resolution");
-    assert.equal(input.facts.workflow, "bug-fix");
-    if (input.facts.workflow !== "bug-fix") throw new Error("Expected bug-fix facts.");
-    dependency.availability = availability;
-    dependency.relevantDependencies = ["one", "two"];
-    dependency.resolvedDependencies = ["one"];
-    dependency.missingNoncriticalDependencies =
-      availability === "noncritical-missing" ? ["two"] : [];
-    input.facts.dependencyContext.availability = availability;
-    const report = decideEvidenceCoverageV2(input);
-    const result = report.parameters.find(({ id }) => id === "dependency_context_coverage");
-    assert.equal(result?.status, "partial");
-    assert.equal(result?.earnedPoints, 6);
-    assert.equal(report.coverage, 94);
-    assert.equal(report.verdict, "partial");
-    assert.equal(report.proposedExitCode, 0);
-  }
-  const critical = structuredClone(assessment("bug-fix"));
-  const dependency = critical.provenance.find(
-    (item) => item.kind === "authorized-dependency-resolution",
-  );
-  assert.ok(dependency && dependency.kind === "authorized-dependency-resolution");
-  assert.equal(critical.facts.workflow, "bug-fix");
-  if (critical.facts.workflow !== "bug-fix") throw new Error("Expected bug-fix facts.");
-  dependency.availability = "critical-missing";
-  dependency.relevantDependencies = ["critical dependency"];
-  dependency.resolvedDependencies = [];
-  dependency.missingNoncriticalDependencies = [];
-  dependency.missingCriticalDependencies = ["critical dependency"];
-  critical.facts.dependencyContext.availability = "critical-missing";
-  const blocked = decideEvidenceCoverageV2(critical);
-  assert.equal(blocked.parameters.find(({ id }) =>
-    id === "dependency_context_coverage")?.status, "absent");
-  assert.equal(blocked.verdict, "insufficient");
-  assert.equal(blocked.proposedExitCode, 2);
-  assert.ok(blocked.failedGates.some(({ id }) => id === "critical-dependencies-available"));
+test("partial critical CI evidence caps an otherwise sufficient score at partial", () => {
+  const input = structuredClone(assessment("ci-failure"));
+  input.facts.observedFailure.failures[0]!.status = "partial";
+  const report = decideEvidenceCoverageV2(input);
+  assert.equal(report.coverage, 90);
+  assert.equal(report.verdict, "partial");
+  assert.equal(report.action, "caution");
+  assert.equal(report.proposedExitCode, 0);
 });
 
 test("registry deep-copies and freezes nested parameter and gate policy objects", () => {

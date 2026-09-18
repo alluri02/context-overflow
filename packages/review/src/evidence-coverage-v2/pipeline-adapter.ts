@@ -14,7 +14,6 @@ import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { createEvidenceAccess, type EvidenceAccess } from "./evidence-access.js";
 import { createCombinedFailureSet, type CombinedFailureSet } from "./failure-set.js";
 import type {
-  DependencyResolution,
   EvidenceCoverageV2Ports,
   PrimarySourceResolution,
   RunIdentity,
@@ -51,7 +50,6 @@ export interface PipelineEvidenceCoverageAdapterContext {
   readonly revisionStatus: "compatible" | "incompatible" | "unknown" | "unverifiable";
   readonly sourceResolutions: ReadonlyMap<string, PrimarySourceResolution>;
   readonly sourceProvenanceIdByFailureId: ReadonlyMap<string, string>;
-  readonly dependencyResolution: DependencyResolution | null;
   readonly provenance: readonly EvidenceCoverageV2Provenance[];
   readonly provenanceIdByEvidenceId: ReadonlyMap<string, string>;
   readonly bindingContext: EvidenceCoverageV2BindingContext;
@@ -111,21 +109,12 @@ export async function adaptPipelineEvidenceCoverageInput(
         messages: material.failure.messages,
         frames: material.failure.frames,
         diagnosticEvidenceIds: material.accessibleEvidenceIds,
-        runIdentity,
       }, signal);
       if (resolution !== null) {
         sourceResolutions.set(material.failure.failureId, resolution);
       }
     }
   }
-  const dependencyResolution = input.envelope.routing.kind === "bug-fix"
-    && input.ports?.dependencyResolver !== undefined && sourceResolutions.size > 0
-    ? await input.ports.dependencyResolver.resolve({
-      workflow: "bug-fix",
-      primarySources: [...sourceResolutions.values()],
-    }, signal)
-    : null;
-
   const request: Extract<EvidenceCoverageV2Provenance, { kind: "request-classification" }> = {
     id: "request-classification",
     kind: "request-classification",
@@ -155,7 +144,7 @@ export async function adaptPipelineEvidenceCoverageInput(
         sourceRevision: revision.sourceRevision,
         compatibility: revision.status,
       };
-  const sourceResolutionEntries = [...sourceResolutions.entries()].slice(0, 32);
+  const sourceResolutionEntries = [...sourceResolutions.entries()];
   const sourceProvenanceIdByFailureId = new Map(
     sourceResolutionEntries.map(([failureId], index) => [failureId, `source-resolution-${index}`]),
   );
@@ -169,31 +158,15 @@ export async function adaptPipelineEvidenceCoverageInput(
         sourcePath: resolution.sourcePath,
         symbol: resolution.symbol,
         range: resolution.range,
-        sourceHash: resolution.sourceHash,
         diagnosticEvidenceIds: [...new Set(resolution.diagnosticEvidenceIds)]
           .slice(0, EVIDENCE_COVERAGE_V2_LIMITS.maxCitationsPerParameter),
         candidateCount: resolution.candidates,
-        readable: resolution.readable,
-        inspectable: resolution.inspectable,
-        resolutionComplete: resolution.resolutionComplete,
-        revisionStatus: resolution.revisionStatus,
+        exists: resolution.exists,
       }));
-  const dependencyProvenance: EvidenceCoverageV2Provenance[] =
-    dependencyResolution === null ? [] : [{
-      id: "dependency-resolution",
-      kind: "authorized-dependency-resolution",
-      resolver: input.ports!.dependencyResolver!.id,
-      authorizationScopeDigest: dependencyResolution.authorizationScopeDigest,
-      availability: dependencyResolution.availability,
-      relevantDependencies: [...dependencyResolution.relevantDependencies],
-      resolvedDependencies: [...dependencyResolution.resolvedDependencies],
-      missingNoncriticalDependencies: [...dependencyResolution.missingNoncriticalDependencies],
-      missingCriticalDependencies: [...dependencyResolution.missingCriticalDependencies],
-    }];
   const preferredEvidenceIds = failureSet.failures
     .flatMap(({ accessibleEvidenceIds }) => accessibleEvidenceIds);
   const reserved = 1 + (runRevision === null ? 0 : 1)
-    + sourceProvenance.length + dependencyProvenance.length;
+    + sourceProvenance.length;
   const evidenceProvenance = evidenceAccess.provenanceFor(
     preferredEvidenceIds,
     Math.max(0, EVIDENCE_COVERAGE_V2_LIMITS.maxProvenance - reserved),
@@ -203,7 +176,6 @@ export async function adaptPipelineEvidenceCoverageInput(
     ...evidenceProvenance.provenance,
     ...(runRevision === null ? [] : [runRevision]),
     ...sourceProvenance,
-    ...dependencyProvenance,
   ];
   const provenanceIdByEvidenceId = evidenceProvenance.provenanceIdByEvidenceId;
   return {
@@ -216,7 +188,6 @@ export async function adaptPipelineEvidenceCoverageInput(
     revisionStatus: revision.status,
     sourceResolutions,
     sourceProvenanceIdByFailureId,
-    dependencyResolution,
     provenance,
     provenanceIdByEvidenceId,
     bindingContext: {

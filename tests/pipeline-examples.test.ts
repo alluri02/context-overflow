@@ -246,7 +246,6 @@ function assertCommonPipelineOracles(fixture: PreparedFixture): PipelineAssessme
         "run_relevance",
         "event_sequence",
         "primary_failure_point_resolution",
-        "dependency_context_coverage",
       ],
   );
   assert.equal(body.task.hash, hashText(scenario.task.text));

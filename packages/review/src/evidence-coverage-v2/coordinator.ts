@@ -14,7 +14,6 @@ import {
 import { causalChainFactProvider } from "./providers/causal-chain.js";
 import { evidenceCompletenessFactProvider } from "./providers/completeness.js";
 import { evidenceConsistencyFactProvider } from "./providers/consistency.js";
-import { dependencyContextFactProvider } from "./providers/dependency-context.js";
 import { eventSequenceFactProvider } from "./providers/event-sequence.js";
 import { failureLocusFactProvider } from "./providers/failure-locus.js";
 import { observedFailureFactProvider } from "./providers/observed-failure.js";
@@ -32,7 +31,6 @@ const PROVIDERS: readonly EvidenceCoverageFactProvider[] = Object.freeze([
   runRelevanceFactProvider,
   eventSequenceFactProvider,
   primaryFailurePointFactProvider,
-  dependencyContextFactProvider,
 ]);
 
 export function createEvidenceCoverageFactProviderRegistry():
@@ -86,8 +84,6 @@ export async function calculatePipelineEvidenceCoverageV2(
     ...shared,
     primaryFailurePoint:
       providerRegistry.provider("primary_failure_point_resolution").derive(context),
-    dependencyContext:
-      providerRegistry.provider("dependency_context_coverage").derive(context),
   };
   return evaluateEvidenceCoverageV2({
     value: {

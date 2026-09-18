@@ -276,10 +276,11 @@ alone does not count.
 exact UTF-8 bytes. Ranges/hashes/lengths describe exact original content; follow
 `nextOffset` for scalar-safe pagination.
 
-Bug-fix source and dependency credit is supplied by application-boundary
-resolvers over owner-configured sources. A filename mention or global source
-match is not treated as source resolution. Unknown, unreadable, ambiguous, or
-revision-unverified results remain absent and block code-changing delivery.
+Bug-fix primary-source credit is supplied by an application-boundary resolver
+over the explicitly authorized workspace. A filename mention or global source
+match is not treated as source resolution: every material failure must resolve
+to exactly one existing source or configuration artifact. Ambiguous or missing
+results remain absent and block code-changing delivery.
 
 ## Explicit fresh Copilot handoff
 

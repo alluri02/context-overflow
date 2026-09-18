@@ -119,10 +119,6 @@ function providerPolicyVersions(ports: EvidenceCoverageV2Ports | undefined) {
       id: ports.primarySourceResolver.id,
       version: ports.primarySourceResolver.version,
     }]),
-    ...(ports?.dependencyResolver === undefined ? [] : [{
-      id: ports.dependencyResolver.id,
-      version: ports.dependencyResolver.version,
-    }]),
     ...(ports?.retrievalCapability === undefined ? [] : [{
       id: ports.retrievalCapability.id,
       version: ports.retrievalCapability.version,

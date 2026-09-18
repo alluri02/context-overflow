@@ -17,7 +17,7 @@ test("case-file v3 carries v2 authority and Rohit facts without a public v1 scor
   assert.equal(file.schemaVersion, 3);
   if (file.schemaVersion !== 3) throw new Error("Expected case-file v3.");
 
-  assert.equal(file.evidenceCoverage.coverage, 92.5);
+  assert.equal(file.evidenceCoverage.coverage, 95);
   assert.equal(file.gate.reportDigest, file.evidenceCoverage.reportDigest);
   assert.ok("schemaVersion" in file.binding && file.binding.schemaVersion === 3);
   if (!("schemaVersion" in file.binding) || file.binding.schemaVersion !== 3) {
@@ -32,6 +32,6 @@ test("case-file v3 carries v2 authority and Rohit facts without a public v1 scor
 
   assert.equal(verifyCaseFile(file).file.bodyDigest, file.bodyDigest);
   const replay = caseFileReplayPrompt(file);
-  assert.match(replay, /Evidence Coverage v2: 92\.5% \(sufficient\)/);
+  assert.match(replay, /Evidence Coverage v2: 95% \(sufficient\)/);
   assert.doesNotMatch(replay, /Legacy v1 compatibility score/);
 });

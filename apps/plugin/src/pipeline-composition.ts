@@ -17,7 +17,7 @@ import type {
   EvidenceCoverageV2Ports,
   ValidatedReview,
 } from "@context-overflow/review";
-import { createConfiguredDependencyResolver } from "./evidence-coverage/dependency-resolver.js";
+import type { LocalFileScope } from "@context-overflow/intake";
 import { createConfiguredSourceResolver } from "./evidence-coverage/configured-source-resolver.js";
 import { pluginRunIdentityProviders } from "./evidence-coverage/run-identity.js";
 import type { EvidenceRetrievalCapability } from "@context-overflow/review";
@@ -51,17 +51,14 @@ export interface PluginPipelinePreparationInput {
 
 export function createPluginEvidenceCoveragePorts(
   intake: IntakeOutput,
-  options: Pick<PluginPipelinePreparationOptions, "authorizedSourceComparisons"> & {
+  options: {
     readonly retrievalCapability?: EvidenceRetrievalCapability;
+    readonly sourceScope?: LocalFileScope;
   } = {},
 ): EvidenceCoverageV2Ports {
   return {
     runIdentityProviders: pluginRunIdentityProviders,
-    primarySourceResolver: createConfiguredSourceResolver(
-      intake,
-      options.authorizedSourceComparisons,
-    ),
-    dependencyResolver: createConfiguredDependencyResolver(intake),
+    primarySourceResolver: createConfiguredSourceResolver(intake, options.sourceScope),
     ...(options.retrievalCapability === undefined
       ? {}
       : { retrievalCapability: options.retrievalCapability }),
@@ -76,7 +73,7 @@ export async function preparePipelineReview(
     options: {
       ...input.options,
       evidenceCoverage: input.options.evidenceCoverage
-        ?? createPluginEvidenceCoveragePorts(input.intake, input.options),
+        ?? createPluginEvidenceCoveragePorts(input.intake),
     },
   });
 }

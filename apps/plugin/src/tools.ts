@@ -167,8 +167,8 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
         evidenceCoverage: createPluginEvidenceCoveragePorts(
           review.preparation.root.intake,
           {
-            authorizedSourceComparisons: comparisons,
             retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+            sourceScope: config.sources,
           },
         ),
         signal,
@@ -224,8 +224,8 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             projectionFactory: configuredProjectionFactory,
             authorizedSourceComparisons: equalSourceComparisons(intake),
             evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
-              authorizedSourceComparisons: equalSourceComparisons(intake),
               retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+              sourceScope: config.sources,
             }),
           },
           signal,
@@ -278,8 +278,8 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             projectionFactory: configuredProjectionFactory,
             authorizedSourceComparisons: equalSourceComparisons(intake),
             evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
-              authorizedSourceComparisons: equalSourceComparisons(intake),
               retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+              sourceScope: config.sources,
             }),
           },
           signal,
@@ -303,6 +303,7 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             return addEvidenceReview(store, anchor, binding, evidence, {
               evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
                 retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+                sourceScope: config.sources,
               }),
             });
           },
@@ -372,13 +373,8 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             evidenceCoverage: createPluginEvidenceCoveragePorts(
               current.preparation.root.intake,
               {
-                ...(current.pipeline?.body.originalAnalysis.authorizedSourceComparisons === undefined
-                  ? {}
-                  : {
-                  authorizedSourceComparisons:
-                    current.pipeline.body.originalAnalysis.authorizedSourceComparisons,
-                  }),
                 retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+                sourceScope: config.sources,
               },
             ),
           },
@@ -397,13 +393,8 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             evidenceCoverage: createPluginEvidenceCoveragePorts(
               current.preparation.root.intake,
               {
-                ...(current.pipeline?.body.originalAnalysis.authorizedSourceComparisons === undefined
-                  ? {}
-                  : {
-                  authorizedSourceComparisons:
-                    current.pipeline.body.originalAnalysis.authorizedSourceComparisons,
-                  }),
                 retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+                sourceScope: config.sources,
               },
             ),
           },

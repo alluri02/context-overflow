@@ -8,7 +8,6 @@ const LOCUS_CATEGORIES = [
   "failing-test",
   "command",
 ] as const;
-const SOURCE_LOCATOR = /(?:[A-Za-z0-9_.-]+\.[A-Za-z0-9]+[:(]\d+)|\bat\s+\S+/;
 
 export const failureLocusFactProvider = Object.freeze({
   id: "failure_locus",
@@ -19,25 +18,33 @@ export const failureLocusFactProvider = Object.freeze({
     );
     const failures = context.failureSet.failures.map((material) => {
       const direct = accessibleEvidence(context, material.failure, LOCUS_CATEGORIES);
-      const sameSource = context.evidenceAccess.records.flatMap(({ occurrence, status }) =>
+      const nestedLocators = context.evidenceAccess.records.flatMap(({ occurrence, status }) =>
         occurrence.sourceId === material.failure.sourceId
           && (status === "visible" || status === "verified-retrievable")
           && LOCUS_CATEGORIES.includes(occurrence.category as typeof LOCUS_CATEGORIES[number])
+          && material.failure.citations.some(({ artifactId, range }) =>
+            artifactId === occurrence.sourceId
+            && occurrence.range.utf16.start >= range.utf16.start
+            && occurrence.range.utf16.end <= range.utf16.end)
           ? [occurrence.evidenceId] : []);
-      const evidenceIds = unique([...direct, ...sameSource]);
-      const located = material.failure.frames.length > 0
-        || material.failure.messages.some((message) => SOURCE_LOCATOR.test(message))
-        || evidenceIds.length > 0
-        || material.diagnosticSource.command !== null;
+      const commandEvidenceIds = context.evidenceAccess.records.flatMap(({ occurrence, status }) =>
+          occurrence.sourceId === material.failure.sourceId
+            && occurrence.category === "command"
+            && (status === "visible" || status === "verified-retrievable")
+            ? [occurrence.evidenceId] : []);
+      const evidenceIds = unique([...direct, ...nestedLocators, ...commandEvidenceIds]);
+      const status = direct.length > 0 || nestedLocators.length > 0
+        ? "satisfied" : commandEvidenceIds.length > 0 ? "partial" : "absent";
       return record(
         material,
-        located ? "satisfied" : "absent",
+        status,
         evidenceIds,
-        located ? ["bounded-failure-locus"] : ["failure-locus-unavailable"],
+        status === "satisfied"
+          ? ["bounded-failure-locus"]
+          : status === "partial" ? ["source-command-locus"] : ["failure-locus-unavailable"],
       );
     });
     const locations = unique([
-      ...context.failureSet.failures.flatMap(({ failure }) => failure.frames),
       ...failures.flatMap(({ evidenceIds }) =>
         evidenceIds.flatMap((id) => {
           const content = evidenceContent.get(id);

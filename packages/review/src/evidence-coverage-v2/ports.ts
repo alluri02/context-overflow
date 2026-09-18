@@ -1,6 +1,4 @@
 import type {
-  EvidenceCoverageV2DependencyAvailability,
-  EvidenceCoverageV2SourceRevisionStatus,
   SourceRange,
 } from "@context-overflow/core";
 
@@ -37,11 +35,7 @@ export interface PrimarySourceResolution {
   readonly sourcePath: string;
   readonly symbol: string | null;
   readonly range: SourceRange | null;
-  readonly sourceHash: string;
-  readonly revisionStatus: EvidenceCoverageV2SourceRevisionStatus;
-  readonly readable: boolean;
-  readonly inspectable: boolean;
-  readonly resolutionComplete: boolean;
+  readonly exists: true;
   readonly diagnosticEvidenceIds: readonly string[];
   readonly authorizationScopeDigest: string;
 }
@@ -52,7 +46,6 @@ export interface PrimarySourceResolverInput {
   readonly messages: readonly string[];
   readonly frames: readonly string[];
   readonly diagnosticEvidenceIds: readonly string[];
-  readonly runIdentity: RunIdentity | null;
 }
 
 export interface PrimarySourceResolverPort {
@@ -62,29 +55,6 @@ export interface PrimarySourceResolverPort {
     input: PrimarySourceResolverInput,
     signal: AbortSignal,
   ): Promise<PrimarySourceResolution | null>;
-}
-
-export interface DependencyResolution {
-  readonly availability: EvidenceCoverageV2DependencyAvailability;
-  readonly relevantDependencies: readonly string[];
-  readonly resolvedDependencies: readonly string[];
-  readonly missingNoncriticalDependencies: readonly string[];
-  readonly missingCriticalDependencies: readonly string[];
-  readonly authorizationScopeDigest: string;
-}
-
-export interface DependencyResolverInput {
-  readonly workflow: "bug-fix";
-  readonly primarySources: readonly PrimarySourceResolution[];
-}
-
-export interface DependencyResolverPort {
-  readonly id: string;
-  readonly version: string;
-  resolve(
-    input: DependencyResolverInput,
-    signal: AbortSignal,
-  ): Promise<DependencyResolution | null>;
 }
 
 export interface EvidenceRetrievalCapabilityInput {
@@ -105,6 +75,5 @@ export interface EvidenceRetrievalCapability {
 export interface EvidenceCoverageV2Ports {
   readonly runIdentityProviders?: readonly RunIdentityProvider[];
   readonly primarySourceResolver?: PrimarySourceResolverPort;
-  readonly dependencyResolver?: DependencyResolverPort;
   readonly retrievalCapability?: EvidenceRetrievalCapability;
 }

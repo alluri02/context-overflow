@@ -8,9 +8,9 @@ import type { EvidenceCoverageV2ParameterStrategy } from "./types.js";
 export const primaryFailurePointResolutionParameter = Object.freeze({
   id: "primary_failure_point_resolution",
   label: "Primary failure-point resolution",
-  definition: "A primary failure point can be derived from supplied diagnostics and resolves uniquely to readable source or configuration at the relevant revision.",
+  definition: "A primary failure point can be derived from supplied diagnostics and resolves uniquely to an existing source or configuration artifact in the authorized repository.",
   profiles: {
-    "bug-fix": { weight: 18, applicability: "required" },
+    "bug-fix": { weight: 30, applicability: "required" },
   },
   evaluate: ({ assessment }) => {
     if (assessment.facts.workflow !== "bug-fix") {
@@ -22,19 +22,16 @@ export const primaryFailurePointResolutionParameter = Object.freeze({
       id: "primary_failure_point_resolution",
       status,
       provenanceIds: fact.provenanceIds,
-      requiredSupport: [
-        ["visible-evidence", "verified-retrieval"],
-        ["authorized-source-resolution"],
-      ],
+      requiredSupport: [["authorized-source-resolution"]],
       finding: status === "satisfied"
-        ? "Every material failure resolves uniquely to readable, inspectable source at the relevant revision."
+        ? "Every material failure resolves uniquely to an existing source or configuration artifact in the authorized repository."
         : status === "partial"
-          ? "The primary failure point resolves uniquely, but part of the bounded source resolution is incomplete."
+          ? "Only part of the material failure set resolves to a unique existing source or configuration artifact."
           : status === "conflicting"
-            ? "The derived failure point or its source revision conflicts with verified facts."
-            : "The primary failure point is absent, ambiguous, unresolved, unreadable, uninspectable, or revision-unverified.",
+            ? "The derived primary failure points resolve to incompatible source artifacts."
+            : "The primary failure point is absent, ambiguous, or unresolved in the authorized repository.",
       nextAction: status === "satisfied" ? null
-        : "Resolve the diagnostic change point uniquely within authorized scope and verify readable source at the failing revision.",
+        : "Resolve every diagnostic change point uniquely to an existing source or configuration artifact in the authorized repository.",
     });
   },
   score: scoreEvidenceCoverageParameter,

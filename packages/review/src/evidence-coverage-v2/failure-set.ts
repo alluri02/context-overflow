@@ -24,7 +24,7 @@ export function createCombinedFailureSet(
   evidenceAccess: EvidenceAccess,
 ): CombinedFailureSet {
   const diagnosticSources = optimization.originalAnalysis.projection?.diagnostics.sources ?? [];
-  const failures = diagnosticSources.flatMap((diagnosticSource) =>
+  const parsedFailures = diagnosticSources.flatMap((diagnosticSource) =>
     diagnosticSource.failures.map((failure): MaterialFailure => ({
       failure,
       diagnosticSource,
@@ -33,11 +33,38 @@ export function createCombinedFailureSet(
         return access === "visible" || access === "verified-retrievable";
       }),
     })));
+  const uniqueFailures = new Map<string, MaterialFailure>();
+  for (const material of parsedFailures) {
+    const signature = JSON.stringify({
+      sourceId: material.failure.sourceId,
+      messages: material.failure.messages,
+      exceptionTypes: material.failure.exceptionTypes,
+      assertions: material.failure.assertions,
+      frames: material.failure.frames,
+      nestedCauses: material.failure.nestedCauses,
+    });
+    if (!uniqueFailures.has(signature)) uniqueFailures.set(signature, material);
+  }
+  const failures = [...uniqueFailures.values()];
+  const excludedFailureCount = diagnosticSources.reduce((total, source) => {
+    if (!source.reportedFailureCount.known
+      || source.reportedFailureCount.unit !== "failures"
+      || source.reportedFailureCount.value === null) {
+      return total;
+    }
+    return total + Math.max(0, source.reportedFailureCount.value - source.parsedFailureCount);
+  }, 0);
   return {
     failures,
-    totalFailureCount: failures.length,
+    totalFailureCount: failures.length + excludedFailureCount,
     includedFailureCount: failures.length,
-    excludedFailureCount: 0,
-    reasonCodes: failures.length === 0 ? ["no-material-failures"] : ["all-material-failures"],
+    excludedFailureCount,
+    reasonCodes: failures.length === 0
+      ? ["no-material-failures"]
+      : excludedFailureCount > 0
+        ? ["reported-failures-not-fully-parsed"]
+        : parsedFailures.length > failures.length
+          ? ["all-distinct-material-failures"]
+          : ["all-material-failures"],
   };
 }
