@@ -21,7 +21,7 @@ function rawRetrieve(args: string[], cwd: string) {
   return result.stdout;
 }
 
-test("prep reuses ordered file/stdin/paste intake and exposes sufficiency without changing the payload", async (context) => {
+test("prep reuses ordered file/stdin/paste intake and exposes Evidence Coverage without changing the payload", async (context) => {
   const directory = await temporaryDirectory(context);
   const file = join(directory, "synthetic path with spaces.log");
   const content = "ERROR synthetic repeat\n".repeat(80);
@@ -37,8 +37,11 @@ test("prep reuses ordered file/stdin/paste intake and exposes sufficiency withou
   const decoded = JSON.parse(diagnostic.stdout);
   assert.equal(decoded.kind, "local-preparation-diagnostic");
   assert.equal(decoded.integrity, "validated");
-  assert.equal(typeof decoded.sufficiency.percent, "number");
-  assert.ok(Array.isArray(decoded.sufficiency.requirements));
+  assert.equal(decoded.schemaVersion, 2);
+  assert.ok(decoded.evidenceCoverage.coverage === null
+    || typeof decoded.evidenceCoverage.coverage === "number");
+  assert.ok(Array.isArray(decoded.evidenceCoverage.parameters));
+  assert.equal("sufficiency" in decoded, false);
   assert.equal(decoded.diagnostics.method, "diagnostic-facts-v1");
   assert.equal(typeof decoded.diagnostics.parsedFailureCount, "number");
   assert.equal(decoded.completeness.method, "cq03-completeness-v1");
@@ -57,7 +60,7 @@ test("prep reuses ordered file/stdin/paste intake and exposes sufficiency withou
   const payload = runCli(["prep", ...args], directory, input);
   assert.equal(payload.status, 0, payload.stderr);
   const payloadLines = payload.stdout.split("\n");
-  assert.match(payloadLines.shift() ?? "", /^Evidence Coverage v2: \d+(?:\.\d+)?% \((?:invalid|insufficient|partial|sufficient)\); integrity (?:validated|failed); signals CQ-01=/);
+  assert.match(payloadLines.shift() ?? "", /^Evidence Coverage v2: (?:not scored|\d+(?:\.\d+)?%) \((?:invalid|insufficient|partial|sufficient)\); validated preparation; signals CQ-01=/);
   const preparedPayload = payloadLines.join("\n");
   assert.equal(preparedPayload, document.context.preparedText);
   assert.equal(payload.stderr, "");

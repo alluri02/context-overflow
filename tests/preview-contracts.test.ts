@@ -12,6 +12,8 @@ test("browser transport contracts accept the shared two-phase decision revision 
   const prepared = await prepareContext(intakeOf([{ id: "x", content: "ERROR synthetic\n".repeat(50) }], "diagnose"), store);
   const initial = await startReview(store, prepared.caseHandle);
   const summary = createReceiptSummary(initial);
+  assert.equal(summary.schemaVersion, 1);
+  if (summary.schemaVersion !== 1) throw new Error("Expected legacy receipt.");
   assert.deepEqual(parseSummary(JSON.parse(JSON.stringify(summary))), summary);
   assert.throws(() => parseSummary({ ...summary, gate: undefined }), /incomplete or inconsistent/);
   assert.throws(() => parseSummary({ ...summary, gate: { ...summary.gate, decision: "proceed" } }), /incomplete or inconsistent/);

@@ -56,8 +56,9 @@ test("write gate blocks unavailable and insufficient evidence, cautions on parti
   const current = await readWriteGate(fixture.configPath);
   assert.equal(current.status, "ready");
   assert.equal(isMissingReviewGate(current), false);
-  const coverage = receipt.pipeline?.evidenceCoverageV2;
-  assert.ok(coverage && coverage.status === "available");
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
+  const coverage = receipt.evidenceCoverage;
   assert.equal(current.status === "ready" && current.percent, coverage.coverage);
   assert.equal(enforceWriteGate(current).decision,
     coverage.verdict === "invalid" || coverage.verdict === "insufficient" ? "deny"
@@ -65,7 +66,7 @@ test("write gate blocks unavailable and insufficient evidence, cautions on parti
   assert.equal(enforceWriteGate({
     status: "ready",
     verdict: "partial",
-    decision: "gather-more-evidence",
+    decision: "proceed",
     percent: 76,
     reviewStatus: "pending",
     readiness: "ready",

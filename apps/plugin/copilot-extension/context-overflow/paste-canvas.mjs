@@ -34,7 +34,7 @@ function canvasBinding(value) {
         || !CANVAS_UUID.test(value.generation) || !Number.isSafeInteger(value.revision) || value.revision < 1
         || !canvasHash(value.packageDigest) || !canvasHash(value.payloadDigest)
         || !canvasRecord(value.anchorPreparation) || !canvasRecord(value.casePreparation)
-        || !canvasRecord(value.pipeline) || value.schemaVersion !== 2) return false;
+        || !canvasRecord(value.pipeline) || value.schemaVersion !== 3) return false;
     const epoch = (item) => Number.isSafeInteger(item.revision) && item.revision >= 0
         && (item.revision === 0 ? item.digest === null : canvasHash(item.digest));
     const pipeline = value.pipeline;
@@ -56,13 +56,19 @@ function canvasBinding(value) {
         && canvasRecord(pipeline.policy)
         && canvasText(pipeline.policy.classifierVersion)
         && canvasText(pipeline.policy.analysisVersion)
-        && canvasText(pipeline.policy.reductionPolicyVersion);
+        && canvasText(pipeline.policy.reductionPolicyVersion)
+        && canvasRecord(pipeline.evidenceCoverage)
+        && canvasHandle(pipeline.evidenceCoverage.handle)
+        && canvasHash(pipeline.evidenceCoverage.digest)
+        && pipeline.evidenceCoverage.schemaVersion === 2
+        && canvasHash(pipeline.evidenceCoverage.deliveryDigest);
 }
 
 function canvasPipelineSummary(summary) {
     if (!canvasRecord(summary) || !canvasRecord(summary.assessment)
         || !canvasRecord(summary.projection) || !canvasRecord(summary.classification)
-        || !canvasRecord(summary.policy) || !canvasRecord(summary.legacySufficiency)
+        || summary.schemaVersion !== 2 || !canvasRecord(summary.policy)
+        || !canvasRecord(summary.delivery)
         || !canvasRecord(summary.verification) || !canvasRecord(summary.cq)) return false;
     const assessment = summary.assessment;
     const projection = summary.projection;
@@ -80,9 +86,9 @@ function canvasPipelineSummary(summary) {
         && classification.classifierVersion === "binary-workflow-rules-v2"
         && Number.isFinite(classification.confidence) && classification.confidence >= 0 && classification.confidence <= 1
         && typeof classification.ambiguous === "boolean" && canvasText(classification.reason)
-        && summary.legacySufficiency.source === "legacy-sufficiency-v1"
-        && Number.isSafeInteger(summary.legacySufficiency.percent)
-        && ["insufficient", "partial", "sufficient"].includes(summary.legacySufficiency.verdict)
+        && canvasHash(summary.delivery.digest)
+        && ["sendable", "blocked"].includes(summary.delivery.status)
+        && (summary.delivery.textHash === null || canvasHash(summary.delivery.textHash))
         && verification.source === "verification-placeholder-v1"
         && verification.implementation === "passthrough-v1"
         && verification.status === "not-implemented"
@@ -117,8 +123,10 @@ export function validateAutomaticPasteState(value) {
     if (!Array.isArray(value.summary.signals)) fail("the summary signals array is missing.");
     if (!["awaiting-decision", "active", "completed", "cancelled"].includes(value.stage)
         || !canvasText(value.summary.statement)
-        || !Number.isSafeInteger(value.summary.percent) || value.summary.percent < 0 || value.summary.percent > 100
-        || !["insufficient", "partial", "sufficient"].includes(value.summary.verdict)
+        || (value.summary.percent !== null
+          && (!Number.isFinite(value.summary.percent) || value.summary.percent < 0 || value.summary.percent > 100))
+        || (value.summary.percent === null && value.summary.verdict !== "invalid")
+        || !["invalid", "insufficient", "partial", "sufficient"].includes(value.summary.verdict)
         || !["proceed", "gather-more-evidence"].includes(value.summary.decision)
         || !["unvalidated", "ready", "needs-evidence", "blocked"].includes(value.summary.readiness)
         || !Number.isSafeInteger(value.summary.originalTokens) || value.summary.originalTokens < 0
@@ -155,6 +163,8 @@ export function validateAutomaticPasteState(value) {
     const bindingPipeline = value.binding.pipeline;
     if (statePipeline.assessmentVersion !== 1 || statePipeline.projectionVersion !== 1
         || !canvasHash(statePipeline.assessmentDigest) || !canvasHash(statePipeline.projectionDigest)
+        || !canvasHash(statePipeline.deliveryDigest)
+        || (statePipeline.deliveryTextHash !== null && !canvasHash(statePipeline.deliveryTextHash))
         || !["automatic-conversation", "configured-handoff", "manual"].includes(statePipeline.projectionKind)
         || (statePipeline.taskHash !== null && !canvasHash(statePipeline.taskHash))
         || (statePipeline.classification !== "ci_failure" && statePipeline.classification !== "bug_fix")
@@ -166,8 +176,8 @@ export function validateAutomaticPasteState(value) {
         || summaryPipeline.assessment.digest !== statePipeline.assessmentDigest
         || summaryPipeline.projection.digest !== statePipeline.projectionDigest
         || summaryPipeline.projection.kind !== statePipeline.projectionKind
-        || summaryPipeline.legacySufficiency.percent !== value.summary.percent
-        || summaryPipeline.legacySufficiency.verdict !== value.summary.verdict
+        || summaryPipeline.delivery.digest !== statePipeline.deliveryDigest
+        || summaryPipeline.delivery.textHash !== statePipeline.deliveryTextHash
         || summaryPipeline.classification.label !== statePipeline.classification
         || summaryPipeline.classification.routing !== statePipeline.routing
         || summaryPipeline.classification.classifierVersion !== statePipeline.classifierVersion
@@ -177,7 +187,8 @@ export function validateAutomaticPasteState(value) {
         || bindingPipeline.classification.label !== statePipeline.classification
         || bindingPipeline.classification.routing !== statePipeline.routing
         || bindingPipeline.classification.classifierVersion !== statePipeline.classifierVersion
-        || bindingPipeline.policy.reductionPolicyVersion !== statePipeline.policyVersion) {
+        || bindingPipeline.policy.reductionPolicyVersion !== statePipeline.policyVersion
+        || bindingPipeline.evidenceCoverage.deliveryDigest !== statePipeline.deliveryDigest) {
         fail("the displayed projection is not bound to the binary classification envelope and current review identity.");
     }
     return value;
@@ -336,7 +347,7 @@ textarea {
   <p class="muted">The large paste was intercepted before it entered model context.</p>
   <section class="card" aria-live="polite">
     <div class="score-row">
-      <div><div class="muted">Evidence sufficiency</div><div id="score" class="score">--%</div><small id="score-source" class="muted"></small></div>
+      <div><div class="muted">Evidence Coverage v2</div><div id="score" class="score">--%</div><small id="score-source" class="muted"></small></div>
       <span id="verdict" class="badge">Loading</span>
     </div>
     <p id="statement"></p>
@@ -359,9 +370,9 @@ textarea {
     <ul id="gaps"></ul>
     <h2>Suggested next steps</h2>
     <ol id="suggestions" class="suggestions"></ol>
-    <h2>Suggested reduced prompt</h2>
-    <p class="muted prompt-help">Edit the prompt, then rescore or continue. Type <code>@</code> to add a file or terminal capture.</p>
-    <textarea id="suggested-prompt" class="prompt-preview" aria-label="Suggested reduced prompt" spellcheck="false" maxlength="8388608"></textarea>
+    <h2>Bound delivery preview</h2>
+    <p class="muted prompt-help">Edits are not sent directly. Rescore to bind a changed prompt before continuing. Type <code>@</code> to add evidence.</p>
+    <textarea id="suggested-prompt" class="prompt-preview" aria-label="Bound delivery preview" spellcheck="false" maxlength="8388608"></textarea>
     <div class="prompt-tools">
       <button id="mention-toggle" type="button">@ Add evidence</button>
       <span class="muted">Choose a local file or paste terminal output.</span>
@@ -382,9 +393,9 @@ textarea {
     <h2>What would you like to do?</h2>
     <p class="muted">Choose one option. Rescoring uses the edited prompt and opens a fresh evidence review.</p>
     <div class="actions">
-      <button id="go-ahead" class="primary" type="button">Go ahead with edited prompt</button>
-      <button id="rescore" class="primary" type="button">Use edited prompt and rescore</button>
-      <button id="go-original" class="original-option" type="button">Go ahead with original prompt</button>
+      <button id="go-ahead" class="primary" type="button">Go ahead with bound prompt</button>
+      <button id="rescore" class="primary" type="button">Rescore edited prompt</button>
+      <button id="go-original" class="original-option" type="button">Use last scored delivery</button>
     </div>
     <p id="notice" class="notice muted"></p>
   </section>
@@ -479,7 +490,9 @@ function render(state) {
   displayedState = validated;
   state = validated;
   const summary = state.summary;
-  byId("score").textContent = summary ? summary.percent + "%" : "--%";
+  byId("score").textContent = summary
+    ? summary.percent === null ? "Not scored" : summary.percent + "%"
+    : "--%";
   byId("score").className = "score " + (summary?.verdict || "");
   byId("score-source").textContent = summary ? "Evidence score" : "";
   byId("verdict").textContent = summary ? summary.verdict + " · " + humanDecision(summary.decision) : state.stage;
@@ -596,10 +609,10 @@ async function continueReview(path, prompt, message) {
   catch (error) { byId("notice").textContent = error.message; await refresh(); }
 }
 byId("go-original").addEventListener("click", async () => {
-  await continueReview("/api/original", undefined, "Sending the original prompt…");
+  await continueReview("/api/original", undefined, "Sending the sidecar-bound delivery…");
 });
 byId("go-ahead").addEventListener("click", async () => {
-  await continueReview("/api/continue", stripHostContext(byId("suggested-prompt").value), "Sending the edited reduced prompt…");
+  await continueReview("/api/continue", stripHostContext(byId("suggested-prompt").value), "Sending the sidecar-bound delivery…");
 });
 byId("suggested-prompt").addEventListener("input", () => {
   if (captureMentionRange()) showMentionMenu();

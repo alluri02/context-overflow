@@ -1,4 +1,4 @@
-import { inspectReceipt, readStoredReview } from "@context-overflow/review";
+import { inspectReceipt, loadReview, readStoredReview } from "@context-overflow/review";
 import { loadConfig } from "./config.js";
 import { publicError } from "./errors.js";
 import { openConfiguredStore } from "./store.js";
@@ -151,7 +151,7 @@ export type WriteGateStatus =
     status: "ready";
     verdict: "sufficient" | "partial" | "insufficient" | "invalid";
     decision: "proceed" | "gather-more-evidence";
-    percent: number;
+    percent: number | null;
     reviewStatus: "pending" | "approved" | "rejected";
     readiness: "unvalidated" | "ready" | "needs-evidence" | "blocked";
     integrity: "validated" | "failed" | "unverified";
@@ -170,25 +170,34 @@ export async function readWriteGate(configPath = process.env.CONTEXT_OVERFLOW_CO
     if (stored === null || stored.state.status === "invalidated") {
       return { status: "unavailable", code: "missing-review" };
     }
+    const review = await loadReview(store, stored.state.anchorCaseHandle);
+    if (review.pipeline !== undefined) {
+      const sidecar = review.evidenceCoverage;
+      if (review.state.schemaVersion !== 3 || sidecar === undefined) {
+        return { status: "unavailable", code: "reprepare-required" };
+      }
+      return {
+        status: "ready",
+        verdict: sidecar.body.result.verdict,
+        decision: sidecar.body.gate.decision,
+        percent: sidecar.body.result.coverage,
+        reviewStatus: review.state.status === "invalidated" ? "pending" : review.state.status,
+        readiness: review.preparation.document.context.readiness.status,
+        integrity: review.preparation.integrity,
+      };
+    }
     const receipt = await inspectReceipt(store, stored.state.anchorCaseHandle);
-    const coverage = receipt.pipeline?.evidenceCoverageV2;
-    const pipelineCoverage = coverage?.status === "available" ? coverage : null;
+    if (receipt.schemaVersion !== 1) {
+      return { status: "unavailable", code: "reprepare-required" };
+    }
     return {
       status: "ready",
-      verdict: pipelineCoverage?.verdict
-        ?? (receipt.pipeline === undefined ? receipt.gate.sufficiency.verdict : "invalid"),
-      decision: pipelineCoverage === null
-        ? receipt.pipeline === undefined ? receipt.gate.decision : "gather-more-evidence"
-        : pipelineCoverage.verdict === "sufficient" || pipelineCoverage.verdict === "partial"
-          ? "proceed" : "gather-more-evidence",
-      percent: pipelineCoverage?.coverage
-        ?? (receipt.pipeline === undefined ? receipt.gate.sufficiency.percent : 0),
+      verdict: receipt.gate.sufficiency.verdict,
+      decision: receipt.gate.decision,
+      percent: receipt.gate.sufficiency.percent,
       reviewStatus: receipt.status,
       readiness: receipt.readiness.status,
-      integrity: receipt.pipeline === undefined ? "validated"
-        : receipt.pipeline.verification.source === "evidence-integrity-v1"
-          ? receipt.pipeline.verification.decision === "passed" ? "validated" : "failed"
-          : "unverified",
+      integrity: "validated",
     };
   } catch (error) {
     const code = publicError(error).code;

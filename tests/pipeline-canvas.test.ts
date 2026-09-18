@@ -10,7 +10,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
   const assessmentHandle = `blob:sha256:${"b".repeat(64)}`;
   const generation = "11111111-1111-4111-8111-111111111111";
   const binding = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     anchorCaseHandle: assessmentHandle,
     caseHandle: `blob:sha256:${"c".repeat(64)}`,
     generation,
@@ -34,6 +34,12 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
         analysisVersion: "analysis-v1",
         reductionPolicyVersion: "v1",
       },
+      evidenceCoverage: {
+        handle: assessmentHandle,
+        digest,
+        schemaVersion: 2,
+        deliveryDigest: digest,
+      },
     },
   };
   const evaluations = [
@@ -47,6 +53,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
     ["legacy-conflict", "conflict", "not-evaluated"],
   ].map(([detectorId, category, outcome]) => ({ detectorId, category, outcome }));
   const pipeline = {
+    schemaVersion: 2,
     assessment: { handle: assessmentHandle, digest, schemaVersion: 1 },
     projection: { digest, schemaVersion: 1, kind: "automatic-conversation" as const, policyVersion: "projection-v1" },
     classification: {
@@ -62,7 +69,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
       analysisVersion: "analysis-v1",
       reductionPolicyVersion: "v1",
     },
-    legacySufficiency: { source: "legacy-sufficiency-v1" as const, method: "evidence-sufficiency-v1" as const, percent: 64, verdict: "partial" as const },
+    delivery: { digest, status: "sendable" as const, textHash: digest },
     verification: {
       source: "verification-placeholder-v1" as const,
       implementation: "passthrough-v1" as const,
@@ -99,7 +106,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
       sourceCount: 1,
       percent: 64,
       verdict: "partial" as const,
-      decision: "gather-more-evidence" as const,
+      decision: "proceed" as const,
       readiness: "ready" as const,
       statement: "One evidence class remains incomplete.",
       originalTokens: 100,
@@ -134,6 +141,8 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
       projectionDigest: digest,
       projectionVersion: 1,
       projectionKind: "automatic-conversation" as const,
+      deliveryDigest: digest,
+      deliveryTextHash: digest,
       taskHash: null,
       classification: "ci_failure" as const,
       routing: "ci-failure" as const,
@@ -181,9 +190,9 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
   const html = await page.text();
   assert.doesNotMatch(html, /Pipeline observations/);
   assert.doesNotMatch(html, /pipeline-verification/);
-  assert.match(html, /Go ahead with original prompt/);
-  assert.match(html, /Use edited prompt and rescore/);
-  assert.match(html, /Go ahead with edited prompt/);
+  assert.match(html, /Use last scored delivery/);
+  assert.match(html, /Rescore edited prompt/);
+  assert.match(html, /Go ahead with bound prompt/);
   assert.match(html, /validateAutomaticPasteState/);
 
   const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];

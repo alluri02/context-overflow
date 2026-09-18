@@ -91,7 +91,9 @@ test("the plugin composition root publishes one durable binary pipeline review",
   const reopened = await loadReview(store, result.binding.anchorCaseHandle, result.binding);
   const receipt = await inspectReceipt(store, result.binding.anchorCaseHandle);
   assert.deepEqual(reopened.pipeline, assessment);
-  assert.deepEqual(receipt.pipeline?.projection, assessment.body.projection);
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
+  assert.deepEqual(receipt.pipeline.projection, assessment.body.projection);
   assert.deepEqual(receipt.workflow, {
     label: assessment.body.classificationEnvelope?.binary.label,
     confidence: assessment.body.classificationEnvelope?.binary.confidence,

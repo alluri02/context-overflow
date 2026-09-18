@@ -1,7 +1,14 @@
-import { addEvidenceReview, inspectReceipt } from "@context-overflow/review";
+import {
+  addEvidenceReview,
+  inspectReceipt,
+  intakeWithEvidence,
+  loadReview,
+} from "@context-overflow/review";
 import { startPreview } from "@context-overflow/preview";
 import { loadConfig } from "./config.js";
 import { openConfiguredStore } from "./store.js";
+import { createPluginEvidenceCoveragePorts } from "./pipeline-composition.js";
+import { configuredRetrievalCapability } from "./evidence-coverage/retrieval-capability.js";
 
 export { sufficiencyLabel } from "./sufficiency-label.js";
 export {
@@ -52,22 +59,28 @@ export async function openCanvasReview(anchor: string) {
     caseHandle: anchor,
     openReview: false,
     embedded: true,
-    addEvidence: (binding, evidence) => addEvidenceReview(store, anchor, binding, evidence),
+    addEvidence: async (binding, evidence) => {
+      const current = await loadReview(store, anchor, binding);
+      const intake = intakeWithEvidence(current.preparation, evidence);
+      return addEvidenceReview(store, anchor, binding, evidence, {
+        evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
+          retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+        }),
+      });
+    },
   });
   // The canvas host renders this beside the panel title, so the score the panel explains
   // in full is legible before the panel is opened.
   return {
     ...preview,
-    sufficiency: {
-      percent: receipt.pipeline?.evidenceCoverageV2?.status === "available"
-        ? Math.round(receipt.pipeline.evidenceCoverageV2.coverage) : receipt.gate.sufficiency.percent,
-      verdict: receipt.pipeline?.evidenceCoverageV2?.status === "available"
-        ? receipt.pipeline.evidenceCoverageV2.verdict : receipt.gate.sufficiency.verdict,
-      decision: receipt.pipeline?.evidenceCoverageV2?.status === "available"
-        ? receipt.pipeline.evidenceCoverageV2.verdict === "sufficient"
-          || receipt.pipeline.evidenceCoverageV2.verdict === "partial"
-          ? "proceed" : "gather-more-evidence"
-        : receipt.gate.decision,
+    evidenceCoverage: {
+      percent: receipt.schemaVersion === 2
+        ? receipt.evidenceCoverage.coverage
+        : receipt.gate.sufficiency.percent,
+      verdict: receipt.schemaVersion === 2
+        ? receipt.evidenceCoverage.verdict
+        : receipt.gate.sufficiency.verdict,
+      decision: receipt.gate.decision,
     },
   };
 }

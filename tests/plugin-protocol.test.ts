@@ -40,7 +40,12 @@ test("official MCP initialize/list/call validates runtime contracts and bounds w
   const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
   const freshness = FreshnessSchema.parse((await client.callTool({ name: "context_freshness", arguments: bound })).structuredContent);
   assert.equal(freshness.status, "match");
-  assert.equal(freshness.receipt.gate.sufficiency.percent, receipt.gate.sufficiency.percent);
+  assert.equal(freshness.receipt.schemaVersion, 2);
+  assert.equal(receipt.schemaVersion, 2);
+  if (freshness.receipt.schemaVersion !== 2 || receipt.schemaVersion !== 2) {
+    throw new Error("Expected pipeline receipt v2.");
+  }
+  assert.equal(freshness.receipt.evidenceCoverage.coverage, receipt.evidenceCoverage.coverage);
   for (const request of [
     { name: "context_approve", arguments: { approved: true } },
     { name: "context_prepare", arguments: { sourceIds: ["PRIVATE_RAW_BAD_ID"], paths: ["PRIVATE_RAW_PATH"] } },

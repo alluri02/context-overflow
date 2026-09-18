@@ -26,6 +26,9 @@ export async function approvedHandoff(
     const current = await consumeApprovedReview(store, anchor, binding, decisionId);
     signal.throwIfAborted();
     sent = true;
+    if (approved.deliveryDigest !== current.deliveryDigest) {
+      throw new PluginError("provider-protocol", "The approved Evidence Coverage delivery changed before transmission.");
+    }
     return current.preparedText;
   }, signal);
   signal.throwIfAborted();
@@ -43,6 +46,9 @@ export async function approvedHandoff(
     kind: "approved-copilot-response",
     caseHandle: approved.caseHandle,
     approval: approved.approval,
+    ...(approved.deliveryDigest === undefined
+      ? {}
+      : { deliveryDigest: approved.deliveryDigest }),
     model: adapter.model,
     response: { encoding: "display-escaped", text: safeDisplay(response), hash: hashText(response), utf8Bytes },
   });

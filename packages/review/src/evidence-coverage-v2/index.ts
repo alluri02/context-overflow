@@ -24,6 +24,12 @@ export type {
   RunIdentityInput,
   RunIdentityProvider,
 } from "./ports.js";
+export { createEvidenceAccess } from "./evidence-access.js";
+export type {
+  EvidenceAccess,
+  EvidenceAccessRecord,
+  EvidenceAccessStatus,
+} from "./evidence-access.js";
 export {
   BUILT_IN_RUN_IDENTITY_PROVIDERS,
   azurePipelinesRunIdentityProvider,

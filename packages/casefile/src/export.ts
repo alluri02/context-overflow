@@ -78,8 +78,6 @@ export async function exportCaseFile(store: ReviewStore, expectedAnchor: string,
     },
     binding: summary.binding,
     readiness: summary.readiness,
-    sufficiency: summary.gate.sufficiency,
-    gate: summary.gate,
     tokenChange: summary.tokenChange,
     sources: summary.sources.map((source) => ({
       id: source.id, name: source.name, type: source.type, hash: source.hash, handle: source.handle,
@@ -102,26 +100,43 @@ export async function exportCaseFile(store: ReviewStore, expectedAnchor: string,
     preparedTextHash: hashText(document.context.preparedText),
     preparedTextUtf8Bytes: Buffer.byteLength(document.context.preparedText, "utf8"),
   };
-  const body = review.pipeline === undefined
+  const body = review.pipeline === undefined && summary.schemaVersion === 1
     ? withReplayPrompt(sealEvidence({
         ...common,
         schemaVersion: 1 as const,
         method: "case-file-v1" as const,
+        sufficiency: summary.gate.sufficiency,
+        gate: summary.gate,
         omissions: omissionRecords.map(({ content: _content, ...omission }) => omission),
       }))
-    : withReplayPrompt(sealEvidence({
+    : review.pipeline !== undefined && review.evidenceCoverage !== undefined
+      && summary.schemaVersion === 2 ? withReplayPrompt(sealEvidence({
         ...common,
-        schemaVersion: 2 as const,
-        method: "case-file-v2" as const,
+        schemaVersion: 3 as const,
+        method: "case-file-v3" as const,
+        evidenceCoverage: review.evidenceCoverage.body.result,
+        gate: review.evidenceCoverage.body.gate,
+        delivery: {
+          sidecarDigest: review.evidenceCoverage.digest,
+          deliveryDigest: review.evidenceCoverage.body.deliveryDigest,
+          status: review.evidenceCoverage.body.deliveryProjection.status,
+          textHash: review.evidenceCoverage.body.deliveryProjection.textHash,
+        },
         omissions: omissionRecords,
         portable: {
-          omissions: omissionPortability({ schemaVersion: 2, omissions: omissionRecords }),
+          omissions: omissionPortability({ schemaVersion: 3, omissions: omissionRecords }),
         },
         pipeline: projectPipelineCaseFile(
           review.pipeline,
           "pipeline" in review.binding ? review.binding.pipeline.assessment.handle : review.pipeline.digest,
+          review.evidenceCoverage,
         ),
-      }));
+      })) : (() => {
+        throw new CaseFileError(
+          "invalid-case-file",
+          "Pipeline case-file export requires a current Evidence Coverage sidecar.",
+        );
+      })();
   const file = sealCaseFile(body);
   const encoded = Buffer.byteLength(JSON.stringify(file), "utf8");
   if (encoded > CASEFILE_LIMITS.maxBytes) {

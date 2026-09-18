@@ -1,7 +1,13 @@
 import type { EvidenceCoverageFactProvider } from "../provider-registry.js";
 import { accessibleEvidence, provenanceForRecords, record, unique } from "./support.js";
 
-const LOCUS_CATEGORIES = ["stack-frame", "path", "line-number", "failing-test"] as const;
+const LOCUS_CATEGORIES = [
+  "stack-frame",
+  "path",
+  "line-number",
+  "failing-test",
+  "command",
+] as const;
 const SOURCE_LOCATOR = /(?:[A-Za-z0-9_.-]+\.[A-Za-z0-9]+[:(]\d+)|\bat\s+\S+/;
 
 export const failureLocusFactProvider = Object.freeze({

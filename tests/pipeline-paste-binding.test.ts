@@ -9,9 +9,9 @@ import { temporaryDirectory } from "./cli-helpers.ts";
 async function preparedWorkflow(context: TestContext) {
   const directory = await temporaryDirectory(context);
   const root = join(directory, "automatic-paste");
-  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  const source = await readFile("fixtures/pipeline-pivot/ci-noise-gap/ci.log", "utf8");
   const workflow = createAutomaticPasteWorkflow(root);
-  const result = await workflow.handlePrompt(`Fix this failing test\n\n${source}`);
+  const result = await workflow.handlePrompt(`Diagnose why this CI job failed\n\n${source}`);
   assert.equal(result.kind, "review");
   return { root, workflow };
 }

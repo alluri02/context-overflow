@@ -42,14 +42,16 @@ async function pipelineCaseFile(kind: "manual" | "configured-handoff" = "manual"
 
 test("pipeline case files export, import, replay and diff without recomputation", async () => {
   const file = await pipelineCaseFile();
-  assert.equal(file.schemaVersion, 2);
-  assert.equal(file.method, "case-file-v2");
+  assert.equal(file.schemaVersion, 3);
+  assert.equal(file.method, "case-file-v3");
+  if (file.schemaVersion !== 3) throw new Error("Expected pipeline case-file v3.");
   assert.ok(file.pipeline);
   assert.equal(file.pipeline.classification.classifierVersion, "binary-workflow-rules-v2");
   assert.equal(file.pipeline.classificationEnvelope.routing.kind, file.pipeline.classification.routing);
-  assert.equal(file.pipeline.protection.status, "protected");
-  assert.equal(file.pipeline.verification.decision, "passed");
-  assert.equal(file.pipeline.evidenceCoverageV2?.status, "available");
+  assert.equal(file.pipeline.protection.status, "not-implemented");
+  assert.equal(file.pipeline.verification.decision, "not-evaluated");
+  assert.equal(file.evidenceCoverage.status, "available");
+  assert.equal(file.gate.reportDigest, file.evidenceCoverage.reportDigest);
   assert.equal(file.pipeline.projectionIdentity.digest, file.pipeline.projection.textHash);
   assert.ok(file.pipeline.cq.evaluations.length === 8);
   assert.ok(file.pipeline.cq.findings.length > 0);
@@ -87,7 +89,8 @@ test("pipeline case-file replay and verification are offline and do not invoke e
 
 test("changing each new nested pipeline field category fails without resealing", async () => {
   const file = await pipelineCaseFile();
-  assert.equal(file.schemaVersion, 2);
+  assert.equal(file.schemaVersion, 3);
+  if (file.schemaVersion !== 3) throw new Error("Expected pipeline case-file v3.");
   assert.ok(file.pipeline);
   assert.ok(file.pipeline.cq.findings[0]);
 
@@ -103,7 +106,8 @@ test("changing each new nested pipeline field category fails without resealing",
   assert.throws(() => verifyCaseFile(finding), /body-digest|invalid context-overflow case file|not a valid|pipeline-binding/);
 
   const score = structuredClone(file);
-  score.pipeline.legacyScore.percent = Math.min(100, score.pipeline.legacyScore.percent + 1);
+  score.evidenceCoverage.coverage = score.evidenceCoverage.coverage === null
+    ? 1 : Math.min(100, score.evidenceCoverage.coverage + 1);
   assert.throws(() => verifyCaseFile(score), /body-digest|invalid context-overflow case file|not a valid|pipeline-binding/);
 
   const projection = structuredClone(file);

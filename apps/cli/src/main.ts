@@ -65,22 +65,24 @@ is absent it sends nothing and exits 2, naming what to supply. --autopilot sends
 with an explicit incomplete-evidence banner prepended, telling the model to name what is
 missing rather than infer it.
 
-Evidence sufficiency is the headline result of prep, review and the plugin. It is adeterministic percentage of the evidence classes a task requires, with an explicit list of
-files the failure names but the context does not contain. It is not a probability, a
-confidence score, a correctness guarantee, or approval to send anything.
-The evidence gate has exactly two outcomes: proceed, or gather more evidence. There is no
-model tier, no router and no automatic model switch anywhere in this tool.
+Evidence Coverage v2 is the sole public score and gate for pipeline prep, review,
+plugin delivery and new case files. It evaluates eight CI-diagnosis parameters or
+ten bug-fix-readiness parameters over the complete combined failure set. It is not
+a probability, confidence score, correctness guarantee, or approval.
+Sufficient proceeds, partial proceeds with a warning bound into the delivered
+prompt, insufficient exits 2 with no sendable prompt, and invalid exits 3 without
+a numeric score.
 
 demo runs the bundled red-herring scenario end to end, offline and deterministically. Model
 answers in the demo are authored recorded transcripts, clearly labeled, never live calls.
 attack copies a case into a private workspace, tampers it, and proves the pipeline refuses.
 It never modifies the case you point it at, and exits nonzero if any tampered case is accepted.
 
-casefile export produces a portable, hash-verified evidence bundle: the sufficiency report,
-every protected occurrence with exact provenance and SHA-256, every omission handle, the
-prepared payload digest and a replay prompt digest. verify recomputes all of it and fails
-closed on any mismatch. diff compares two exports. issue renders a GitHub-ready body. replay
-prints the exact prompt any agent or model can rerun later without the original files.
+casefile export produces a portable, hash-verified bundle. New pipeline exports
+use case-file v3 with Evidence Coverage, its gate, sidecar/delivery identity,
+Rohit pipeline facts, exact evidence provenance, omissions, and replay digest.
+Historical v1/v2 files remain verifiable. diff compares exports, issue renders a
+GitHub-ready body, and replay prints the bounded evidence prompt.
 
 ingest and extract read sources in argument order; each input needs a preceding --source-id.
 Use - once for raw UTF-8 stdin, --text for pasted text, or a regular local file.

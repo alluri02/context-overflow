@@ -25,11 +25,16 @@ const TRACE = [
   "",
 ].join("\n");
 
-async function caseFileFor(sources: readonly { id: string; content: string }[], producedAt = "2026-02-11T04:00:00.000Z"): Promise<CaseFile> {
+async function caseFileFor(
+  sources: readonly { id: string; content: string }[],
+  producedAt = "2026-02-11T04:00:00.000Z",
+): Promise<Extract<CaseFile, { schemaVersion: 1 }>> {
   const store = new MemoryReviewStore();
   const prepared = await prepareContext(intakeOf(sources, "diagnose"), store);
   await startReview(store, prepared.caseHandle);
-  return exportCaseFile(store, prepared.caseHandle, { producedAt });
+  const file = await exportCaseFile(store, prepared.caseHandle, { producedAt });
+  if (file.schemaVersion !== 1) throw new Error("Expected legacy case-file v1.");
+  return file;
 }
 
 test("an exported case file carries verifiable evidence, omissions and identity", async () => {

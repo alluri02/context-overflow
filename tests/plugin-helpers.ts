@@ -7,7 +7,15 @@ import { createToolRuntime } from "../apps/plugin/dist/tools.js";
 import type { FreshContextAdapter } from "../apps/plugin/dist/handoff.js";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
-export const syntheticSource = "ERROR synthetic PRIVATE_SOURCE_SENTINEL\n".repeat(80);
+export const syntheticSource = [
+  "CI run 42, job build, step compile",
+  "Run: npm run build",
+  "AssertionError: synthetic result differs",
+  "Expected: 1",
+  "Received: 0",
+  ...Array.from({ length: 80 }, () => "ERROR synthetic PRIVATE_SOURCE_SENTINEL"),
+  "Process completed with exit code 1.",
+].join("\n") + "\n";
 
 export async function pluginFixture(context: TestContext, allowContentTools = false, adapter?: FreshContextAdapter) {
   const directory = await temporaryDirectory(context);

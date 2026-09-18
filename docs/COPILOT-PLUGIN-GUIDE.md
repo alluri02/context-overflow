@@ -118,6 +118,11 @@ The config allowlist grants access only to the selected local files. Keep the
 workspace and state directory private: original snapshots and approval journals
 are local but are not encrypted or redacted.
 
+For bug-fix readiness, configured-source resolution is revision-aware and
+conservative: a filename mention alone earns no source credit. Stored-only
+evidence is counted as model-accessible only when `allowContentTools` explicitly
+enables the bounded retrieval capability.
+
 ## Use automatic paste review
 
 1. Open a new GitHub Copilot conversation.
@@ -125,20 +130,20 @@ are local but are not encrypted or redacted.
    log, source, diff, or issue evidence with your task.
 3. Context Overflow withholds the large paste before model processing and opens
    the **Context Overflow paste review** canvas.
-4. Review the sufficiency score, selected context action, token estimate, missing
-   evidence, and editable **Suggested reduced prompt**.
-5. Choose **Go ahead with original prompt**, **Use edited prompt and rescore**, or
-   **Go ahead with edited prompt**.
+4. Review the authoritative Evidence Coverage score, selected context action,
+   token estimate, missing evidence, and bound delivery preview.
+5. Choose **Go ahead with bound prompt** or edit and **Rescore edited prompt**.
 
 Type `@` or choose **Add evidence** to insert a local file or terminal capture
-into the edited prompt. Rescoring opens a fresh local evidence review; going
-ahead with the edited prompt sends exactly the text currently shown in the
-editor. The local canonical receipt still retains source provenance and
-reversible omissions.
+into the edited prompt. Rescoring opens a fresh local evidence review and creates
+a new sidecar/delivery digest. Continue actions ignore caller-supplied or stale
+editor text and send only that sidecar-bound delivery.
 The reduced prompt stays focused on the supplied evidence; missing evidence is
-shown in the canvas and enforced by the local gate. Durable tools remain denied
-while the canvas awaits a decision; closing a pending canvas cancels the paste
-without sending it.
+shown in the canvas and enforced by the local gate. `partial` delivery includes
+the warning in the exact model-facing prompt. `insufficient` and `invalid`
+reviews cannot continue and expose no sendable prompt. Durable tools remain
+denied while the canvas awaits a decision; closing a pending canvas cancels the
+paste without sending it.
 
 Ordinary prose and unrecognized text continue normally. If a large paste is
 converted by Copilot into a `pasted-text-<uuid>.txt` attachment, Context Overflow
@@ -154,8 +159,10 @@ With `CONTEXT_OVERFLOW_CONFIG` set, invoke the skill in Copilot:
 
 The configured flow prepares a provenance-rich local case and opens the review
 canvas. Inspect the receipt and omissions, add evidence or restore content when
-needed, then approve the exact current payload. Approval is separate from
-readiness and is invalidated when evidence or preparation changes.
+needed, then approve the exact current payload. Approval is separate from Evidence
+Coverage and is invalidated when evidence or preparation changes. The approval
+path rejects insufficient, invalid, or historical pipeline reviews without a
+current sidecar.
 
 Useful MCP operations include `context_sources`, `context_prepare`,
 `context_prepare_scoped`, `context_receipt`, `context_freshness`,

@@ -85,11 +85,14 @@ test("portable bundle initializes/calls/restarts over real stdio outside the che
   })).structuredContent);
   assert.equal(opened.receipt.status, "pending");
   // The human clicks this link, so its text must carry the same score the panel explains.
-  const coverage = opened.receipt.pipeline?.evidenceCoverageV2;
-  assert.ok(coverage && coverage.status === "available");
+  assert.equal(opened.receipt.schemaVersion, 2);
+  if (opened.receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
+  const coverage = opened.receipt.evidenceCoverage;
+  assert.notEqual(coverage.coverage, null);
+  if (coverage.coverage === null) throw new Error("Expected numeric coverage.");
   assert.equal(
     opened.label,
-    `Sufficiency ${Math.round(coverage.coverage)}% · ${coverage.verdict}`,
+    `Evidence Coverage ${coverage.coverage}% · ${coverage.verdict}`,
   );
   const html = await (await fetch(opened.url)).text();
   assert.match(html, /<div id="root"><\/div>/);

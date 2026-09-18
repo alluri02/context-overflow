@@ -24,6 +24,7 @@ import {
   AddedEvidenceSchema,
   ReviewBindingSchema,
   addEvidenceReview,
+  assertEvidenceCoveragePermits,
   createReceiptSummary,
   intakeWithEvidence,
   loadReview,
@@ -31,12 +32,21 @@ import {
   projectPipelineSummary,
 } from "@context-overflow/review";
 import type { DeveloperSignal, IntakeOutput, SufficiencyReport } from "@context-overflow/core";
-import type { ContextPipelineProjectionContext, ReceiptSummary, ReviewBinding, ValidatedReview } from "@context-overflow/review";
+import type {
+  ContextPipelineProjectionContext,
+  PipelineReceiptSummary,
+  ReceiptSummary,
+  ReviewBinding,
+  ValidatedReview,
+} from "@context-overflow/review";
 import type { AddedEvidence } from "@context-overflow/review";
 import type { CopilotPastedTextSource, ExpandedCopilotPastedTextPrompt } from "./paste-attachment.js";
 import { stripCopilotHostContext } from "./paste-attachment.js";
 import type { WriteGateEnforcement } from "./write-gate.js";
-import { preparePipelineReview } from "./pipeline-composition.js";
+import {
+  createPluginEvidenceCoveragePorts,
+  preparePipelineReview,
+} from "./pipeline-composition.js";
 
 export const AUTOMATIC_PASTE_MIN_LINES = 40;
 export const AUTOMATIC_PASTE_MIN_TOKENS = 1_000;
@@ -70,7 +80,7 @@ const CanvasPipelineSummarySchema = PipelineReceiptProjectionSchema.extend({
 const SummarySchema = z.strictObject({
   lineCount: z.number().int().positive(),
   sourceCount: z.number().int().positive(),
-  percent: z.number().min(0).max(100),
+  percent: z.number().min(0).max(100).nullable(),
   verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
   decision: z.enum(["proceed", "gather-more-evidence"]),
   readiness: z.enum(["unvalidated", "ready", "needs-evidence", "blocked"]),
@@ -126,6 +136,8 @@ export const PipelineAutomaticPasteStateSchema = z.strictObject({
     projectionDigest: HashSchema,
     projectionVersion: z.literal(1),
     projectionKind: z.enum(["automatic-conversation", "configured-handoff", "manual"]),
+    deliveryDigest: HashSchema,
+    deliveryTextHash: HashSchema.nullable(),
     taskHash: HashSchema.nullable(),
     classification: z.enum(["ci_failure", "bug_fix"]).nullable(),
     routing: z.enum(["ci-failure", "bug-fix"]).nullable(),
@@ -235,8 +247,9 @@ function suggestedPromptForData(
 }
 
 function suggestedPromptFor(preparation: ValidatedPreparation, receipt: ReceiptSummary): string {
-  return receipt.pipeline?.projection.text
-    ?? suggestedPromptForData(preparation.root.intake, preparation.document);
+  return receipt.schemaVersion === 2
+    ? receipt.pipeline.projection.text
+    : suggestedPromptForData(preparation.root.intake, preparation.document);
 }
 
 function originalPromptFor(preparation: ValidatedPreparation): string {
@@ -306,7 +319,9 @@ function splitRequestAndContent(prompt: string): { request: string; content: str
     : { request: DEFAULT_REQUEST, content: prompt };
 }
 
-function projectCanvasPipelineSummary(summary: NonNullable<ReceiptSummary["pipeline"]>): z.infer<typeof CanvasPipelineSummarySchema> {
+function projectCanvasPipelineSummary(
+  summary: PipelineReceiptSummary,
+): z.infer<typeof CanvasPipelineSummarySchema> {
   const projected = projectPipelineSummary(summary);
   return CanvasPipelineSummarySchema.parse({
     ...projected,
@@ -341,30 +356,37 @@ function compactRequirement(requirement: SufficiencyRequirement): string {
   return `${labelById[requirement.id]} - ${requirement.status === "partial" ? "Incomplete." : "Missing."} ${actionById[requirement.id]}`;
 }
 
-function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, lineCount: number, sourceCount: number): AutomaticPasteSummary {
-  const suggestedPrompt = suggestedPromptFor(preparation, receipt);
+function summaryFor(
+  receipt: ReceiptSummary,
+  preparation: ValidatedPreparation,
+  lineCount: number,
+  sourceCount: number,
+  deliveryText?: string | null,
+): AutomaticPasteSummary {
+  const suggestedPrompt = deliveryText ?? suggestedPromptFor(preparation, receipt);
   const originalPrompt = originalPromptFor(preparation);
   const originalTokens = countTokens(originalPrompt, utf8EstimateTokenizer).count;
   const preparedTokens = countTokens(suggestedPrompt, utf8EstimateTokenizer).count;
   const savedTokens = Math.max(0, originalTokens - preparedTokens);
   const savedPercent = originalTokens === 0 ? 0 : Math.round(savedTokens / originalTokens * 100);
-  const coverage = receipt.pipeline?.evidenceCoverageV2;
-  const availableCoverage = coverage?.status === "available" ? coverage : null;
-  const verdict = availableCoverage?.verdict
-    ?? (receipt.pipeline === undefined ? receipt.gate.sufficiency.verdict : "invalid");
-  const percent = availableCoverage?.coverage
-    ?? (receipt.pipeline === undefined ? receipt.gate.sufficiency.percent : 0);
-  const decision = verdict === "sufficient" || verdict === "partial"
-    ? "proceed" as const : "gather-more-evidence" as const;
-  const namedButAbsent = receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference);
-  const v2Missing = availableCoverage?.parameters
+  const verdict = receipt.schemaVersion === 2
+    ? receipt.evidenceCoverage.verdict
+    : receipt.gate.sufficiency.verdict;
+  const percent = receipt.schemaVersion === 2
+    ? receipt.evidenceCoverage.coverage
+    : receipt.gate.sufficiency.percent;
+  const decision = receipt.gate.decision;
+  const namedButAbsent = receipt.schemaVersion === 1
+    ? receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference)
+    : [];
+  const v2Missing = receipt.schemaVersion === 2 ? receipt.evidenceCoverage.parameters
     .filter(({ status }) => status !== "satisfied" && status !== "not-applicable")
     .map(({ label, status, nextAction }) => {
       const prefix = `${label} - ${status.replace(/-/g, " ")}.`;
       const action = nextAction ?? "Add the evidence required by this parameter.";
       const maximum = Math.max(0, 159 - prefix.length - 1);
       return `${prefix} ${action.slice(0, maximum)}`;
-    }) ?? [];
+    }) : [];
   const suggestions = [
     decision === "gather-more-evidence"
       ? "Add missing evidence to the prompt, then rescore."
@@ -378,16 +400,14 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
     verdict,
     decision,
     readiness: receipt.readiness.status,
-    statement: availableCoverage === null
-      ? receipt.pipeline === undefined
-        ? receipt.gate.sufficiency.statement
-        : "Evidence Coverage v2 is unavailable for this pipeline assessment."
-      : `Evidence Coverage v2: ${availableCoverage.coverage}% (${availableCoverage.verdict}).`,
+    statement: receipt.schemaVersion === 2
+      ? `Evidence Coverage v2: ${receipt.evidenceCoverage.coverage}% (${receipt.evidenceCoverage.verdict}).`
+      : receipt.gate.sufficiency.statement,
     originalTokens,
     preparedTokens,
     savedTokens,
     savedPercent,
-    missing: availableCoverage === null ? receipt.gate.sufficiency.requirements
+    missing: receipt.schemaVersion === 1 ? receipt.gate.sufficiency.requirements
       .filter((requirement) => requirement.status !== "present")
       .map(compactRequirement) : v2Missing,
     namedButAbsent,
@@ -400,7 +420,9 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
     tokenizer: `${receipt.tokenChange.after.tokenizer.name} v${receipt.tokenChange.after.tokenizer.version}`,
     tokenMethod: receipt.tokenChange.after.tokenizer.method,
     workflow: receipt.workflow,
-    ...(receipt.pipeline === undefined ? {} : { pipeline: projectCanvasPipelineSummary(receipt.pipeline) }),
+    ...(receipt.schemaVersion === 1
+      ? {}
+      : { pipeline: projectCanvasPipelineSummary(receipt.pipeline) }),
   });
 }
 
@@ -415,7 +437,7 @@ function reviewPrompt(summary: AutomaticPasteSummary, request: string): string {
     "[CONTEXT OVERFLOW - AUTOMATIC PASTE REVIEW]",
     `The user's ${summary.lineCount}-line paste was intercepted before model processing.`,
     `Original task: ${request}`,
-    `Evidence Coverage: ${summary.percent}% (${summary.verdict}).`,
+    `Evidence Coverage: ${summary.percent === null ? "not scored" : `${summary.percent}%`} (${summary.verdict}).`,
     summary.statement,
     `Verdict: ${summary.verdict}; gate decision: ${summary.decision}; readiness: ${summary.readiness}.`,
     `Estimated context: ${summary.originalTokens} -> ${summary.preparedTokens} tokens; reduced by ${summary.savedTokens} (${summary.savedPercent}%).`,
@@ -446,8 +468,9 @@ function viewFor(state: AutomaticPasteState): AutomaticPasteState {
 
 function assertRecordedProjection(state: AutomaticPasteState): void {
   if (state.schemaVersion !== 2 || state.pipeline === null) return;
-  if (hashText(state.summary.suggestedPrompt) !== state.pipeline.projectionDigest) {
-    throw new Error("The recorded displayed projection does not match its binding.");
+  if (state.pipeline.deliveryTextHash !== null
+    && hashText(state.summary.suggestedPrompt) !== state.pipeline.deliveryTextHash) {
+    throw new Error("The recorded delivery projection does not match its binding.");
   }
 }
 
@@ -513,6 +536,9 @@ function pipelineStateFor(review: ValidatedReview): NonNullable<z.infer<typeof P
   if (!("pipeline" in review.binding)) {
     throw new Error("The prepared review did not publish pipeline metadata.");
   }
+  if (review.binding.schemaVersion !== 3 || review.evidenceCoverage === undefined) {
+    throw new Error("The prepared review did not publish an Evidence Coverage sidecar.");
+  }
   const classification = review.binding.pipeline.classification;
   if (!("label" in classification)) {
     throw new Error("The prepared review did not publish binary classification metadata.");
@@ -523,6 +549,8 @@ function pipelineStateFor(review: ValidatedReview): NonNullable<z.infer<typeof P
     projectionDigest: review.binding.pipeline.projection.digest,
     projectionVersion: review.binding.pipeline.projection.schemaVersion,
     projectionKind: review.binding.pipeline.projection.kind,
+    deliveryDigest: review.binding.pipeline.evidenceCoverage.deliveryDigest,
+    deliveryTextHash: review.evidenceCoverage.body.deliveryProjection.textHash,
     taskHash: review.binding.pipeline.task,
     classification: classification.label,
     routing: classification.routing,
@@ -554,6 +582,7 @@ async function addAutomaticEvidenceReview(
   const intake = intakeWithEvidence(current.preparation, evidence);
   return addEvidenceReview(store, anchor, binding, evidence, {
     projectionFactory: projectionFactoryFor(intake),
+    evidenceCoverage: createPluginEvidenceCoveragePorts(intake),
   });
 }
 
@@ -627,7 +656,13 @@ export class AutomaticPasteWorkflow {
         await this.#save(viewFor({
           ...this.#state,
           binding: receipt.binding,
-          summary: summaryFor(receipt, review.preparation, this.#state.lineCount, this.#state.sourceCount),
+          summary: summaryFor(
+            receipt,
+            review.preparation,
+            this.#state.lineCount,
+            this.#state.sourceCount,
+            review.evidenceCoverage?.body.deliveryProjection.text,
+          ),
         }));
       }
     } catch (error) {
@@ -707,6 +742,7 @@ export class AutomaticPasteWorkflow {
               review.preparation,
               awaitingState.lineCount + addedLines,
               awaitingState.sourceCount + captured.length,
+              review.evidenceCoverage?.body.deliveryProjection.text,
             ),
             decisionAt: null,
             ...(awaitingState.schemaVersion === 2 && "pipeline" in receipt.binding
@@ -742,7 +778,13 @@ export class AutomaticPasteWorkflow {
       const review = await mark("prepare-context", () => prepareAutomaticPipelineReview(store, intake));
       const startedReview = await mark("start-review", async () => review);
       const receipt = createReceiptSummary(startedReview);
-      const summary = summaryFor(receipt, startedReview.preparation, countLines(prompt), captured.sources.length);
+      const summary = summaryFor(
+        receipt,
+        startedReview.preparation,
+        countLines(prompt),
+        captured.sources.length,
+        startedReview.evidenceCoverage?.body.deliveryProjection.text,
+      );
       const state = viewFor({
         schemaVersion: 2,
         stage: "awaiting-decision",
@@ -798,7 +840,13 @@ export class AutomaticPasteWorkflow {
         binding: receipt.binding,
         sourceCount: nextSource,
         lineCount,
-        summary: summaryFor(receipt, review.preparation, lineCount, nextSource),
+        summary: summaryFor(
+          receipt,
+          review.preparation,
+          lineCount,
+          nextSource,
+          review.evidenceCoverage?.body.deliveryProjection.text,
+        ),
         decisionAt: null,
         ...(this.#state.schemaVersion === 2 && "pipeline" in receipt.binding
           ? { pipeline: pipelineStateFor(review) }
@@ -834,7 +882,13 @@ export class AutomaticPasteWorkflow {
         binding: receipt.binding,
         sourceCount: 1,
         lineCount,
-        summary: summaryFor(receipt, review.preparation, lineCount, 1),
+        summary: summaryFor(
+          receipt,
+          review.preparation,
+          lineCount,
+          1,
+          review.evidenceCoverage?.body.deliveryProjection.text,
+        ),
         decisionAt: null,
         ...(this.#state.schemaVersion === 2 && "pipeline" in receipt.binding
           ? { pipeline: pipelineStateFor(review) }
@@ -872,7 +926,14 @@ export class AutomaticPasteWorkflow {
       || review.binding.pipeline.projection.digest !== state.pipeline.projectionDigest) {
       throw new Error("The automatic paste review changed before dispatch; refresh the review before continuing.");
     }
-    return { state, prompt: state.summary.suggestedPrompt };
+    const sidecar = assertEvidenceCoveragePermits(review, "not-approved");
+    if (sidecar === undefined || review.binding.schemaVersion !== 3
+      || sidecar.body.deliveryDigest !== state.pipeline.deliveryDigest
+      || sidecar.body.deliveryProjection.textHash !== state.pipeline.deliveryTextHash
+      || sidecar.body.deliveryProjection.text === null) {
+      throw new Error("The Evidence Coverage delivery changed before dispatch; refresh the review before continuing.");
+    }
+    return { state, prompt: sidecar.body.deliveryProjection.text };
   }
 
   async #dispatchContinuation(
@@ -907,7 +968,7 @@ export class AutomaticPasteWorkflow {
     const request = AutomaticPasteContinueRequestSchema.parse(expected);
     return this.#dispatchContinuation(
       request,
-      (accepted) => stripCopilotHostContext(request.prompt ?? accepted.prompt),
+      (accepted) => accepted.prompt,
       onContinue,
     );
   }
@@ -919,7 +980,7 @@ export class AutomaticPasteWorkflow {
     const request = AutomaticPasteContinueRequestSchema.parse(expected);
     return this.#dispatchContinuation(
       request,
-      (accepted) => this.#readOriginalPrompt(accepted.state),
+      (accepted) => accepted.prompt,
       onContinue,
     );
   }
@@ -973,7 +1034,7 @@ export class AutomaticPasteWorkflow {
       if (this.#state.stage !== "active") {
         return {
           decision: "deny",
-          message: `Context Overflow is waiting for the user's decision on the ${this.#state.summary.percent}% evidence receipt. Choose an original-prompt handoff, rescore the edited prompt, or continue with the edited prompt before a durable action.`,
+          message: `Context Overflow is waiting for the user's decision on the ${this.#state.summary.percent === null ? "unscored" : `${this.#state.summary.percent}%`} Evidence Coverage receipt. Rescore edits or continue with the sidecar-bound delivery before a durable action.`,
         };
       }
       if (this.#state.summary.verdict === "sufficient") {
@@ -981,7 +1042,7 @@ export class AutomaticPasteWorkflow {
       }
       return {
         decision: "caution",
-        message: `The user explicitly chose to continue with ${this.#state.summary.percent}% ${this.#state.summary.verdict} evidence. Keep the recorded gaps explicit and do not infer missing facts.`,
+        message: `The user explicitly chose to continue with ${this.#state.summary.percent === null ? "unscored" : `${this.#state.summary.percent}%`} ${this.#state.summary.verdict} evidence. Keep the recorded gaps explicit and do not infer missing facts.`,
       };
     });
   }

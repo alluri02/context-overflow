@@ -205,6 +205,8 @@ test("unknown or unverifiable bug-fix source revision blocks with zero primary p
     const input = structuredClone(assessment("bug-fix"));
     const source = input.provenance.find((item) => item.kind === "authorized-source-resolution");
     assert.ok(source && source.kind === "authorized-source-resolution");
+    assert.equal(input.facts.workflow, "bug-fix");
+    if (input.facts.workflow !== "bug-fix") throw new Error("Expected bug-fix facts.");
     source.revisionStatus = revisionStatus;
     input.facts.primaryFailurePoint.failures[0]!.status = "absent";
     input.facts.primaryFailurePoint.failures[0]!.reasonCodes = ["source-resolution-unverified"];
@@ -227,6 +229,8 @@ test("partial and noncritical dependency resolution lowers coverage and caps ver
       (item) => item.kind === "authorized-dependency-resolution",
     );
     assert.ok(dependency && dependency.kind === "authorized-dependency-resolution");
+    assert.equal(input.facts.workflow, "bug-fix");
+    if (input.facts.workflow !== "bug-fix") throw new Error("Expected bug-fix facts.");
     dependency.availability = availability;
     dependency.relevantDependencies = ["one", "two"];
     dependency.resolvedDependencies = ["one"];
@@ -246,6 +250,8 @@ test("partial and noncritical dependency resolution lowers coverage and caps ver
     (item) => item.kind === "authorized-dependency-resolution",
   );
   assert.ok(dependency && dependency.kind === "authorized-dependency-resolution");
+  assert.equal(critical.facts.workflow, "bug-fix");
+  if (critical.facts.workflow !== "bug-fix") throw new Error("Expected bug-fix facts.");
   dependency.availability = "critical-missing";
   dependency.relevantDependencies = ["critical dependency"];
   dependency.resolvedDependencies = [];
@@ -363,6 +369,8 @@ test("integrity failure stays invalid and derived report fields and digests cann
   const input = structuredClone(assessment("ci-failure"));
   input.integrity = { status: "failed", reason: "Protected evidence changed." };
   const invalid = decideEvidenceCoverageV2(input);
+  assert.equal(invalid.status, "invalid");
+  assert.equal(invalid.coverage, null);
   assert.equal(invalid.verdict, "invalid");
   assert.equal(invalid.action, "block");
   assert.equal(invalid.proposedExitCode, 3);

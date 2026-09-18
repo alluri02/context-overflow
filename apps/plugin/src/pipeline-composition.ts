@@ -14,8 +14,13 @@ import {
 import type {
   ContextPipelineDependencies,
   ContextPipelineProjectionFactory,
+  EvidenceCoverageV2Ports,
   ValidatedReview,
 } from "@context-overflow/review";
+import { createConfiguredDependencyResolver } from "./evidence-coverage/dependency-resolver.js";
+import { createConfiguredSourceResolver } from "./evidence-coverage/configured-source-resolver.js";
+import { pluginRunIdentityProviders } from "./evidence-coverage/run-identity.js";
+import type { EvidenceRetrievalCapability } from "@context-overflow/review";
 
 export const BINARY_PIPELINE_POLICY = SHARED_BINARY_PIPELINE_POLICY;
 
@@ -27,6 +32,7 @@ export interface PluginPipelinePreparationOptions {
   readonly scope?: ExplicitSourceScope;
   readonly reductionOptions?: ReductionOptions;
   readonly anchorCaseHandle?: string;
+  readonly evidenceCoverage?: EvidenceCoverageV2Ports;
 }
 
 export function createPluginPipelineDependencies(
@@ -43,8 +49,34 @@ export interface PluginPipelinePreparationInput {
   readonly signal?: AbortSignal;
 }
 
+export function createPluginEvidenceCoveragePorts(
+  intake: IntakeOutput,
+  options: Pick<PluginPipelinePreparationOptions, "authorizedSourceComparisons"> & {
+    readonly retrievalCapability?: EvidenceRetrievalCapability;
+  } = {},
+): EvidenceCoverageV2Ports {
+  return {
+    runIdentityProviders: pluginRunIdentityProviders,
+    primarySourceResolver: createConfiguredSourceResolver(
+      intake,
+      options.authorizedSourceComparisons,
+    ),
+    dependencyResolver: createConfiguredDependencyResolver(intake),
+    ...(options.retrievalCapability === undefined
+      ? {}
+      : { retrievalCapability: options.retrievalCapability }),
+  };
+}
+
 export async function preparePipelineReview(
   input: PluginPipelinePreparationInput,
 ): Promise<ValidatedReview> {
-  return prepareReviewPipeline(input);
+  return prepareReviewPipeline({
+    ...input,
+    options: {
+      ...input.options,
+      evidenceCoverage: input.options.evidenceCoverage
+        ?? createPluginEvidenceCoveragePorts(input.intake, input.options),
+    },
+  });
 }

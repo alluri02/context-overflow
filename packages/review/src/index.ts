@@ -19,11 +19,14 @@ export {
 } from "./receipt.js";
 export { safeDisplay } from "./display.js";
 export type {
-  SourceSummary, ReceiptSummary, PipelineReceiptSummary, PipelineClassificationReceipt, PipelineFactsSummary, PipelineProjectionSummary, PipelineReceiptProjection,
+  SourceSummary, ReceiptSummary, LegacyReceiptSummary, PipelineReceiptSummaryV2,
+  EvidenceCoverageReceipt,
+  PipelineReceiptSummary, PipelineClassificationReceipt, PipelineFactsSummary, PipelineProjectionSummary, PipelineReceiptProjection,
   PipelineCaseFileProjection, FactsSummary, PipelinePreparationSummary, DiagnosticReceipt, CompletenessReceipt, RepetitionReceipt, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage, EvidenceCoverageDelta,
 } from "./receipt.js";
 export {
   PipelineFactsSummarySchema, PipelineProjectionSummarySchema, PipelineReceiptProjectionSchema, PipelineCaseFileProjectionSchema,
+  EvidenceCoverageReceiptSchema, projectEvidenceCoverage,
 } from "./receipt.js";
 export type {
   CancellationToken, WorkflowClassifierPort, OptimizerPort, ProtectorPort, VerifierPort, LegacyScorePort,

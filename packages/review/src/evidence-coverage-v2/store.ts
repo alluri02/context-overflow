@@ -1,6 +1,6 @@
 import {
   EvidenceCoverageGateV2Schema,
-  EvidenceCoverageV2AvailableSchema,
+  EvidenceCoverageV2ReportSchema,
   HashSchema,
   RetrievalHandleSchema,
   createEvidenceCoverageGateV2,
@@ -10,6 +10,7 @@ import {
   type EvidenceCoverageV2Identity,
   type PipelineAssessment,
 } from "@context-overflow/core";
+import { isDeepStrictEqual } from "node:util";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
 import type { ReviewStore } from "@context-overflow/retrieval";
 import { z } from "zod";
@@ -20,6 +21,7 @@ import {
   createEvidenceCoverageDeliveryProjection,
 } from "./delivery.js";
 import type { EvidenceCoverageV2Ports } from "./ports.js";
+import { BUILT_IN_RUN_IDENTITY_PROVIDERS } from "./run-identity/index.js";
 
 const ProviderPolicyVersionSchema = z.strictObject({
   id: z.string().min(1).max(128),
@@ -33,8 +35,12 @@ const EvidenceCoverageRecordBodySchema = z.strictObject({
   preparedTextHash: HashSchema,
   preparationRevision: z.number().int().positive(),
   preparationDigest: HashSchema,
-  providerPolicyVersions: z.array(ProviderPolicyVersionSchema).max(32),
-  result: EvidenceCoverageV2AvailableSchema,
+  providerPolicyVersions: z.array(ProviderPolicyVersionSchema).max(32)
+    .refine(
+      (versions) => new Set(versions.map(({ id }) => id)).size === versions.length,
+      "Evidence Coverage provider policy IDs must be unique.",
+    ),
+  result: EvidenceCoverageV2ReportSchema,
   gate: EvidenceCoverageGateV2Schema,
   deliveryProjection: EvidenceCoverageDeliveryProjectionSchema,
   deliveryDigest: HashSchema,
@@ -56,6 +62,19 @@ export const EvidenceCoverageRecordSchema = z.strictObject({
       code: "custom",
       path: ["gate", "reportDigest"],
       message: "Evidence Coverage gate must bind the exact report digest.",
+    });
+  }
+  if (!isDeepStrictEqual(
+    record.body.gate,
+    createEvidenceCoverageGateV2(
+      record.body.result,
+      record.body.gate.requestedAction,
+    ),
+  )) {
+    context.addIssue({
+      code: "custom",
+      path: ["gate"],
+      message: "Evidence Coverage gate does not match the bound report.",
     });
   }
   if (hashText(JSON.stringify(record.body.deliveryProjection))
@@ -92,7 +111,10 @@ export async function evidenceCoverageIdentityFor(
 
 function providerPolicyVersions(ports: EvidenceCoverageV2Ports | undefined) {
   return [
-    ...(ports?.runIdentityProviders ?? []).map(({ id, version }) => ({ id, version })),
+    { id: "evidence-fact-providers", version: "v2" },
+    { id: "evidence-coverage-profiles", version: "v2" },
+    ...(ports?.runIdentityProviders ?? BUILT_IN_RUN_IDENTITY_PROVIDERS)
+      .map(({ id, version }) => ({ id, version })),
     ...(ports?.primarySourceResolver === undefined ? [] : [{
       id: ports.primarySourceResolver.id,
       version: ports.primarySourceResolver.version,
@@ -123,7 +145,7 @@ export async function createEvidenceCoverageRecord(input: {
     ...(input.ports === undefined ? {} : { ports: input.ports }),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
   });
-  if (result.status !== "available") {
+  if (result.status === "unavailable") {
     throw new ReviewError(
       "invalid-review",
       "Evidence Coverage v2 could not be calculated. Re-prepare through the current pipeline.",

@@ -82,7 +82,9 @@ const reviewCanvas = createCanvas({
         if (current) await closeReview(ctx.instanceId);
         try {
             const opened = await (await runtime()).openCanvasReview(anchor);
-            const status = sufficiencyStatus(opened.sufficiency?.percent, opened.sufficiency?.verdict, "Current receipt");
+            const status = opened.evidenceCoverage?.verdict === "invalid"
+                ? "Evidence Coverage invalid"
+                : sufficiencyStatus(opened.evidenceCoverage?.percent, opened.evidenceCoverage?.verdict, "Current receipt");
             openReviews.set(ctx.instanceId, { ...opened, anchor, status });
             manualGateActive = true;
             return { title: "Context Overflow review", status, url: opened.url };
@@ -117,7 +119,7 @@ async function pasteReviewStatus(workflow) {
 const automaticPasteCanvas = createCanvas({
     id: automaticCanvasId,
     displayName: "Context Overflow paste review",
-    description: "Review an automatically intercepted developer paste, rescore an edited prompt, or choose which prompt to send.",
+    description: "Review an automatically intercepted developer paste, rescore edits, and send only the sidecar-bound delivery.",
     inputSchema: {
         type: "object",
         additionalProperties: false,

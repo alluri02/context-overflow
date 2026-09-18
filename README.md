@@ -26,25 +26,34 @@ had. A stronger model cannot compensate for missing evidence.
 
 ## Evidence Coverage v2
 
-Pipeline-backed preparation now records Evidence Coverage v2 as the authoritative
-coverage score in the same sealed assessment as the reduced prompt, optimizer
-findings, and evidence-integrity result. The historical six-class v1 sufficiency
-report remains in persisted assessments only for backward compatibility.
+Pipeline-backed preparation records Evidence Coverage v2 as the sole public
+score and gate. Rohit's sealed `PipelineAssessment` remains unchanged; a separate
+immutable sidecar binds the v2 result to that assessment digest, the validated
+preparation epoch, resolver policy versions, and the exact delivery projection.
+The historical six-class v1 report remains internal to old pipeline assessments
+and is never emitted by new pipeline receipts, plugin responses, previews, or
+case files.
 
-The v2 score uses one strategy file per parameter. Each strategy owns its
-pipeline fact derivation, workflow weights, status decision, earned-point logic,
-and associated mandatory gates:
+The v2 scorer is provider-agnostic. Review-layer providers derive normalized
+facts for the complete combined failure set; core strategies own only status,
+weight, arithmetic, and mandatory-gate policy:
 
 - CI diagnosis: task intent, observed failure, failure locus, causal chain,
   completeness, consistency, run relevance, and event sequence.
 - Bug-fix readiness: the same eight plus primary failure-point resolution and
   dependency-context coverage.
 
-Protection and verification run before scoring. A failed integrity result makes
-the v2 verdict invalid and blocks approval, durable writes, and handoff. An
-insufficient score blocks automatic durable writes but can still be explicitly
-accepted by a human for a bounded handoff, preserving the existing reviewed-risk
-workflow.
+Reducer `ValidatedPreparation` is the integrity prerequisite. `invalid` has no
+numeric coverage and exits `3`; `insufficient` blocks with exit `2`; `partial`
+proceeds with a deterministic warning prepended to the exact delivered prompt;
+`sufficient` proceeds without modifying that projection. Insufficient or invalid
+pipeline reviews cannot be approved, automatically continued, handed off, or
+used to authorize a durable write.
+
+Bug-fix source and dependency credit requires explicit authorized resolver
+results at the relevant revision. Stored-only evidence earns model-available
+credit only when an explicit bounded retrieval capability is present. Missing
+resolvers never cause the scorer to guess.
 
 ## Why compressing is not enough
 
@@ -180,8 +189,8 @@ flowchart TD
     A["Pasted log, test output, or local files"] --> B["Intake and family classification"]
     B --> C["Deterministic evidence extraction"]
     C --> D["Resolve scoring profile<br/>explicit intent wins · 'fix this' plus failure evidence<br/>escalates to diagnose · no intent defaults to diagnose"]
-    D --> E["Evidence sufficiency score<br/>6 weighted evidence classes, summing to 100"]
-    E --> F{"Evidence gate"}
+    D --> E["Evidence Coverage v2<br/>8 CI or 10 bug-fix parameters"]
+    E --> F{"Evidence Coverage gate"}
     F -->|"sufficient"| G["proceed"]
     F -->|"action=read"| H["advisory<br/>answers anyway · exit 0"]
     F -->|"partial · action=write"| I2["caution<br/>allowed, gaps recorded · exit 0"]
@@ -460,7 +469,7 @@ npm run --silent cli -- ingest `
   --source-id build .\fixtures\foundation\build.log
 ```
 
-Prepare a case, read its sufficiency, and open the local review UI:
+Prepare a case, read its Evidence Coverage, and open the local review UI:
 
 ```powershell
 $store = ".\.context-overflow"
@@ -473,11 +482,11 @@ npm run --silent cli -- review start --store $store --case $case
 npm run --silent cli -- preview --store $store --case $case
 ```
 
-`review start` prints the sufficiency score, every requirement and every named
-but absent file. Open the printed `http://127.0.0.1:<port>` URL to see the same
-score as the headline of the review UI, above the evidence, omissions and
-warnings. Approval records a local decision; it does not send anything by itself,
-at any sufficiency percentage.
+`review start` prints the Evidence Coverage score, every parameter, and each
+required next action. Open the printed `http://127.0.0.1:<port>` URL to see the
+same score as the headline of the review UI, above Rohit's pipeline facts,
+evidence, omissions, and warnings. Approval records a local decision; it does
+not send anything by itself and cannot override an insufficient or invalid gate.
 
 ## Configure the file-based plugin workflow
 
@@ -567,19 +576,19 @@ session workspace and automatically opens the
 
 The canvas shows:
 
-- evidence sufficiency, verdict, readiness, and missing evidence;
+- Evidence Coverage v2, its gate, readiness, and missing evidence;
 - the original -> prepared estimated token count and reduction;
-- one question with **Update evidence** and **Go ahead with this evidence**.
+- actions to add evidence, rescore edits, or send the bound delivery.
 
 A zero reduction is valid for evidence-dense input. The reversible reducer only
 omits profitable repeated physical lines, explicit success lines, and
 boilerplate; it retains protected evidence byte-exact rather than summarizing a
 few oversized structured-log records.
 
-Go ahead records the user's decision and sends only the prepared payload back to
-the current app conversation. Partial or insufficient cases carry an explicit
-warning telling the agent not to infer missing facts, while normal coding actions
-remain available. Update evidence accepts additional text in the canvas,
+Go ahead sends only the current sidecar-bound delivery back to the app
+conversation. Partial cases carry an explicit warning in those exact bytes.
+Insufficient and invalid cases cannot continue and expose no sendable prompt.
+Update evidence accepts additional text in the canvas,
 rescores it locally, and never puts those bytes into the outer conversation
 before reduction. Closing a pending panel cancels the automatic review.
 
@@ -595,7 +604,7 @@ command:
 /context-overflow:prepare-context
 
 Use the configured build and tests sources to diagnose the failing build.
-Report evidence sufficiency and any named-but-absent files. Do not open the
+Report Evidence Coverage and any missing parameters. Do not open the
 review until I ask.
 ```
 
@@ -614,7 +623,7 @@ review binding, and invalidates any prior approval. Inspect the prepared context
 approve or reject it yourself, then ask the agent to read the current receipt.
 `context_open_review` remains a browser-URL fallback when the canvas is
 unavailable, but opening that fallback starts or reopens a review. It returns a
-`label` holding the same `Sufficiency <percent>% · <verdict>` text as the canvas
+`label` holding the same `Evidence Coverage <percent>% · <verdict>` text as the canvas
 chrome, so the loopback URL can be shown as one clickable link that carries the
 score. The label is link text, not a decision.
 
@@ -689,7 +698,7 @@ Copy-Item .\fixtures\ask\full-test-run.tap, .\fixtures\ask\missing-the-cause.tap
 Ask the agent to prepare the `incomplete` source. It reports the same verdicts the
 CLI does, because both call the same deterministic scorer:
 
-| Source | Evidence sufficiency | Gate decision |
+| Source | Evidence Coverage | Gate decision |
 | --- | --- | --- |
 | `incomplete` | 28% (insufficient) | `gather-more-evidence` |
 | `complete` | 64% (partial) | `gather-more-evidence`, naming `RateTable.cs` and `BatchSettler.cs` as absent |
@@ -723,9 +732,9 @@ agency --no-aec plugin list --engine copilot
 A successful local smoke test should confirm that:
 
 1. `context_sources` returns only the configured source IDs.
-2. `context_prepare` creates a pending receipt with an evidence sufficiency score
+2. `context_prepare` creates a pending receipt with an Evidence Coverage score
    and gate decision, without returning the raw files.
-3. `context_open_review` returns a loopback URL and a sufficiency link label.
+3. `context_open_review` returns a loopback URL and an Evidence Coverage link label.
 4. Approval requires a real action in the review UI or interactive CLI.
 5. `context_receipt` reports the exact current decision and binding.
 

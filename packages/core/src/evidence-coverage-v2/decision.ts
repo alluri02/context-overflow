@@ -32,10 +32,9 @@ const ThresholdsSchema = z.strictObject({
   partial: z.number().int().min(0).max(99),
 });
 
-const EvidenceCoverageV2AvailableShapeSchema = z.strictObject({
+const EvidenceCoverageV2ReportCommonShape = {
   method: z.literal("evidence-coverage-v2"),
   schemaVersion: z.literal(2),
-  status: z.literal("available"),
   workflow: EvidenceCoverageV2WorkflowSchema,
   identity: EvidenceCoverageV2IdentitySchema,
   integrity: EvidenceCoverageV2IntegritySchema,
@@ -46,20 +45,39 @@ const EvidenceCoverageV2AvailableShapeSchema = z.strictObject({
   assessmentDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
   reportDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
   thresholds: ThresholdsSchema,
+  uncertainty: z.literal(EVIDENCE_COVERAGE_V2_UNCERTAINTY),
+  authority: z.literal(EVIDENCE_COVERAGE_V2_AUTHORITY_NOTICE),
+} as const;
+
+const EvidenceCoverageV2AvailableShapeSchema = z.strictObject({
+  ...EvidenceCoverageV2ReportCommonShape,
+  status: z.literal("available"),
   coverage: z.number().min(0).max(100),
-  verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
+  verdict: z.enum(["insufficient", "partial", "sufficient"]),
   action: z.enum(["block", "caution", "proceed"]),
-  proposedExitCode: z.union([z.literal(0), z.literal(2), z.literal(3)]),
+  proposedExitCode: z.union([z.literal(0), z.literal(2)]),
   parameters: z.array(EvidenceCoverageV2ParameterResultSchema)
     .max(EVIDENCE_COVERAGE_V2_LIMITS.maxParameters),
   failedGates: z.array(EvidenceCoverageV2GateFailureSchema)
     .max(EVIDENCE_COVERAGE_V2_LIMITS.maxGateFailures),
   hasConflicts: z.boolean(),
-  uncertainty: z.literal(EVIDENCE_COVERAGE_V2_UNCERTAINTY),
-  authority: z.literal(EVIDENCE_COVERAGE_V2_AUTHORITY_NOTICE),
 });
 
 export type EvidenceCoverageV2Available = z.infer<typeof EvidenceCoverageV2AvailableShapeSchema>;
+
+const EvidenceCoverageV2InvalidShapeSchema = z.strictObject({
+  ...EvidenceCoverageV2ReportCommonShape,
+  status: z.literal("invalid"),
+  coverage: z.null(),
+  verdict: z.literal("invalid"),
+  action: z.literal("block"),
+  proposedExitCode: z.literal(3),
+  parameters: z.tuple([]),
+  failedGates: z.tuple([]),
+  hasConflicts: z.literal(false),
+});
+export type EvidenceCoverageV2Invalid = z.infer<typeof EvidenceCoverageV2InvalidShapeSchema>;
+export type EvidenceCoverageV2Report = EvidenceCoverageV2Available | EvidenceCoverageV2Invalid;
 
 function failedGates(
   assessment: NormalizedEvidenceCoverageV2Assessment,
@@ -75,14 +93,14 @@ function failedGates(
 function buildEvidenceCoverageV2Report(
   assessment: NormalizedEvidenceCoverageV2Assessment,
   registry: EvidenceCoverageV2Registry,
-): EvidenceCoverageV2Available {
+): EvidenceCoverageV2Report {
   const profile = registry.profile(assessment.workflow);
   if (assessment.integrity.status === "failed") {
     const assessmentDigest = hashText(JSON.stringify(assessment));
     const withoutReportDigest = {
       method: "evidence-coverage-v2" as const,
       schemaVersion: 2 as const,
-      status: "available" as const,
+      status: "invalid" as const,
       workflow: assessment.workflow,
       identity: assessment.identity,
       integrity: assessment.integrity,
@@ -91,20 +109,20 @@ function buildEvidenceCoverageV2Report(
       facts: assessment.facts,
       assessmentDigest,
       thresholds: profile.thresholds,
-      coverage: 0,
+      coverage: null,
       verdict: "invalid" as const,
       action: "block" as const,
       proposedExitCode: 3 as const,
-      parameters: [],
-      failedGates: [],
+      parameters: [] as const,
+      failedGates: [] as const,
       hasConflicts: false,
       uncertainty: EVIDENCE_COVERAGE_V2_UNCERTAINTY,
       authority: EVIDENCE_COVERAGE_V2_AUTHORITY_NOTICE,
     };
-    return {
+    return EvidenceCoverageV2InvalidShapeSchema.parse({
       ...withoutReportDigest,
       reportDigest: hashText(JSON.stringify(withoutReportDigest)),
-    };
+    });
   }
   const score = scoreEvidenceCoverageV2(assessment, registry);
   const gates = failedGates(assessment, score.parameters, registry);
@@ -153,7 +171,7 @@ function buildEvidenceCoverageV2Report(
 }
 
 function assessmentFromReport(
-  report: EvidenceCoverageV2Available,
+  report: EvidenceCoverageV2Report,
 ): NormalizedEvidenceCoverageV2Assessment {
   return NormalizedEvidenceCoverageV2AssessmentSchema.parse({
     method: "evidence-coverage-facts-v2",
@@ -168,7 +186,10 @@ function assessmentFromReport(
 }
 
 export function createEvidenceCoverageV2AvailableSchema(registry: EvidenceCoverageV2Registry) {
-  return EvidenceCoverageV2AvailableShapeSchema.superRefine((report, context) => {
+  return z.union([
+    EvidenceCoverageV2AvailableShapeSchema,
+    EvidenceCoverageV2InvalidShapeSchema,
+  ]).superRefine((report, context) => {
     try {
       const expected = buildEvidenceCoverageV2Report(assessmentFromReport(report), registry);
       if (!isDeepStrictEqual(expected, report)) {
@@ -188,8 +209,7 @@ export function createEvidenceCoverageV2AvailableSchema(registry: EvidenceCovera
 
 export const EvidenceCoverageV2AvailableSchema =
   createEvidenceCoverageV2AvailableSchema(evidenceCoverageV2Registry);
-
-export type EvidenceCoverageV2Report = z.infer<typeof EvidenceCoverageV2AvailableSchema>;
+export const EvidenceCoverageV2ReportSchema = EvidenceCoverageV2AvailableSchema;
 
 export function createEvidenceCoverageV2ProjectionSchema(registry: EvidenceCoverageV2Registry) {
   return z.union([

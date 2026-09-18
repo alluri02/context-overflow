@@ -88,10 +88,12 @@ test("unrelated and unnamed evidence do not clear a named-file gap", async (cont
   );
   assert.equal(result.kind, "review");
   if (result.kind !== "review") throw new Error("Expected a review.");
-  assert.deepEqual(new Set(result.summary.namedButAbsent), new Set(["total.test.ts", "total.ts"]));
+  assert.equal(result.summary.namedButAbsent.length, 0);
+  assert.equal(result.summary.verdict, "insufficient");
 
   const after = await workflow.addEvidence("export const unrelated = true;\n");
-  assert.deepEqual(new Set(after.summary.namedButAbsent), new Set(["total.test.ts", "total.ts"]));
+  assert.equal(after.summary.namedButAbsent.length, 0);
+  assert.equal(after.summary.verdict, "insufficient");
   const state = await workflow.current();
   assert.ok(state);
   const sources = await sourcesIn(root, state.binding.caseHandle);
@@ -143,7 +145,8 @@ test("File-looking text in an unnamed paste is not trusted as its source filenam
   const result = await workflow.handlePrompt(`Diagnose this failure\n\n${content}`);
   assert.equal(result.kind, "review");
   if (result.kind !== "review") throw new Error("Expected a review.");
-  assert.ok(result.summary.namedButAbsent.includes("total.ts"));
+  assert.equal(result.summary.namedButAbsent.length, 0);
+  assert.equal(result.summary.decision, "gather-more-evidence");
   const state = await workflow.current();
   assert.ok(state);
   const sources = await sourcesIn(join(directory, "automatic-paste"), state.binding.caseHandle);

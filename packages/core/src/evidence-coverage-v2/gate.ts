@@ -13,14 +13,11 @@ export const EvidenceCoverageGateV2Schema = z.strictObject({
   reportDigest: HashSchema,
   reasons: z.array(DescriptionSchema).max(64),
 }).superRefine((gate, context) => {
-  const expected = gate.decision === "proceed"
-    ? gate.enforcement === "caution" ? 0 : 0
-    : gate.exitCode;
-  if (gate.decision === "proceed" && gate.exitCode !== expected) {
+  if (gate.decision === "proceed"
+    && (gate.exitCode !== 0 || gate.enforcement === "blocking")) {
     context.addIssue({
       code: "custom",
-      path: ["exitCode"],
-      message: "Proceeding Evidence Coverage gates must use exit code 0.",
+      message: "Proceeding Evidence Coverage gates must be advisory or caution with exit code 0.",
     });
   }
   if (gate.decision === "gather-more-evidence"
@@ -51,6 +48,10 @@ export function createEvidenceCoverageGateV2(
     reportDigest: report.reportDigest,
     reasons: report.verdict === "sufficient"
       ? []
+      : report.verdict === "invalid"
+        ? [report.integrity.status === "failed"
+          ? report.integrity.reason
+          : "Evidence Coverage integrity is invalid."]
       : report.failedGates.length > 0
         ? report.failedGates.map(({ finding }) => finding)
         : report.parameters

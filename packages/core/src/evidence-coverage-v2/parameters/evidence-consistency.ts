@@ -20,7 +20,6 @@ export const evidenceConsistencyParameter = Object.freeze({
       id: "evidence_consistency",
       status,
       provenanceIds: fact.provenanceIds,
-      requiredSupport: [["visible-evidence", "verified-retrieval", "run-revision"]],
       finding: status === "satisfied"
         ? fact.conflicts.length === 0
           ? "No contradictory verified evidence is recorded."

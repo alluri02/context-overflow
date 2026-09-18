@@ -10,7 +10,7 @@ import { ingest } from "@context-overflow/intake";
 import { prepareContext } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { createReceiptSummary, startReview } from "@context-overflow/review";
-import type { ReceiptSummary } from "@context-overflow/review";
+import type { LegacyReceiptSummary } from "@context-overflow/review";
 import { formatAttackReport, runAttacks } from "./attack.js";
 import type { AttackReport } from "./attack.js";
 import { InputError } from "./input.js";
@@ -18,7 +18,7 @@ import { InputError } from "./input.js";
 const RULE = "-".repeat(78);
 
 interface Stage {
-  readonly summary: ReceiptSummary;
+  readonly summary: LegacyReceiptSummary;
   readonly caseFile: CaseFile;
   readonly replayTokens: number;
 }
@@ -42,6 +42,9 @@ async function prepareStage(
   const store = await FileSystemStore.open(join(directory, label), { create: true });
   const prepared = await prepareContext(intake, store);
   const summary = createReceiptSummary(await startReview(store, prepared.caseHandle));
+  if (summary.schemaVersion !== 1) {
+    throw new InputError("invalid-input", "The legacy demo unexpectedly produced a pipeline receipt.");
+  }
   const caseFile = await exportCaseFile(store, prepared.caseHandle, { producedAt });
   return {
     summary,

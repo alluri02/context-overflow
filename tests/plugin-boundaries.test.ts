@@ -19,6 +19,7 @@ import { intakeOf } from "./evidence-helpers.ts";
 import { pluginFixture, syntheticSource } from "./plugin-helpers.ts";
 
 const signal = () => new AbortController().signal;
+const legacyReadySource = "ERROR synthetic PRIVATE_SOURCE_SENTINEL\n".repeat(80);
 
 test("machine preparation only accepts configured source IDs; default receipts never include source/request/payload or paths", async (context) => {
   const fixture = await pluginFixture(context);
@@ -42,9 +43,11 @@ test("machine preparation only accepts configured source IDs; default receipts n
   const receipt = await fixture.prepare();
   const encoded = JSON.stringify(receipt);
   assert.equal(receipt.status, "pending");
-  assert.equal(receipt.readiness, "ready");
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
+  assert.equal(receipt.gate.decision, "proceed");
   assert.ok(!encoded.includes("PRIVATE_SOURCE_SENTINEL") && !encoded.includes("synthetic.log") && !encoded.includes(fixture.workspace));
-  assert.ok(Buffer.byteLength(encoded) < 12 * 1024);
+  assert.ok(Buffer.byteLength(encoded) < 16 * 1024);
   const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
   const facts = FactsSchema.parse(await fixture.runtime.call("context_facts", bound, signal()));
   assert.equal(facts.signals.signals.length, 7);
@@ -68,13 +71,20 @@ test("configured-source freshness uses exact hashes and always returns the suffi
   assert.equal(current.status, "match");
   assert.deepEqual(current.comparison.captured, current.comparison.current);
   assert.deepEqual(current.comparison.differences, []);
-  assert.equal((current.receipt as typeof receipt).gate.sufficiency.percent, receipt.gate.sufficiency.percent);
+  assert.equal(current.receipt.schemaVersion, 2);
+  assert.equal(receipt.schemaVersion, 2);
+  if (current.receipt.schemaVersion !== 2 || receipt.schemaVersion !== 2) {
+    throw new Error("Expected pipeline receipt v2.");
+  }
+  assert.equal(current.receipt.evidenceCoverage.coverage, receipt.evidenceCoverage.coverage);
   assert.deepEqual(current.sources, [{ id: "selected", status: "match", capturedHash: receipt.sources[0]?.hash, currentHash: receipt.sources[0]?.hash }]);
 
   await writeFile(join(fixture.workspace, "synthetic.log"), `${syntheticSource}ERROR changed after capture\n`);
   const stale = FreshnessSchema.parse(await fixture.runtime.call("context_freshness", bound, signal()));
   assert.equal(stale.status, "mismatch");
-  assert.equal((stale.receipt as typeof receipt).gate.sufficiency.percent, receipt.gate.sufficiency.percent);
+  assert.equal(stale.receipt.schemaVersion, 2);
+  if (stale.receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
+  assert.equal(typeof stale.receipt.evidenceCoverage.coverage, "number");
   assert.equal((stale.sources as { status: string }[])[0]?.status, "mismatch");
   assert.equal(stale.comparison.differences[0]?.field, "source-content-hash");
   const encoded = JSON.stringify(stale);
@@ -91,7 +101,9 @@ test("scoped preparation uses configured ranges and returns the canonical suffic
     options: { neighborLines: 0 },
   }, signal()));
   assert.equal(receipt.status, "pending");
-  assert.equal(typeof receipt.gate.sufficiency.percent, "number");
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
+  assert.equal(typeof receipt.evidenceCoverage.coverage, "number");
   const store = await FileSystemStore.open(fixture.config.value.store, { create: false });
   const loaded = await loadPreparedContext(store, receipt.binding.anchorCaseHandle);
   assert.equal(loaded.root.schemaVersion, 3);
@@ -178,7 +190,7 @@ test("shared scoped intake rejects traversal, junctions and directory replacemen
 
 test("approved handoff sends only exact frozen payload to a labeled deterministic fake and never mutates approval", async () => {
   const store = new MemoryReviewStore();
-  const preparation = await prepareContext(intakeOf([{ id: "synthetic", content: syntheticSource }], "diagnose"), store, { neighborLines: 0 });
+  const preparation = await prepareContext(intakeOf([{ id: "synthetic", content: legacyReadySource }], "diagnose"), store, { neighborLines: 0 });
   const review = await startReview(store, preparation.caseHandle);
   let starts = 0;
   let received = "";
@@ -214,7 +226,7 @@ test("unsafe, tampered and cancelled handoffs fail closed; provider failures and
   let calls = 0;
   const fake: FreshContextAdapter = { model: "deterministic-test-fake", async run(prompt) { calls++; await prompt(); return "response"; } };
   await assert.rejects(() => approvedHandoff(store, { anchor: prepared.caseHandle, binding: unsafe.binding, decisionId: randomUUID() }, fake, signal()));
-  const ready = await prepareContext(intakeOf([{ id: "synthetic", content: syntheticSource }], "diagnose"), store);
+  const ready = await prepareContext(intakeOf([{ id: "synthetic", content: legacyReadySource }], "diagnose"), store);
   const review = await startReview(store, ready.caseHandle);
   const approved = await recordUserDecision(store, ready.caseHandle, review.binding, "approve");
   assert.ok(approved.state.decision);

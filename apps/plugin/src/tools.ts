@@ -6,11 +6,16 @@ import { ingest, readSource } from "@context-overflow/intake";
 import { prepareScopedContext } from "@context-overflow/reducer";
 import { startPreview } from "@context-overflow/preview";
 import {
-  addEvidenceReview, createFactsSummary, createReceiptSummary, inspectReceipt, loadReview, receiptPage, reprepareReview,
+  addEvidenceReview, createFactsSummary, createReceiptSummary, inspectReceipt, intakeWithEvidence,
+  loadReview, receiptPage, reprepareReview,
   restoreReview, revokeReview, reviewText, safeDisplay,
 } from "@context-overflow/review";
 import type { ContextPipelineProjectionContext } from "@context-overflow/review";
-import { preparePipelineReview } from "./pipeline-composition.js";
+import {
+  createPluginEvidenceCoveragePorts,
+  preparePipelineReview,
+} from "./pipeline-composition.js";
+import { configuredRetrievalCapability } from "./evidence-coverage/retrieval-capability.js";
 import {
   AnchorSchema, BoundSchema, EmptySchema, FreshnessSchema, HandoffResultSchema, HandoffSchema, InspectSchema, OpenReviewSchema,
   FactsSchema, PageSchema, PLUGIN_LIMITS, PrepareSchema, ReceiptSchema, RestoreSchema, RetrieveSchema, ScopedPrepareSchema,
@@ -159,6 +164,13 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
       && JSON.stringify(review.pipeline.body.originalAnalysis.authorizedSourceComparisons ?? []) !== JSON.stringify(comparisons)) {
       review = await reprepareReview(store, anchor, binding, {
         authorizedSourceComparisons: comparisons,
+        evidenceCoverage: createPluginEvidenceCoveragePorts(
+          review.preparation.root.intake,
+          {
+            authorizedSourceComparisons: comparisons,
+            retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+          },
+        ),
         signal,
       });
     }
@@ -211,6 +223,10 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             reductionOptions: input.options,
             projectionFactory: configuredProjectionFactory,
             authorizedSourceComparisons: equalSourceComparisons(intake),
+            evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
+              authorizedSourceComparisons: equalSourceComparisons(intake),
+              retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+            }),
           },
           signal,
         })));
@@ -261,12 +277,16 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             anchorCaseHandle: anchor,
             projectionFactory: configuredProjectionFactory,
             authorizedSourceComparisons: equalSourceComparisons(intake),
+            evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
+              authorizedSourceComparisons: equalSourceComparisons(intake),
+              retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+            }),
           },
           signal,
         })));
       }),
     defineTool("context_open_review",
-      "Explicitly start/reopen the loopback user preview for an independently saved anchor; this supersedes approval. Returns a URL plus a `label` carrying the evidence sufficiency score, for the HUMAN to inspect and click, not permission for an agent to approve. Render them as a single link so the score is legible before the panel is opened. Closing the server does not revoke a decision.",
+      "Explicitly start/reopen the loopback user preview for an independently saved anchor; this supersedes approval. Returns a URL plus a `label` carrying the authoritative Evidence Coverage score for the HUMAN to inspect and click, not permission for an agent to approve. Closing the server does not revoke a decision.",
       AnchorSchema, OpenReviewSchema, false, async ({ anchor }, signal) => {
         if (preview !== undefined) {
           await preview.close();
@@ -277,7 +297,15 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
           store,
           caseHandle: anchor,
           onError,
-          addEvidence: (binding, evidence) => addEvidenceReview(store, anchor, binding, evidence),
+          addEvidence: async (binding, evidence) => {
+            const current = await loadReview(store, anchor, binding);
+            const intake = intakeWithEvidence(current.preparation, evidence);
+            return addEvidenceReview(store, anchor, binding, evidence, {
+              evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
+                retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+              }),
+            });
+          },
         });
         preview = opened;
         if (signal.aborted) {
@@ -289,13 +317,14 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
         return {
           url: opened.url,
           receipt,
-          label: receipt.pipeline?.evidenceCoverageV2?.status === "available"
-            ? sufficiencyLabel(
-              Math.round(receipt.pipeline.evidenceCoverageV2.coverage),
-              receipt.pipeline.evidenceCoverageV2.verdict === "invalid"
-                ? "insufficient" : receipt.pipeline.evidenceCoverageV2.verdict,
-              "Open local review",
-            )
+          label: receipt.schemaVersion === 2
+            ? receipt.evidenceCoverage.coverage === null
+              ? "Evidence Coverage invalid — Open local review"
+              : sufficiencyLabel(
+                receipt.evidenceCoverage.coverage,
+                receipt.evidenceCoverage.verdict,
+                "Open local review",
+              )
             : sufficiencyLabel(receipt.gate.sufficiency.percent, receipt.gate.sufficiency.verdict, "Open local review"),
         };
       }),
@@ -331,12 +360,55 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
       }),
     defineTool("context_restore",
       "Explicitly restore one exact omission in the current binding, validate a new case and invalidate approval. Requires fresh human review; never approves or invokes a model.",
-      RestoreSchema, ReceiptSchema, false, async ({ anchor, binding, transformationId }, signal) =>
-        projectReceipt(createReceiptSummary(await restoreReview(await scopedStore(signal), anchor, binding, transformationId)))),
+      RestoreSchema, ReceiptSchema, false, async ({ anchor, binding, transformationId }, signal) => {
+        const store = await scopedStore(signal);
+        const current = await loadReview(store, anchor, binding);
+        return projectReceipt(createReceiptSummary(await restoreReview(
+          store,
+          anchor,
+          binding,
+          transformationId,
+          {
+            evidenceCoverage: createPluginEvidenceCoveragePorts(
+              current.preparation.root.intake,
+              {
+                ...(current.pipeline?.body.originalAnalysis.authorizedSourceComparisons === undefined
+                  ? {}
+                  : {
+                  authorizedSourceComparisons:
+                    current.pipeline.body.originalAnalysis.authorizedSourceComparisons,
+                  }),
+                retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+              },
+            ),
+          },
+        )));
+      }),
     defineTool("context_reprepare",
       "Explicitly reprepare this exact review retaining restoration choices. Invalidates approval even if payload bytes are unchanged; requires a fresh human decision.",
-      BoundSchema, ReceiptSchema, false, async ({ anchor, binding }, signal) =>
-        projectReceipt(createReceiptSummary(await reprepareReview(await scopedStore(signal), anchor, binding)))),
+      BoundSchema, ReceiptSchema, false, async ({ anchor, binding }, signal) => {
+        const store = await scopedStore(signal);
+        const current = await loadReview(store, anchor, binding);
+        return projectReceipt(createReceiptSummary(await reprepareReview(
+          store,
+          anchor,
+          binding,
+          {
+            evidenceCoverage: createPluginEvidenceCoveragePorts(
+              current.preparation.root.intake,
+              {
+                ...(current.pipeline?.body.originalAnalysis.authorizedSourceComparisons === undefined
+                  ? {}
+                  : {
+                  authorizedSourceComparisons:
+                    current.pipeline.body.originalAnalysis.authorizedSourceComparisons,
+                  }),
+                retrievalCapability: configuredRetrievalCapability(config.value.allowContentTools),
+              },
+            ),
+          },
+        )));
+      }),
     defineTool("context_revoke",
       "Explicitly invalidate this exact review without handing off. Cannot retract bytes already sent by an earlier authorized call.",
       BoundSchema, RevokedSchema, false, async ({ anchor, binding }, signal) => {

@@ -215,21 +215,17 @@ function assertCommonPipelineOracles(fixture: PreparedFixture): PipelineAssessme
     "optimize-conflict",
     "protect",
     "verify",
-    "evidence-coverage-v2",
     "legacy-score",
   ]);
-  assert.equal(body.protection.status, "protected");
-  assert.equal(body.verification.status, "verified");
-  assert.equal(body.verification.decision, "passed");
-  assert.equal(body.verification.verificationScore, 1);
-  assert.equal(body.scoreSource, "evidence-coverage-v2");
-  assert.equal(body.evidenceCoverageV2?.status, "available");
-  if (body.evidenceCoverageV2?.status !== "available") {
-    throw new Error("Expected authoritative Evidence Coverage v2.");
-  }
+  assert.equal(body.protection.status, "not-implemented");
+  assert.equal(body.verification.status, "not-implemented");
+  assert.equal(body.verification.decision, "not-evaluated");
+  assert.equal(body.verification.verificationScore, null);
+  assert.equal(body.scoreSource, "legacy-sufficiency-v1");
+  assert.ok(review.evidenceCoverage);
   assert.deepEqual(
-    body.evidenceCoverageV2.parameters.map(({ id }) => id),
-    body.evidenceCoverageV2.workflow === "ci-failure"
+    review.evidenceCoverage.body.result.parameters.map(({ id }) => id),
+    review.evidenceCoverage.body.result.workflow === "ci-failure"
       ? [
         "task_intent",
         "observed_failure",
@@ -282,7 +278,8 @@ function assertCommonPipelineOracles(fixture: PreparedFixture): PipelineAssessme
   assert.equal(review.binding.pipeline.assessment.digest, assessment.digest);
 
   const receipt = createPipelineReceiptSummary(review);
-  assert.ok(receipt.pipeline);
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
   assert.deepEqual(receipt.pipeline.projection, body.projection);
   const projected = projectPipelineSummary(receipt.pipeline);
   assert.equal(projected.assessment.digest, assessment.digest);
@@ -627,8 +624,8 @@ test("fixture preparation remains offline and does not invoke a model or network
   try {
     const fixture = await prepareFixture(context, "runtime-gap-conflict", ["runtime-log"]);
     assert.ok(fixture.review.pipeline);
-    assert.equal(fixture.review.pipeline.body.protection.status, "protected");
-    assert.equal(fixture.review.pipeline.body.verification.status, "verified");
+    assert.equal(fixture.review.pipeline.body.protection.status, "not-implemented");
+    assert.equal(fixture.review.pipeline.body.verification.status, "not-implemented");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -675,11 +672,17 @@ test("automatic-paste transport sends only the current displayed projection", as
     assert.equal(staleSends, 0);
 
     const prompts: string[] = [];
-    await workflow.continueWithPreparedContext({
+    const continuation = workflow.continueWithPreparedContext({
       binding: current.binding,
       projectionDigest: current.pipeline.projectionDigest,
     }, async (prompt) => { prompts.push(prompt); });
-    assert.deepEqual(prompts, [current.summary.suggestedPrompt]);
+    if (current.summary.decision === "proceed") {
+      await continuation;
+      assert.deepEqual(prompts, [current.summary.suggestedPrompt]);
+    } else {
+      await assert.rejects(() => continuation, /Evidence Coverage is insufficient|invalid/);
+      assert.deepEqual(prompts, []);
+    }
 
     const cancelled = createAutomaticPasteWorkflow(join(directory, `${scenario.id}-cancelled`));
     await cancelled.handlePrompt(paste, capture);

@@ -1,4 +1,4 @@
-// Canonical rendering of the evidence sufficiency score wherever it is shown outside the
+// Canonical rendering of the Evidence Coverage score wherever it is shown outside the
 // review panel: the canvas host chrome, and the clickable link the agent puts in the
 // conversation. One formatter means the number beside the panel title, the number in the
 // chat link and the number inside the panel body cannot drift apart.
@@ -11,8 +11,8 @@
 // percentage would be worse than none, because the point of the score is that it is
 // derived from the evidence rather than guessed.
 export function sufficiencyLabel(percent: unknown, detail: unknown, fallback: string): string {
-  if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100) return fallback;
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return fallback;
   return typeof detail === "string" && detail.length > 0
-    ? `Sufficiency ${percent}% · ${detail}`
-    : `Sufficiency ${percent}%`;
+    ? `Evidence Coverage ${percent}% · ${detail}`
+    : `Evidence Coverage ${percent}%`;
 }
