@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { aggregateAudit, readAuditDirectory } from "@context-overflow/observability";
+import { aggregateAudit, projectContextAssessment, readAuditDirectory } from "@context-overflow/observability";
+import { FileSystemStore } from "@context-overflow/retrieval";
+import { loadReview } from "@context-overflow/review";
 import { createAutomaticPasteWorkflow } from "../apps/plugin/dist/paste-workflow.js";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
@@ -146,4 +148,52 @@ test("an edited unassessed prompt invalidates the offer instead of claiming asse
   assert.equal(report.metrics.invalidated, 1);
   assert.equal(report.metrics.submissions, 0);
   assert.equal(report.quality.issues.length, 0);
+});
+
+test("every production preparation revision persists its exact ContextAssessment and CQ outcomes", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const auditRoot = join(directory, "telemetry");
+  const workflowRoot = join(directory, "automatic-paste");
+  const workflow = createAutomaticPasteWorkflow(workflowRoot, {
+    telemetry: { auditRoot, appVersion: "0.3.0", host: "copilot" },
+  });
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  await workflow.handlePrompt(`Fix this failing test\n\n${source}`);
+  const firstState = await workflow.current();
+  assert.ok(firstState?.schemaVersion === 2 && firstState.pipeline !== null);
+  const store = await FileSystemStore.open(join(workflowRoot, "store"), { create: false });
+  const firstReview = await loadReview(store, firstState.anchor, firstState.binding);
+  assert.ok(firstReview.pipeline?.body.contextAssessment);
+
+  const secondState = await workflow.addEvidence([
+    "Caused by: Error: total returned the wrong value",
+    "at total (total.ts:7:3)",
+    "Expected: 4",
+    "Received: 3",
+  ].join("\n"), "total.test-output.txt", "added-cause");
+  assert.ok(secondState.schemaVersion === 2 && secondState.pipeline !== null);
+  const secondReview = await loadReview(store, secondState.anchor, secondState.binding);
+  assert.ok(secondReview.pipeline?.body.contextAssessment);
+  await workflow.closeTelemetry(true);
+
+  const dataset = await readAuditDirectory(auditRoot);
+  const snapshots = dataset.sessions[0]?.events
+    .filter((event) => event.eventType === "preparation.completed")
+    .map((event) => event.payload.snapshot) ?? [];
+  assert.equal(snapshots.length, 2);
+  assert.equal(snapshots[0]?.revision, 1);
+  assert.equal(snapshots[1]?.revision, 2);
+  assert.deepEqual(
+    snapshots[0]?.contextAssessment,
+    projectContextAssessment(firstReview.pipeline.body.contextAssessment),
+  );
+  assert.deepEqual(
+    snapshots[1]?.contextAssessment,
+    projectContextAssessment(secondReview.pipeline.body.contextAssessment),
+  );
+  assert.ok(snapshots.every((snapshot) =>
+    snapshot.contextAssessment.signals.length === 7
+    && snapshot.contextAssessment.signals.every((signal) =>
+      signal.hit === (signal.outcome === "detected"))));
+  assert.notEqual(snapshots[0]?.pipeline.assessmentDigest, snapshots[1]?.pipeline.assessmentDigest);
 });

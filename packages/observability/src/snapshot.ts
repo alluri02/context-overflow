@@ -22,12 +22,19 @@ function boundedDetail(value: string): { value: string; truncated: boolean } {
 }
 
 export function projectContextAssessment(assessment: ContextAssessment) {
+  const reason = boundedDetail(assessment.reason);
   return AuditContextAssessmentSchema.parse({
     schemaVersion: assessment.schemaVersion,
     classification: assessment.classification,
     intentConfidence: assessment.intentConfidence,
+    reason: reason.value,
+    reasonTruncated: reason.truncated,
     tokens: assessment.tokens,
-    signals: assessment.signals,
+    signals: assessment.signals.map((signal) => ({
+      id: signal.id,
+      outcome: signal.outcome ?? (signal.hit ? "detected" : "not-evaluated"),
+      hit: signal.hit,
+    })),
     missingOrIncompleteEvidence: assessment.missingOrIncompleteEvidence.map((finding) => {
       const description = boundedDetail(finding.description);
       const suggestions = finding.suggestedNextEvidence.slice(0, 2).map(boundedDetail);

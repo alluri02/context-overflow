@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  ContextAssessmentSchema, HashSchema, RetrievalHandleSchema,
+  ContextAssessmentSchema, EvaluationOutcomeSchema, HashSchema, RetrievalHandleSchema,
 } from "@context-overflow/core";
 import { PipelineReviewBindingSchema } from "@context-overflow/review";
 
@@ -72,16 +72,24 @@ const ContextAssessmentFindingSchema = z.strictObject({
   suggestedNextEvidence: z.array(FindingDetailSchema).max(2),
   detailsTruncated: z.boolean(),
 });
+const ContextAssessmentSignalSchema = ContextAssessmentSchema.shape.signals.element.extend({
+  outcome: EvaluationOutcomeSchema,
+});
 export const AuditContextAssessmentSchema = z.strictObject({
   schemaVersion: ContextAssessmentSchema.shape.schemaVersion,
   classification: ContextAssessmentSchema.shape.classification,
   intentConfidence: ContextAssessmentSchema.shape.intentConfidence,
+  reason: FindingDetailSchema,
+  reasonTruncated: z.boolean(),
   tokens: ContextAssessmentSchema.shape.tokens,
-  signals: ContextAssessmentSchema.shape.signals,
+  signals: z.array(ContextAssessmentSignalSchema).length(7),
   missingOrIncompleteEvidence: z.array(ContextAssessmentFindingSchema).max(128),
 }).superRefine((assessment, context) => {
   if (new Set(assessment.signals.map(({ id }) => id)).size !== assessment.signals.length) {
     context.addIssue({ code: "custom", path: ["signals"], message: "Context assessment signal IDs must be unique." });
+  }
+  if (assessment.signals.some((signal) => signal.hit !== (signal.outcome === "detected"))) {
+    context.addIssue({ code: "custom", path: ["signals"], message: "Context assessment hits must agree with their outcomes." });
   }
   if (assessment.tokens.reduced !== Math.max(0, assessment.tokens.original - assessment.tokens.final)) {
     context.addIssue({ code: "custom", path: ["tokens", "reduced"], message: "Reduced tokens must match the canonical context assessment." });

@@ -128,6 +128,8 @@ export function SessionTable({ sessions, onOpen }: { sessions: AuditSessionSumma
   </tbody></table></div>;
 }
 
-export function SignalBadge({ hit }: { hit: boolean }) {
-  return <Badge tone={hit ? "positive" : "neutral"}>{hit && <Icon name="check" size={12}/>} {hit ? "hit" : "not hit"}</Badge>;
+export function SignalBadge({ hit, outcome }: { hit: boolean; outcome: string }) {
+  return <Badge tone={hit ? "demo" : outcome === "error" || outcome === "insufficient-evidence" ? "warning" : "neutral"}>
+    {hit && <Icon name="check" size={12}/>} {humanize(outcome)}
+  </Badge>;
 }

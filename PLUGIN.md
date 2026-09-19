@@ -102,8 +102,10 @@ pipeline's bounded `ContextAssessment` metrics projection together with offer,
 decision, gate, and prepared-context submission events. It does not store
 source text, prompts, responses, or source paths. Missing-evidence records retain
 bounded assessment descriptions and up to two suggested next-evidence items so
-the session detail remains actionable. Recording is optional and failures never
-weaken or block the plugin's existing review and permission behavior.
+the session detail remains actionable. Each revision retains all seven CQ
+evaluation outcomes and hit flags plus a bounded workflow-classification reason.
+Recording is optional and failures never weaken or block the plugin's existing
+review and permission behavior.
 
 Inspect or disable the setting with:
 

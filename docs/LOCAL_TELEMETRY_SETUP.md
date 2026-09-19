@@ -144,3 +144,5 @@ Restart the host after disabling telemetry.
   not stored in the audit files.
 - Missing-evidence entries include bounded assessment descriptions and up to
   two suggested next-evidence items.
+- Every assessment revision stores all seven CQ outcomes and hit flags plus the
+  bounded workflow-classification reason.

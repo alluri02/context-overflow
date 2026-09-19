@@ -55,7 +55,7 @@ test("audit contracts keep metadata bounded, forbid content bags, and enforce ho
       ...preparation.payload,
       snapshot: {
         ...preparation.payload.snapshot,
-        contextAssessment: { ...preparation.payload.snapshot.contextAssessment, reason: "PRIVATE_SENTINEL" },
+        contextAssessment: { ...preparation.payload.snapshot.contextAssessment, reason: "x".repeat(257) },
       },
     },
   }).success, false);
@@ -103,7 +103,10 @@ test("a validated plugin review projects its exact ContextAssessment into teleme
   assert.equal(snapshot.pipeline.assessmentDigest, review.pipeline.digest);
   assert.equal(snapshot.pipeline.projectionDigest, review.pipeline.body.projection.textHash);
   assert.equal(snapshot.contextAssessment.signals.length, 7);
-  assert.equal(Object.hasOwn(snapshot.contextAssessment, "reason"), false);
+  assert.ok(snapshot.contextAssessment.reason.length > 0);
+  assert.equal(typeof snapshot.contextAssessment.reasonTruncated, "boolean");
+  assert.ok(snapshot.contextAssessment.signals.every((signal) =>
+    signal.hit === (signal.outcome === "detected")));
   assert.ok(snapshot.contextAssessment.missingOrIncompleteEvidence.every((finding) =>
     finding.description.length > 0
     && finding.suggestedNextEvidence.length > 0

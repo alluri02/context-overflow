@@ -118,11 +118,14 @@ class SyntheticRecorder {
         reduced: Math.max(0, originalTokens - preparedTokens),
         reducedPercent: originalTokens === 0 ? 0 : Math.round(Math.max(0, originalTokens - preparedTokens) / originalTokens * 100),
       },
-      signals: SIGNAL_IDS.map((id) => ({
-        id,
-        hit: id === "CQ-02" || id === "CQ-04" || (id === "CQ-03" && missingOrIncompleteEvidence.length > 0)
-          || (id === "CQ-06" && missingOrIncompleteEvidence.length > 0),
-      })),
+      signals: SIGNAL_IDS.map((id) => {
+        const hit = id === "CQ-02" || id === "CQ-04" || (id === "CQ-03" && missingOrIncompleteEvidence.length > 0)
+          || (id === "CQ-06" && missingOrIncompleteEvidence.length > 0);
+        const outcome = hit ? "detected"
+          : id === "CQ-05" ? "not-applicable"
+            : id === "CQ-07" ? "not-evaluated" : "not-detected";
+        return { id, hit, outcome };
+      }),
       missingOrIncompleteEvidence,
     });
     const assessmentDigest = hashText(`manufactured-assessment:${preparationId}`);

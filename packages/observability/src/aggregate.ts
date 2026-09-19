@@ -346,6 +346,7 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
       reducedTokens: assessment.tokens.reduced, reducedPercent: assessment.tokens.reducedPercent,
       contributesToSavings: contributes, sourceCount: snapshot.sourceCount,
       classification: assessment.classification, intentConfidence: assessment.intentConfidence,
+      reason: assessment.reason, reasonTruncated: assessment.reasonTruncated,
       signals: assessment.signals,
       missingOrIncompleteEvidence: assessment.missingOrIncompleteEvidence,
       pipeline: snapshot.pipeline,

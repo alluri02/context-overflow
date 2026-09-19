@@ -104,7 +104,9 @@ export interface AuditPreparationView {
   sourceCount: number;
   classification: ContextClassification;
   intentConfidence: number;
-  signals: ContextAssessment["signals"];
+  reason: string;
+  reasonTruncated: boolean;
+  signals: Array<ContextAssessment["signals"][number] & { outcome: NonNullable<ContextAssessment["signals"][number]["outcome"]> }>;
   missingOrIncompleteEvidence: Array<Pick<
     ContextAssessment["missingOrIncompleteEvidence"][number],
     "findingId" | "detectorId" | "requirement" | "status" | "description" | "suggestedNextEvidence"
