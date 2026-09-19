@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { cp, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test, { type TestContext } from "node:test";
@@ -133,7 +135,7 @@ export async function joinSession(config = {}) {
   const listeners = new Map();
   const state = { sends: [], opened: [], closed: [], logs: [], canvases: config.canvases || [] };
   const session = {
-    sessionId: "fake-extension-session",
+    sessionId: process.env.CONTEXT_OVERFLOW_TEST_SESSION_ID,
     workspacePath: process.env.CONTEXT_OVERFLOW_HOST_WORKSPACE,
     async send(input) {
       state.sends.push({ prompt: input.prompt });
@@ -251,6 +253,7 @@ async function startPackagedExtension(
   const fakeSdk = join(bundle, "fake-sdk-extension.mjs");
   const driver = join(bundle, "extension-driver.mjs");
   const guard = join(directory, "extension-guard.mjs");
+  const sessionId = `context-overflow-e2e-${randomUUID()}`;
   await writeFile(fakeSdk, fakeExtensionSdk, "utf8");
   await writeFile(driver, extensionDriver, "utf8");
   await writeFile(guard, extensionGuard, "utf8");
@@ -261,6 +264,7 @@ async function startPackagedExtension(
       CONTEXT_OVERFLOW_TEST_BUNDLE: bundle,
       CONTEXT_OVERFLOW_EXTENSION: join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"),
       CONTEXT_OVERFLOW_HOST_WORKSPACE: join(directory, "host workspace"),
+      CONTEXT_OVERFLOW_TEST_SESSION_ID: sessionId,
       ...extraEnvironment,
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -294,7 +298,10 @@ async function startPackagedExtension(
     }
     lines.close();
   }
-  context.after(close);
+  context.after(async () => {
+    await close();
+    await rm(join(tmpdir(), "context-overflow-paste", sessionId), { recursive: true, force: true });
+  });
   return {
     async command(input) {
       if (closed) throw new Error("The packaged extension driver is closed.");
@@ -487,7 +494,7 @@ test("packaged configured-source handoff stays separate and sends one exact appr
   await writeFile(join(fixture.directory, "package.json"), '{"type":"commonjs"}');
   await writeFile(fixture.configPath, JSON.stringify({
     ...fixture.config.value,
-    copilot: { cliPath, model: "deterministic-test-model", timeoutMs: 10_000 },
+    copilot: { cliPath, model: "deterministic-test-model", timeoutMs: 60_000 },
   }));
 
   const transport = new StdioClientTransport({

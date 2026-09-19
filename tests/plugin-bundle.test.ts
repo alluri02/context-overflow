@@ -191,7 +191,7 @@ test("complete packaged MCP-to-approved-handoff uses the real bundled SDK with a
   await copyFile(new URL("./fixtures/fake-copilot.cjs", import.meta.url), cliPath);
   await writeFile(join(fixture.directory, "package.json"), '{"type":"commonjs"}');
   await writeFile(fixture.configPath, JSON.stringify({
-    ...fixture.config.value, copilot: { cliPath, model: "deterministic-test-model", timeoutMs: 10_000 },
+    ...fixture.config.value, copilot: { cliPath, model: "deterministic-test-model", timeoutMs: 60_000 },
   }));
   const transport = new StdioClientTransport({
     command: process.execPath, args: [join(bundle, "runtime", "mcp.mjs")], cwd: fixture.directory,

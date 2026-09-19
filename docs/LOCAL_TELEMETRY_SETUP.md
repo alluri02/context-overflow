@@ -75,8 +75,8 @@ In a new Copilot session:
 1. Paste at least 40 lines, or approximately 1,000 tokens, of recognized
    developer evidence.
 2. Review the Context Overflow assessment.
-3. Continue with the assessed prompt, add evidence and rescore, choose the
-   original prompt, or cancel.
+3. Continue with the edited prompt, add evidence and rescore, choose the
+   original prompt, or cancel. Model advice for a different draft is discarded.
 4. Allow the turn to finish.
 
 By default, audit files are written under:

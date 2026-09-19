@@ -103,7 +103,7 @@ const reviewCanvas = createCanvas({
         }
         if (current) await closeReview(ctx.instanceId);
         try {
-            const opened = await (await runtime()).openCanvasReview(anchor);
+            const opened = await (await runtime()).openCanvasReview(anchor, session);
             const status = sufficiencyStatus(opened.sufficiency?.percent, opened.sufficiency?.verdict, "Current receipt");
             openReviews.set(ctx.instanceId, { ...opened, anchor, status });
             manualGateActive = true;
@@ -159,6 +159,7 @@ const automaticPasteCanvas = createCanvas({
             const workflow = await automaticWorkflow();
             const opened = await startAutomaticPasteCanvas({
                 workflow,
+                modelReview: (await runtime()).createAutomaticModelReview(session, workflow),
                 onContinue: async (prompt) => {
                     await session.send({ prompt });
                 },

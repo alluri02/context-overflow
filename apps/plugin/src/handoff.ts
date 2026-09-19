@@ -1,4 +1,4 @@
-import { TextSchema, hashText } from "@context-overflow/core";
+import { TextSchema, groundAnswer, hashText } from "@context-overflow/core";
 import type { ReviewStore } from "@context-overflow/retrieval";
 import { consumeApprovedReview, safeDisplay } from "@context-overflow/review";
 import { HandoffResultSchema, HandoffSchema, PLUGIN_LIMITS } from "./contracts.js";
@@ -18,6 +18,9 @@ export async function approvedHandoff(
   const approved = await consumeApprovedReview(store, anchor, binding, decisionId);
   signal.throwIfAborted();
   let sent = false;
+  // The exact frozen bytes the isolated session received, captured at the send
+  // point so grounding resolves claims against what was actually shown.
+  let approvedText = "";
   const response = await adapter.run(async () => {
     if (sent) {
       throw new PluginError("repeated-handoff", "Only one approved prompt may be sent per explicit handoff; automatic retries are disabled.");
@@ -26,6 +29,7 @@ export async function approvedHandoff(
     const current = await consumeApprovedReview(store, anchor, binding, decisionId);
     signal.throwIfAborted();
     sent = true;
+    approvedText = current.preparedText;
     return current.preparedText;
   }, signal);
   signal.throwIfAborted();
@@ -45,5 +49,6 @@ export async function approvedHandoff(
     approval: approved.approval,
     model: adapter.model,
     response: { encoding: "display-escaped", text: safeDisplay(response), hash: hashText(response), utf8Bytes },
+    grounding: groundAnswer(response, approvedText),
   });
 }

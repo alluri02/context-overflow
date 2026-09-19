@@ -323,6 +323,21 @@ export class AutomaticPasteAuditRecorder {
     });
   }
 
+  async invalidate(reason: "evidence-changed" | "reprepared" | "review-reopened" | "revoked" | "replaced" | "validation-failed"): Promise<void> {
+    await this.#record(async () => {
+      const current = this.#current;
+      if (current === null || current.suggestionId === null || current.presentedEventId === null || current.invalidatedEventId !== null) return;
+      const event = await this.#writer.emit("suggestion.invalidated", {
+        suggestionId: current.suggestionId,
+        reason,
+      }, {
+        workflowId: current.workflowId,
+        causedByEventId: current.presentedEventId,
+      });
+      this.#current = { ...current, invalidatedEventId: event.eventId };
+    });
+  }
+
   async presented(review: ValidatedReview): Promise<void> {
     await this.#record(async () => {
       const current = this.#current;

@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "packages/core" },
+    { "path": "packages/model-selection" },
     { "path": "packages/classifiers" },
     { "path": "packages/intake" },
     { "path": "packages/evidence" },
