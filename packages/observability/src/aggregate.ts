@@ -504,9 +504,13 @@ function modelSelectionMetrics(analyses: readonly SessionAnalysis[]): AuditModel
 }
 
 function selected(manifest: AuditManifest, filter: AuditFilter, asOf: string): boolean {
-  const day = manifest.startedAt.slice(0, 10);
+  const started = Date.parse(manifest.startedAt);
+  const from = filter.from === undefined ? null
+    : Date.parse(`${filter.from}T${filter.fromTime ?? "00:00"}:00.000Z`);
+  const to = filter.to === undefined ? null
+    : Date.parse(`${filter.to}T${filter.toTime ?? "23:59"}:59.999Z`);
   return (filter.mode === "all" || manifest.runMode === filter.mode) && Date.parse(manifest.startedAt) <= Date.parse(asOf)
-    && (filter.from === undefined || day >= filter.from) && (filter.to === undefined || day <= filter.to);
+    && (from === null || started >= from) && (to === null || started <= to);
 }
 
 function parseFilter(input: unknown): AuditFilter {
@@ -556,7 +560,13 @@ export function aggregateAudit(dataset: AuditDataset, input: unknown = {}): Audi
     counting: { basis: "context-assessment-v1", method: "estimate" },
     source: { kind: "local-files", readOnly: true, label: "Pinned local session files" },
     availableModes: [...availableModes].map(([mode, sessions]) => ({ mode, sessions })),
-    filters: { mode: filter.mode, from: filter.from ?? null, to: filter.to ?? null },
+    filters: {
+      mode: filter.mode,
+      from: filter.from ?? null,
+      to: filter.to ?? null,
+      fromTime: filter.fromTime ?? null,
+      toTime: filter.toTime ?? null,
+    },
     metrics, assessment: assessmentMetrics(analyses), modelSelection: modelSelectionMetrics(analyses),
     sessions: analyses.map((analysis) => analysis.summary).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || a.id.localeCompare(b.id)),
     trend: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)), reasons: reasonRows,

@@ -177,7 +177,7 @@ export async function startAuditDashboard(options: AuditDashboardOptions): Promi
       active += 1;
       try {
         if (url.pathname === "/api/audit/metrics" || url.pathname === "/api/audit/sessions") {
-          const parameters = query(url, ["mode", "from", "to", "asOf", ...(url.pathname.endsWith("/sessions") ? ["offset", "limit"] : [])]);
+          const parameters = query(url, ["mode", "from", "to", "fromTime", "toTime", "asOf", ...(url.pathname.endsWith("/sessions") ? ["offset", "limit"] : [])]);
           const { offset, limit, ...filters } = parameters;
           const parsed = AuditFilterSchema.safeParse({ mode, ...filters });
           if (!parsed.success) throw new DashboardHttpError(400, "invalid-query", "Use supported modes, valid UTC dates, and an ordered date range.");

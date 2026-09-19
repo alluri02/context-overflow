@@ -193,8 +193,23 @@ test("simulated data is excluded by default and filters select consistent whole-
   const recent = aggregateAudit(mixed, { mode: "all", from: "2026-09-16", to: "2026-09-16" });
   assert.ok(recent.metrics.sessions > 0 && recent.metrics.sessions < 15);
   assert.ok(recent.sessions.every((session) => session.startedAt.startsWith("2026-09-16")));
+  const timed = aggregateAudit(mixed, {
+    mode: "all", from: "2026-09-16", fromTime: "08:30", to: "2026-09-16", toTime: "09:30",
+  });
+  assert.ok(timed.metrics.sessions > 0);
+  assert.ok(timed.sessions.every((session) =>
+    Date.parse(session.startedAt) >= Date.parse("2026-09-16T08:30:00.000Z")
+    && Date.parse(session.startedAt) <= Date.parse("2026-09-16T09:30:59.999Z")));
+  assert.deepEqual(timed.filters, {
+    mode: "all", from: "2026-09-16", to: "2026-09-16", fromTime: "08:30", toTime: "09:30",
+  });
   assert.throws(() => aggregateAudit(mixed, { from: "2026-02-31" }), AuditError);
   assert.throws(() => aggregateAudit(mixed, { from: "2026-09-17", to: "2026-09-01" }), AuditError);
+  assert.throws(() => aggregateAudit(mixed, { fromTime: "08:30" }), AuditError);
+  assert.throws(() => aggregateAudit(mixed, { from: "2026-09-16", fromTime: "25:00" }), AuditError);
+  assert.throws(() => aggregateAudit(mixed, {
+    from: "2026-09-16", fromTime: "10:00", to: "2026-09-16", toTime: "09:00",
+  }), AuditError);
 });
 
 test("a cutoff before acceptance leaves a pending offer, known zero savings, and an N/A reduction percentage", () => {

@@ -62,6 +62,9 @@ test("dashboard denies missing capabilities, cross-origin requests, duplicate se
   assert.equal((await fixture.get("/api/audit/metrics?mode=interactive&mode=simulated-test")).status, 400);
   assert.equal((await fixture.get("/api/audit/metrics?audit-root=another-directory")).status, 400);
   assert.equal((await fixture.get("/api/audit/metrics?from=2026-02-31")).status, 400);
+  assert.equal((await fixture.get("/api/audit/metrics?fromTime=08%3A30")).status, 400);
+  assert.equal((await fixture.get("/api/audit/metrics?from=2026-09-16&fromTime=25%3A00")).status, 400);
+  assert.equal((await fixture.get("/api/audit/metrics?from=2026-09-16&fromTime=10%3A00&to=2026-09-16&toTime=09%3A00")).status, 400);
   const post = await fetch(new URL("/api/audit/metrics", fixture.entry), { method: "POST", headers: { "x-context-overflow-audit": fixture.token } });
   assert.equal(post.status, 405);
   for (const route of ["/api/decision", "/api/continue", "/api/restore", "/api/audit/delete"]) {
@@ -105,6 +108,21 @@ test("a selected real population stays empty instead of quietly using synthetic 
   assert.equal(data.metrics.acceptanceRate, null);
   assert.equal(data.metrics.reductionPercent, null);
   assert.equal(data.quality.status, "empty");
+});
+
+test("dashboard filters sessions by UTC start date and time", async (context) => {
+  const fixture = await setup(context);
+  const response = await fixture.get("/api/audit/metrics?mode=simulated-test&from=2026-09-16&fromTime=08%3A00&to=2026-09-16&toTime=08%3A01");
+  const data = await response.json() as AuditDashboardData;
+  assert.equal(response.status, 200);
+  assert.equal(data.metrics.sessions, 1);
+  assert.deepEqual(data.filters, {
+    mode: "simulated-test",
+    from: "2026-09-16",
+    to: "2026-09-16",
+    fromTime: "08:00",
+    toTime: "08:01",
+  });
 });
 
 test("an unavailable audit root returns an explicit error rather than zero activity", async (context) => {

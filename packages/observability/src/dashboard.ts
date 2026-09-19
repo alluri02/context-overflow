@@ -185,7 +185,13 @@ export interface AuditDashboardData {
   counting: { basis: "context-assessment-v1"; method: "estimate" };
   source: { kind: "local-files"; readOnly: true; label: string };
   availableModes: { mode: AuditRunMode; sessions: number }[];
-  filters: { mode: AuditModeFilter; from: string | null; to: string | null };
+  filters: {
+    mode: AuditModeFilter;
+    from: string | null;
+    to: string | null;
+    fromTime: string | null;
+    toTime: string | null;
+  };
   metrics: AuditMetrics;
   assessment: AuditAssessmentMetrics;
   modelSelection: AuditModelSelectionMetrics;

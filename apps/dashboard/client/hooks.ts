@@ -21,12 +21,14 @@ export function useDashboard(filters: Filters) {
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [filters.mode, filters.from, filters.to, revision]);
+  }, [filters.mode, filters.from, filters.to, filters.fromTime, filters.toTime, revision]);
   useEffect(() => {
     const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, 15_000);
     return () => window.clearInterval(timer);
   }, [refresh]);
-  const matches = data?.filters.mode === filters.mode && (data.filters.from ?? "") === filters.from && (data.filters.to ?? "") === filters.to;
+  const matches = data?.filters.mode === filters.mode
+    && (data.filters.from ?? "") === filters.from && (data.filters.to ?? "") === filters.to
+    && (data.filters.fromTime ?? "") === filters.fromTime && (data.filters.toTime ?? "") === filters.toTime;
   return { data: matches ? data : null, loading, error, refresh };
 }
 

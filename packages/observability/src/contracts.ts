@@ -243,13 +243,27 @@ const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const time = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(time.getTime()) && time.toISOString().slice(0, 10) === value;
 }, "Use an actual calendar date.");
+const ClockMinute = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Use a UTC time in HH:mm format.");
 export const AuditFilterSchema = z.strictObject({
   mode: z.enum(["interactive", "offline-eval", "live-eval", "simulated-test", "all"]).default("interactive"),
   from: Day.optional(),
   to: Day.optional(),
+  fromTime: ClockMinute.optional(),
+  toTime: ClockMinute.optional(),
   asOf: Timestamp.optional(),
-}).refine((value) => value.from === undefined || value.to === undefined || value.from <= value.to,
-  "The start date must not follow the end date.");
+}).superRefine((value, context) => {
+  if (value.fromTime !== undefined && value.from === undefined) {
+    context.addIssue({ code: "custom", path: ["fromTime"], message: "Select a start date before selecting a start time." });
+  }
+  if (value.toTime !== undefined && value.to === undefined) {
+    context.addIssue({ code: "custom", path: ["toTime"], message: "Select an end date before selecting an end time." });
+  }
+  const from = value.from === undefined ? null : `${value.from}T${value.fromTime ?? "00:00"}:00.000Z`;
+  const to = value.to === undefined ? null : `${value.to}T${value.toTime ?? "23:59"}:59.999Z`;
+  if (from !== null && to !== null && Date.parse(from) > Date.parse(to)) {
+    context.addIssue({ code: "custom", path: ["from"], message: "The start date and time must not follow the end date and time." });
+  }
+});
 export type AuditFilter = z.infer<typeof AuditFilterSchema>;
 
 export class AuditError extends Error {

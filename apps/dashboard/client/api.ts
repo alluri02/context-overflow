@@ -1,6 +1,6 @@
 import type { AuditDashboardData, AuditModeFilter, AuditSessionDetail } from "@context-overflow/observability/dashboard";
 
-export interface Filters { mode: AuditModeFilter; from: string; to: string }
+export interface Filters { mode: AuditModeFilter; from: string; to: string; fromTime: string; toTime: string }
 const capability = new URLSearchParams(window.location.hash.slice(1)).get("token");
 
 export function initialMode(): AuditModeFilter {
@@ -24,6 +24,8 @@ export function dashboardData(filters: Filters, signal: AbortSignal): Promise<Au
   const query = new URLSearchParams({ mode: filters.mode });
   if (filters.from !== "") query.set("from", filters.from);
   if (filters.to !== "") query.set("to", filters.to);
+  if (filters.fromTime !== "") query.set("fromTime", filters.fromTime);
+  if (filters.toTime !== "") query.set("toTime", filters.toTime);
   return request(`/api/audit/metrics?${query}`, signal);
 }
 
