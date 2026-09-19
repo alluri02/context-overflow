@@ -8,6 +8,7 @@ import { ModelReviewViewSchema } from "@context-overflow/model-selection";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { loadReview } from "@context-overflow/review";
 import { createAutomaticPasteWorkflow } from "../apps/plugin/dist/paste-workflow.js";
+import { openAutomaticPasteAudit } from "../apps/plugin/dist/telemetry.js";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
 test("automatic paste production telemetry writes a replayable ContextAssessment session", async (context) => {
@@ -245,4 +246,81 @@ test("every production preparation revision persists its exact ContextAssessment
     && snapshot.contextAssessment.signals.every((signal) =>
       signal.hit === (signal.outcome === "detected"))));
   assert.notEqual(snapshots[0]?.pipeline.assessmentDigest, snapshots[1]?.pipeline.assessmentDigest);
+});
+
+test("a failed host send finishes the submission honestly and leaves no dangling attempt", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const auditRoot = join(directory, "telemetry");
+  const workflowRoot = join(directory, "automatic-paste");
+  const options = { telemetry: { auditRoot, appVersion: "0.3.0", host: "copilot" as const } };
+  const workflow = createAutomaticPasteWorkflow(workflowRoot, options);
+  const source = await readFile("fixtures/ask/full-test-run.tap", "utf8");
+  assert.equal((await workflow.handlePrompt(`Fix this failing test\n\n${source}`)).kind, "review");
+  const pending = await workflow.current();
+  assert.ok(pending?.schemaVersion === 2 && pending.pipeline !== null);
+  const request = { binding: pending.binding, projectionDigest: pending.pipeline.projectionDigest };
+  await workflow.recordPresented(request);
+
+  const stageBeforeSend = (await workflow.current())?.stage;
+  await assert.rejects(
+    workflow.continueWithPreparedContext(request, async () => {
+      throw new Error("The host session.send rejected before delivery.");
+    }),
+    /session\.send rejected/,
+  );
+  // Telemetry observes the failed send; it must not rewrite the workflow or canvas state.
+  assert.equal(stageBeforeSend, "awaiting-decision");
+  assert.equal((await workflow.current())?.stage, "active");
+  await workflow.closeTelemetry(true);
+
+  const dataset = await readAuditDirectory(auditRoot);
+  const events = dataset.sessions[0]?.events ?? [];
+  const started = events.find((event) => event.eventType === "submission.started");
+  const finished = events.find((event) => event.eventType === "submission.finished");
+  assert.ok(started, "the started attempt must be recorded");
+  assert.ok(finished, "a failed send must still finish the submission");
+  assert.ok(finished?.eventType === "submission.finished");
+  assert.equal(finished.payload.outcome, "failed");
+  assert.equal(finished.payload.deliveryState, "not-submitted");
+  assert.notEqual(finished.payload.reasonCode, null);
+  assert.equal(finished.payload.duration.unavailableReason, null);
+  assert.equal(typeof finished.payload.duration.milliseconds, "number");
+
+  const report = aggregateAudit(dataset);
+  assert.equal(report.metrics.submissions, 1);
+  assert.equal(report.metrics.submitted, 0);
+  assert.equal(report.metrics.failedSubmissions, 1);
+  assert.equal(report.quality.issues.length, 0);
+
+  // A restart must not resurrect the finished attempt as an in-flight submission.
+  const restarted = createAutomaticPasteWorkflow(workflowRoot, options);
+  assert.equal((await restarted.current())?.stage, "active");
+  await restarted.closeTelemetry();
+});
+
+test("a failed audit write records an audit.gap and disables further recording", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const auditRoot = join(directory, "telemetry");
+  const errors: string[] = [];
+  const recorder = await openAutomaticPasteAudit({
+    auditRoot,
+    workflowRoot: join(directory, "automatic-paste"),
+    appVersion: "0.3.0",
+    host: "copilot",
+    onError: (code) => errors.push(code),
+  });
+  assert.ok(recorder);
+  await recorder.preparationStarted("initial");
+  // A non-finite duration is rejected by the audit schema, exercising the write-failure
+  // path without a bug in production code that emits a well-formed event.
+  await recorder.preparationFailed(Number.NaN, new Error("simulated serialization failure"));
+  await recorder.close();
+
+  assert.ok(errors.includes("audit-write-failed"));
+  const dataset = await readAuditDirectory(auditRoot);
+  const gap = dataset.sessions[0]?.events.find((event) => event.eventType === "audit.gap");
+  assert.ok(gap, "a write failure must surface a loss to the dashboard");
+  assert.ok(gap?.eventType === "audit.gap");
+  assert.equal(gap.payload.reason, "write-failed");
+  assert.equal(gap.payload.lostEventCount, null);
 });

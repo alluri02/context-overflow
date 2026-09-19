@@ -7,29 +7,35 @@ export function useDashboard(filters: Filters) {
   const [data, setData] = useState<AuditDashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [revalidating, setRevalidating] = useState(false);
   const [revision, setRevision] = useState(0);
-  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const trigger = useRef<"manual" | "auto">("manual");
+  const seenRevision = useRef(0);
+  const refresh = useCallback(() => { trigger.current = "manual"; setRevision((value) => value + 1); }, []);
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
+    const isRevalidation = revision !== seenRevision.current;
+    const silent = isRevalidation && trigger.current === "auto";
+    seenRevision.current = revision;
+    if (isRevalidation) { if (!silent) setRevalidating(true); } else setLoading(true);
     setError(null);
     void dashboardData(filters, controller.signal).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure: unknown) => {
       if (!controller.signal.aborted) setError(errorMessage(failure));
     }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) { setLoading(false); setRevalidating(false); }
     });
     return () => controller.abort();
   }, [filters.mode, filters.from, filters.to, filters.fromTime, filters.toTime, revision]);
   useEffect(() => {
-    const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, 15_000);
+    const timer = window.setInterval(() => { if (!document.hidden) { trigger.current = "auto"; setRevision((value) => value + 1); } }, 15_000);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, []);
   const matches = data?.filters.mode === filters.mode
     && (data.filters.from ?? "") === filters.from && (data.filters.to ?? "") === filters.to
     && (data.filters.fromTime ?? "") === filters.fromTime && (data.filters.toTime ?? "") === filters.toTime;
-  return { data: matches ? data : null, loading, error, refresh };
+  return { data: matches ? data : null, loading, revalidating, error, refresh };
 }
 
 export function useSession(id: string, asOf: string) {

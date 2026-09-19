@@ -614,7 +614,7 @@ export class AutomaticPasteWorkflow {
       }
       return review;
     } catch (error) {
-      await this.#observe((telemetry) => telemetry.preparationFailed(performance.now() - started));
+      await this.#observe((telemetry) => telemetry.preparationFailed(performance.now() - started, error));
       throw error;
     }
   }
@@ -1025,15 +1025,20 @@ export class AutomaticPasteWorkflow {
       if (onContinue !== undefined) {
         await this.#validateContinuation(request, "active");
         const submittedAt = performance.now();
-        if (recordSubmission && matchesAssessment) {
+        const recordingSubmission = recordSubmission && matchesAssessment;
+        if (recordingSubmission) {
           await this.#observe((telemetry) => telemetry.submissionStarted(accepted.review, prompt));
         }
         try {
           await onContinue(prompt);
-          if (recordSubmission && matchesAssessment) {
+          if (recordingSubmission) {
             await this.#observe((telemetry) => telemetry.submissionFinished("submitted", performance.now() - submittedAt));
           }
         } catch (error) {
+          if (recordingSubmission) {
+            const elapsedMs = performance.now() - submittedAt;
+            await this.#observe((telemetry) => telemetry.submissionFinished("not-submitted", elapsedMs, error));
+          }
           throw error;
         }
       }
@@ -1103,7 +1108,7 @@ export class AutomaticPasteWorkflow {
       await this.#load();
       if (this.#state?.stage !== "active") return;
       if (request?.outcome !== "not-sent") return;
-      await this.#observe((telemetry) => telemetry.submissionFinished("not-submitted", 0));
+      await this.#observe((telemetry) => telemetry.submissionFinished("not-submitted", null));
       await this.#observe((telemetry) => telemetry.reoffer());
       await this.#save(viewFor({
         ...this.#state,
@@ -1119,21 +1124,22 @@ export class AutomaticPasteWorkflow {
       if (this.#state === null || this.#state.stage === "completed" || this.#state.stage === "cancelled") {
         return null;
       }
+      const summary = this.#state.summary;
       if (this.#state.stage !== "active") {
-        await this.#observe((telemetry) => telemetry.gate("deny"));
+        await this.#observe((telemetry) => telemetry.gate("deny", summary.verdict, summary.readiness));
         return {
           decision: "deny",
-          message: `Context Overflow is waiting for the user's decision on the ${this.#state.summary.percent}% evidence receipt. Choose an original-prompt handoff, rescore the edited prompt, or continue with the edited prompt before a durable action.`,
+          message: `Context Overflow is waiting for the user's decision on the ${summary.percent}% evidence receipt. Choose an original-prompt handoff, rescore the edited prompt, or continue with the edited prompt before a durable action.`,
         };
       }
-      if (this.#state.summary.verdict === "sufficient") {
-        await this.#observe((telemetry) => telemetry.gate("allow"));
+      if (summary.verdict === "sufficient") {
+        await this.#observe((telemetry) => telemetry.gate("allow", summary.verdict, summary.readiness));
         return { decision: "allow" };
       }
-      await this.#observe((telemetry) => telemetry.gate("caution"));
+      await this.#observe((telemetry) => telemetry.gate("caution", summary.verdict, summary.readiness));
       return {
         decision: "caution",
-        message: `The user explicitly chose to continue with ${this.#state.summary.percent}% ${this.#state.summary.verdict} evidence. Keep the recorded gaps explicit and do not infer missing facts.`,
+        message: `The user explicitly chose to continue with ${summary.percent}% ${summary.verdict} evidence. Keep the recorded gaps explicit and do not infer missing facts.`,
       };
     });
   }

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { AuditMetrics, AuditSessionSummary, AuditTrendPoint, ContextSignalId } from "@context-overflow/observability/dashboard";
+import type { AuditMetrics, AuditReason, AuditSessionSummary, AuditTrendPoint, ContextSignalId } from "@context-overflow/observability/dashboard";
 
 export type IconName = "grid" | "sessions" | "activity" | "shield" | "arrow" | "refresh" | "download" | "chevron" | "close" | "menu" | "search" | "check" | "alert" | "file" | "send" | "clock" | "layers";
 const ICONS: Record<IconName, ReactNode> = {
@@ -32,6 +32,8 @@ export const percent = (value: number | null): string => value === null ? "--" :
 export const footprintChange = (value: number | null, qualifier = ""): string =>
   value === null ? "--" : `${percent(Math.abs(value))} ${qualifier}${value < 0 ? "expansion" : "reduction"}`;
 export const humanize = (value: string): string => value.replace(/[-_]/g, " ");
+export const milliseconds = (value: number | null): string =>
+  value === null ? "--" : value < 1_000 ? `${Math.round(value)} ms` : `${(value / 1_000).toFixed(value < 10_000 ? 2 : 1)} s`;
 export const shortId = (value: string): string => value.slice(0, 8);
 export const shortDigest = (value: string): string => value.startsWith("sha256:") ? value.slice(7, 15) : value.slice(0, 8);
 export function date(value: string, time = false): string {
@@ -81,7 +83,7 @@ export function TrendChart({ points }: { points: AuditTrendPoint[] }) {
       const original = point.originalTokens / maximum * plotHeight;
       const prepared = point.finalTokens / maximum * plotHeight;
       return <g key={point.date}>
-        <title>{`${point.date}: ${number(point.originalTokens)} original, ${number(point.finalTokens)} final; ${number(point.acceptances)} acceptances`}</title>
+        <title>{`${point.date}: ${number(point.originalTokens)} original, ${number(point.finalTokens)} final (${number(point.reducedTokens)} reduced); ${number(point.sessions)} session${point.sessions === 1 ? "" : "s"}, ${number(point.suggestions)} shown, ${number(point.acceptances)} acceptances`}</title>
         <rect x={x - bar - 3} y={top + plotHeight - original} width={bar} height={original} rx="4" fill="#e3e0fc"/>
         <rect x={x + 3} y={top + plotHeight - prepared} width={bar} height={prepared} rx="4" fill="url(#prepared-gradient)"/>
         <text x={x} y={224} textAnchor="middle" className="chart-label">{date(`${point.date}T00:00:00Z`)}</text>
@@ -115,10 +117,11 @@ export function DecisionMix({ metrics }: { metrics: AuditMetrics }) {
 
 export function SessionTable({ sessions, onOpen }: { sessions: AuditSessionSummary[]; onOpen: (id: string) => void }) {
   if (sessions.length === 0) return <EmptyState title="No matching sessions">Try a different dataset, date range, or search. Real data never falls back to demo recordings.</EmptyState>;
-  return <div className="table-scroll"><table className="session-table"><thead><tr><th>Session</th><th>Assessment</th><th>Accepted / shown</th><th>Token change</th><th>Status</th><th>Started (UTC)</th><th><span className="sr-only">Open</span></th></tr></thead><tbody>
+  return <div className="table-scroll"><table className="session-table"><thead><tr><th>Session</th><th>Assessment</th><th>Model advice</th><th>Accepted / shown</th><th>Token change</th><th>Status</th><th>Started (UTC)</th><th><span className="sr-only">Open</span></th></tr></thead><tbody>
     {sessions.map((session) => <tr key={session.id}>
       <td><button className="session-link" onClick={() => onOpen(session.id)}><span className="session-symbol"><Icon name="file" size={19}/></span><span><strong>{session.title}</strong><span className="session-caption"><span className="mono">{shortId(session.id)}</span><span>{session.host === "agency-copilot" ? "Agency Copilot" : humanize(session.host)}</span></span></span></button></td>
       <td>{session.latestAssessment === null ? <span className="muted">--</span> : <div className="evidence-mini"><Badge tone="neutral">{humanize(session.latestAssessment.classification)}</Badge><span className="cell-caption">{Math.round(session.latestAssessment.intentConfidence * 100)}% confidence</span></div>}</td>
+      <td>{session.latestModelSelection === null ? <span className="muted">--</span> : <div className="advice-mini"><Badge tone={session.latestModelSelection.action === "recommend-model" ? "demo" : "neutral"}>{session.latestModelSelection.action === "recommend-model" ? "Recommend" : session.latestModelSelection.action === "gather-evidence" ? "Gather evidence" : "Keep current"}</Badge><span className="cell-caption">{humanize(session.latestModelSelection.decision)}</span></div>}</td>
       <td><strong>{session.metrics.acceptances}</strong><span className="muted"> / {session.metrics.suggestions}</span></td>
       <td><strong className="positive-text">{compact(session.metrics.reducedTokens)}</strong><span className="cell-caption">estimated reduction</span></td>
       <td><Badge tone={session.status === "ended" ? "positive" : session.status === "invalid" ? "negative" : "warning"}>{session.status === "ended" ? "Closed" : humanize(session.status)}</Badge></td>
@@ -126,6 +129,15 @@ export function SessionTable({ sessions, onOpen }: { sessions: AuditSessionSumma
       <td><button className="icon-button" aria-label={`Open session ${shortId(session.id)}`} onClick={() => onOpen(session.id)}><Icon name="chevron" size={17}/></button></td>
     </tr>)}
   </tbody></table></div>;
+}
+
+export function ReasonList({ reasons }: { reasons: AuditReason[] }) {
+  const sorted = [...reasons].sort((a, b) => b.count - a.count);
+  const total = sorted.reduce((sum, reason) => sum + reason.count, 0);
+  return <div className="reason-list">{sorted.map((reason) => {
+    const share = total === 0 ? 0 : reason.count / total * 100;
+    return <div className="reason-row" key={reason.code}><span className="reason-name">{humanize(reason.code)}</span><span className="reason-track"><i style={{ width: `${share}%` }}/></span><strong>{number(reason.count)}</strong></div>;
+  })}</div>;
 }
 
 export function SignalBadge({ hit, outcome }: { hit: boolean; outcome: string }) {

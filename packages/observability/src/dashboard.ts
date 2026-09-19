@@ -59,7 +59,7 @@ export interface AuditModelSelectionMetrics {
   recommendations: number;
   keepCurrent: number;
   gatherEvidence: number;
-  decisions: { accepted: number; rejected: number; unconfirmed: number };
+  decisions: { accepted: number; rejected: number; unconfirmed: number; unavailable: number; pending: number };
 }
 
 export interface AuditTrendPoint {

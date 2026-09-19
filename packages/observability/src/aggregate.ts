@@ -44,6 +44,27 @@ function finishMetrics(metrics: AuditMetrics, latencies: readonly number[]): voi
   metrics.preparationLatency = { p50Ms: percentile(0.5), p95Ms: percentile(0.95), samples: sorted.length };
 }
 
+const MAX_TREND_DAYS = 186;
+
+// A day with no recorded activity is a real zero, not a missing sample: emitting it keeps
+// a trend line continuous instead of silently closing the gap between distant dates.
+function continuousTrend(days: ReadonlyMap<string, AuditTrendPoint>): AuditTrendPoint[] {
+  const points = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const first = points.at(0)?.date;
+  const last = points.at(-1)?.date;
+  if (first === undefined || last === undefined) return points;
+  const span = Math.round((Date.parse(`${last}T00:00:00.000Z`) - Date.parse(`${first}T00:00:00.000Z`)) / 86_400_000) + 1;
+  if (!Number.isFinite(span) || span <= points.length || span > MAX_TREND_DAYS) return points;
+  const filled: AuditTrendPoint[] = [];
+  for (let index = 0; index < span; index += 1) {
+    const date = new Date(Date.parse(`${first}T00:00:00.000Z`) + index * 86_400_000).toISOString().slice(0, 10);
+    filled.push(days.get(date) ?? {
+      date, sessions: 0, suggestions: 0, acceptances: 0, originalTokens: 0, finalTokens: 0, reducedTokens: 0,
+    });
+  }
+  return filled;
+}
+
 interface SessionAnalysis {
   summary: AuditSessionSummary;
   events: AuditEvent[];
@@ -238,18 +259,18 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
       || preparation.payload.snapshot.contextAssessment.classification !== classification.label) {
       problem(event.workflowId, "unbound-presentation", "A presented offer does not match its recorded prepared context.");
     }
-    for (const event of modelSelections.values()) {
-      const preparation = preparations.get(event.payload.preparationId);
-      if (preparation === undefined || preparation.workflowId !== event.workflowId) {
-        problem(event.workflowId, "unbound-model-selection", "Model advice references an absent or unrelated context assessment.");
-      }
+  }
+  for (const event of modelSelections.values()) {
+    const preparation = preparations.get(event.payload.preparationId);
+    if (preparation === undefined || preparation.workflowId !== event.workflowId) {
+      problem(event.workflowId, "unbound-model-selection", "Model advice references an absent or unrelated context assessment.");
     }
-    for (const event of modelDecisions.values()) {
-      const assessed = modelSelections.get(event.payload.adviceId);
-      if (assessed === undefined || assessed.workflowId !== event.workflowId
-        || assessed.payload.preparationId !== event.payload.preparationId) {
-        problem(event.workflowId, "unbound-model-decision", "A model-selection decision has no matching assessed advice.");
-      }
+  }
+  for (const event of modelDecisions.values()) {
+    const assessed = modelSelections.get(event.payload.adviceId);
+    if (assessed === undefined || assessed.workflowId !== event.workflowId
+      || assessed.payload.preparationId !== event.payload.preparationId) {
+      problem(event.workflowId, "unbound-model-decision", "A model-selection decision has no matching assessed advice.");
     }
   }
   for (const event of decisions.values()) {
@@ -334,7 +355,9 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
     metrics.suggestions += 1;
     if (state === "accepted") {
       metrics.acceptances += 1;
-      acceptedPreparations.add(event.payload.preparationId);
+      // A superseded acceptance stays a real human choice, but its context was replaced:
+      // counting it would report the same workflow's reduction twice.
+      if (!invalidated) acceptedPreparations.add(event.payload.preparationId);
     } else metrics[state] += 1;
     offers.push({
       id: event.payload.suggestionId, workflowId: event.workflowId, preparationId: event.payload.preparationId,
@@ -499,6 +522,8 @@ function modelSelectionMetrics(analyses: readonly SessionAnalysis[]): AuditModel
       accepted: selections.filter((selection) => selection.decision === "accepted").length,
       rejected: selections.filter((selection) => selection.decision === "rejected").length,
       unconfirmed: selections.filter((selection) => selection.decision === "unconfirmed").length,
+      unavailable: selections.filter((selection) => selection.decision === "unavailable").length,
+      pending: selections.filter((selection) => selection.decision === "pending").length,
     },
   };
 }
@@ -569,9 +594,10 @@ export function aggregateAudit(dataset: AuditDataset, input: unknown = {}): Audi
     },
     metrics, assessment: assessmentMetrics(analyses), modelSelection: modelSelectionMetrics(analyses),
     sessions: analyses.map((analysis) => analysis.summary).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || a.id.localeCompare(b.id)),
-    trend: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)), reasons: reasonRows,
+    trend: continuousTrend(days), reasons: reasonRows,
     quality: {
-      status: issues.length > 0 ? "partial" : analyses.length === 0 ? "empty" : "complete",
+      status: issues.some((issue) => issue.severity === "error" || issue.code === "audit-gap" || issue.code === "truncated-tail")
+        ? "partial" : analyses.length === 0 ? "empty" : "complete",
       totalSessions: snapshot.sessions.length, includedSessions: analyses.length,
       unclosedSessions: analyses.filter((analysis) => !analysis.events.some((event) => event.eventType === "session.ended")).length,
       affectedSessions: new Set(issues.flatMap((issue) => issue.sessionId === null ? [] : [issue.sessionId])).size,

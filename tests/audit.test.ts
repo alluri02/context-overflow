@@ -295,6 +295,19 @@ test("a model-selection decision must reference assessed advice for the same pre
   assert.ok(report.quality.issues.some((issue) => issue.code === "unbound-model-decision"));
 });
 
+test("unbound model advice is caught even when no offer was ever presented", () => {
+  const fixture = createWorkedExampleAudit();
+  fixture.events = fixture.events.filter((event) => event.eventType !== "suggestion.presented"
+    && event.eventType !== "suggestion.decided" && event.eventType !== "suggestion.invalidated"
+    && event.eventType !== "submission.started" && event.eventType !== "submission.finished");
+  const assessed = findEvent(fixture, "model-selection.assessed");
+  assessed.payload.preparationId = "abc00019-0000-4000-8000-000000000000";
+  const report = aggregateAudit(syntheticDataset([fixture]), { mode: "simulated-test" });
+  assert.equal(report.metrics.suggestions, 0);
+  assert.ok(report.quality.issues.some((issue) => issue.code === "unbound-model-selection"));
+  assert.ok(report.metrics.excludedWorkflows > 0);
+});
+
 test("a later invalidation does not erase an acceptance or count that offer twice in the adoption breakdown", () => {
   const fixture = createWorkedExampleAudit();
   const accepted = findEvent(fixture, "suggestion.decided");
@@ -314,6 +327,9 @@ test("a later invalidation does not erase an acceptance or count that offer twic
   const report = aggregateAudit(syntheticDataset([fixture]), { mode: "simulated-test" });
   assert.equal(report.metrics.acceptances, 3);
   assert.equal(report.metrics.invalidated, 1);
+  // The human choice is still recorded, but a revoked context is no longer claimed as a saving.
+  assert.equal(report.metrics.acceptedContexts, 1);
+  assert.equal(report.metrics.reducedTokens, 5_600);
   assert.equal(report.metrics.acceptances + report.metrics.rejected + report.metrics.cancelled + report.metrics.invalidated + report.metrics.pending, report.metrics.suggestions);
   const detail = auditSessionDetail(syntheticDataset([fixture]), fixture.manifest.auditSessionId);
   assert.equal(detail.offers.find((offer) => offer.id === accepted.payload.suggestionId)?.valid, false);

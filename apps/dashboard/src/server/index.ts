@@ -180,7 +180,7 @@ export async function startAuditDashboard(options: AuditDashboardOptions): Promi
           const parameters = query(url, ["mode", "from", "to", "fromTime", "toTime", "asOf", ...(url.pathname.endsWith("/sessions") ? ["offset", "limit"] : [])]);
           const { offset, limit, ...filters } = parameters;
           const parsed = AuditFilterSchema.safeParse({ mode, ...filters });
-          if (!parsed.success) throw new DashboardHttpError(400, "invalid-query", "Use supported modes, valid UTC dates, and an ordered date range.");
+          if (!parsed.success) throw new DashboardHttpError(400, "invalid-query", `Use supported modes, valid UTC dates, and an ordered date range. ${parsed.error.issues[0]?.message ?? "Invalid filter."}`);
           const result = aggregateAudit(await dataset(), parsed.data);
           if (url.pathname.endsWith("/sessions")) {
             const start = pageNumber(offset, 0, AUDIT_LIMITS.maxSessions);

@@ -135,6 +135,29 @@ npm run --silent cli -- telemetry disable
 
 Restart the host after disabling telemetry.
 
+## Troubleshooting an empty dashboard
+
+The plugin and the dashboard both resolve the audit root through the same
+`telemetry.json`, so by default they always agree. One case can break that
+agreement: the legacy `CONTEXT_OVERFLOW_AUDIT_ROOT` environment variable
+overrides the saved configuration, and it is read separately in each process.
+If it is exported into the Copilot host but not into the shell running the
+dashboard (or the reverse), the two resolve to different roots and the
+dashboard reports an empty population with no error, because each path is
+valid on its own. Check both processes with:
+
+```powershell
+npm run --silent cli -- telemetry status
+$env:CONTEXT_OVERFLOW_AUDIT_ROOT
+```
+
+Prefer `telemetry setup` over the environment variable, and unset the variable
+unless you export it globally. If telemetry fails to start inside the host, it
+is reported there as a Copilot host log line at error level
+(`[invalid-telemetry-config]` or `[audit-unavailable]`) and capture is disabled
+without interrupting the paste workflow; the dashboard itself cannot
+distinguish that from a genuinely empty population.
+
 ## Current scope
 
 - Production capture covers the automatic-paste flow.

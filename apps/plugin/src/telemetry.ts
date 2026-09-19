@@ -5,6 +5,7 @@ import { z } from "zod";
 import { countTokens, hashText, utf8EstimateTokenizer } from "@context-overflow/core";
 import {
   LocalAuditWriter,
+  ReasonCodeSchema,
   createPreparationSnapshot,
   projectModelSelectionResult,
   readAuditDirectory,
@@ -132,8 +133,107 @@ function isCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
 }
 
-function duration(milliseconds: number) {
-  return { milliseconds: Math.max(0, milliseconds), unavailableReason: null } as const;
+type ReasonCode = z.infer<typeof ReasonCodeSchema>;
+
+// Guard violations are programming-state errors raised inside a record operation.
+// They signal a misuse of the recorder, not a lost audit write, so they must not
+// permanently disable telemetry or fabricate an audit.gap.
+class TelemetryGuardError extends Error {
+  override readonly name = "TelemetryGuardError";
+}
+
+const REASON_BY_CODE: Readonly<Record<string, ReasonCode>> = {
+  // Review lifecycle.
+  "stale-review": "stale-review",
+  "not-approved": "not-approved",
+  "unsafe-readiness": "evidence-gap",
+  "missing-review": "invalid-contract",
+  "invalid-review": "invalid-contract",
+  // Contract and configuration.
+  "invalid-request": "invalid-contract",
+  "invalid-config": "invalid-contract",
+  "invalid-contract": "invalid-contract",
+  "configuration-required": "invalid-contract",
+  "response-limit": "input-limit",
+  // Intake input.
+  "invalid-input": "ambiguous-input",
+  "malformed-input": "ambiguous-input",
+  "unsupported-input": "ambiguous-input",
+  "unreadable-input": "ambiguous-input",
+  "duplicate-source-id": "ambiguous-input",
+  "duplicate-stdin": "ambiguous-input",
+  "empty-input": "truncated-input",
+  "missing-input": "truncated-input",
+  // Size and count limits.
+  "source-count-limit": "input-limit",
+  "source-limit": "input-limit",
+  "total-limit": "input-limit",
+  "line-limit": "input-limit",
+  "transformation-limit": "input-limit",
+  "payload-limit": "input-limit",
+  "span-limit": "input-limit",
+  "content-limit": "input-limit",
+  "warning-limit": "input-limit",
+  // Integrity and provenance.
+  "invalid-root": "integrity-failure",
+  "invalid-package": "integrity-failure",
+  "case-mismatch": "integrity-failure",
+  "evidence-coverage": "integrity-failure",
+  "source-coverage": "integrity-failure",
+  "stored-content": "integrity-failure",
+  "transformation-provenance": "integrity-failure",
+  "unsupported-tokenizer": "integrity-failure",
+  "unknown-retrieval": "integrity-failure",
+  "digest-mismatch": "integrity-failure",
+  "evidence-mismatch": "integrity-failure",
+  // Trusted store.
+  "invalid-handle": "store-failure",
+  "unsafe-path": "store-failure",
+  "unsafe-source-scope": "store-failure",
+  "unsafe-store-location": "store-failure",
+  "missing-record": "store-failure",
+  "corrupt-record": "store-failure",
+  "record-limit": "store-failure",
+  "write-conflict": "store-failure",
+  "store-io": "store-failure",
+  // Control flow.
+  "cancelled": "cancelled",
+  "timeout": "timeout",
+  "busy": "busy",
+};
+
+function reasonCodeFor(error: unknown): ReasonCode {
+  if (error instanceof Error) {
+    if (error.name === "AbortError") return "cancelled";
+    if (error.name === "TimeoutError") return "timeout";
+    if ("code" in error && typeof error.code === "string") {
+      const mapped = REASON_BY_CODE[error.code];
+      if (mapped !== undefined) return mapped;
+    }
+  }
+  return "unexpected-error";
+}
+
+function gateReasonCodes(
+  decision: "allow" | "caution" | "deny",
+  verdict: "insufficient" | "partial" | "sufficient",
+  readiness: "unvalidated" | "ready" | "needs-evidence" | "blocked",
+): ReasonCode[] {
+  if (decision === "allow") return [];
+  const reasons: ReasonCode[] = [];
+  // A deny is only issued while the user has not yet decided, so that is its honest cause.
+  if (decision === "deny") reasons.push("awaiting-decision");
+  if (verdict !== "sufficient") reasons.push("evidence-gap");
+  if (readiness === "blocked") reasons.push("integrity-failure");
+  else if (readiness === "needs-evidence") reasons.push("evidence-gap");
+  if (reasons.length === 0) reasons.push(decision === "deny" ? "awaiting-decision" : "evidence-gap");
+  return [...new Set(reasons)];
+}
+
+function duration(milliseconds: number | null) {
+  return milliseconds === null
+    ? { milliseconds: null, unavailableReason: "interrupted" } as const
+    : { milliseconds: Math.max(0, milliseconds), unavailableReason: null } as const;
 }
 
 function report(onError: (code: string) => void, code: string): void {
@@ -222,9 +322,24 @@ export class AutomaticPasteAuditRecorder {
     if (this.#disabled) return;
     try {
       await operation();
-    } catch {
+    } catch (error) {
+      if (error instanceof TelemetryGuardError) {
+        report(this.#onError, "audit-guard-violation");
+        return;
+      }
       this.#disabled = true;
       report(this.#onError, "audit-write-failed");
+      await this.#recordGap();
+    }
+  }
+
+  async #recordGap(): Promise<void> {
+    // Best-effort loss marker. It writes directly through the writer rather than
+    // via #record so a failing gap emit cannot re-enter and recurse.
+    try {
+      await this.#writer.emit("audit.gap", { reason: "write-failed", lostEventCount: null });
+    } catch {
+      // The producer stream may already be unusable; the loss stays unrecorded.
     }
   }
 
@@ -232,7 +347,7 @@ export class AutomaticPasteAuditRecorder {
     await this.#record(async () => {
       const previous = this.#current;
       const initial = trigger === "initial";
-      if (!initial && previous === null) throw new Error("A revised audit preparation requires a previous preparation.");
+      if (!initial && previous === null) throw new TelemetryGuardError("A revised audit preparation requires a previous preparation.");
       const current: ActiveAudit = {
         workflowId: initial ? randomUUID() : previous!.workflowId,
         preparationId: randomUUID(),
@@ -268,7 +383,7 @@ export class AutomaticPasteAuditRecorder {
   async preparationCompleted(review: ValidatedReview, elapsedMs: number): Promise<void> {
     await this.#record(async () => {
       const current = this.#current;
-      if (current === null) throw new Error("No audit preparation is active.");
+      if (current === null) throw new TelemetryGuardError("No audit preparation is active.");
       const previous = this.#previous;
       if (previous !== null && previous.suggestionId !== null
         && previous.presentedEventId !== null && previous.invalidatedEventId === null) {
@@ -302,14 +417,14 @@ export class AutomaticPasteAuditRecorder {
     });
   }
 
-  async preparationFailed(elapsedMs: number): Promise<void> {
+  async preparationFailed(elapsedMs: number, cause?: unknown): Promise<void> {
     await this.#record(async () => {
       const current = this.#current;
       if (current === null) return;
       await this.#writer.emit("operation.failed", {
         operation: "prepare",
         preparationId: current.preparationId,
-        reasonCode: "unexpected-error",
+        reasonCode: reasonCodeFor(cause),
         duration: duration(elapsedMs),
       }, {
         workflowId: current.workflowId,
@@ -394,7 +509,11 @@ export class AutomaticPasteAuditRecorder {
     });
   }
 
-  async gate(decision: "allow" | "caution" | "deny"): Promise<void> {
+  async gate(
+    decision: "allow" | "caution" | "deny",
+    verdict: "insufficient" | "partial" | "sufficient",
+    readiness: "unvalidated" | "ready" | "needs-evidence" | "blocked",
+  ): Promise<void> {
     await this.#record(async () => {
       const current = this.#current;
       if (current === null) return;
@@ -404,7 +523,7 @@ export class AutomaticPasteAuditRecorder {
         requestedAction: "write",
         effectivePermission: decision,
         authorizationKind: decision === "deny" ? "none" : "automatic-go-ahead",
-        reasonCodes: decision === "allow" ? [] : decision === "caution" ? ["evidence-gap"] : ["awaiting-decision"],
+        reasonCodes: gateReasonCodes(decision, verdict, readiness),
       }, {
         workflowId: current.workflowId,
         causedByEventId: current.decisionEventId ?? current.presentedEventId ?? current.preparationCompletedEventId,
@@ -481,7 +600,7 @@ export class AutomaticPasteAuditRecorder {
     });
   }
 
-  async submissionFinished(outcome: "submitted" | "not-submitted", elapsedMs: number): Promise<void> {
+  async submissionFinished(outcome: "submitted" | "not-submitted", elapsedMs: number | null, cause?: unknown): Promise<void> {
     await this.#record(async () => {
       const current = this.#current;
       if (current === null || current.attemptId === null || current.submissionOperationId === null || current.submissionStartedEventId === null) return;
@@ -489,7 +608,7 @@ export class AutomaticPasteAuditRecorder {
         attemptId: current.attemptId,
         outcome: outcome === "submitted" ? "completed" : "failed",
         deliveryState: outcome,
-        reasonCode: outcome === "submitted" ? null : "provider-failure",
+        reasonCode: outcome === "submitted" ? null : reasonCodeFor(cause),
         duration: duration(elapsedMs),
       }, {
         workflowId: current.workflowId,
