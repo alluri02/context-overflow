@@ -9,7 +9,7 @@ import {
   createPreparationSnapshot, parseAuditStream, projectContextAssessment, readAuditDirectory,
 } from "@context-overflow/observability";
 import type { AuditEvent, AuditEventType, EventOf } from "@context-overflow/observability";
-import { hashText } from "@context-overflow/core";
+import { ContextAssessmentSchema, hashText } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
 import {
   createDemoAuditSessions, createWorkedExampleAudit, syntheticDataset, writeDemoAudit,
@@ -105,7 +105,39 @@ test("a validated plugin review projects its exact ContextAssessment into teleme
   assert.equal(snapshot.contextAssessment.signals.length, 7);
   assert.equal(Object.hasOwn(snapshot.contextAssessment, "reason"), false);
   assert.ok(snapshot.contextAssessment.missingOrIncompleteEvidence.every((finding) =>
-    !Object.hasOwn(finding, "description") && !Object.hasOwn(finding, "suggestedNextEvidence")));
+    finding.description.length > 0
+    && finding.suggestedNextEvidence.length > 0
+    && typeof finding.detailsTruncated === "boolean"));
+});
+
+test("missing evidence descriptions and next steps survive the bounded telemetry projection", () => {
+  const assessment = ContextAssessmentSchema.parse({
+    schemaVersion: 1,
+    classification: "bug_fix",
+    intentConfidence: 0.94,
+    reason: "The task requests a durable change.",
+    tokens: { original: 1_157, final: 241, reduced: 916, reducedPercent: 79 },
+    signals: ["CQ-01", "CQ-02", "CQ-03", "CQ-04", "CQ-05", "CQ-06", "CQ-07"]
+      .map((id) => ({ id, hit: id === "CQ-02" || id === "CQ-04" || id === "CQ-06" })),
+    missingOrIncompleteEvidence: [{
+      findingId: "missing-total-source",
+      detectorId: "CQ-06",
+      requirement: "implicated-source",
+      status: "absent",
+      description: "Missing evidence for implicated-source.",
+      suggestedNextEvidence: ["Provide total.ts."],
+    }],
+  });
+  const projected = projectContextAssessment(assessment);
+  assert.deepEqual(projected.missingOrIncompleteEvidence, [{
+    findingId: "missing-total-source",
+    detectorId: "CQ-06",
+    requirement: "implicated-source",
+    status: "absent",
+    description: "Missing evidence for implicated-source.",
+    suggestedNextEvidence: ["Provide total.ts."],
+    detailsTruncated: false,
+  }]);
 });
 
 test("the agreed worked example counts distinct offers and accepted preparations, not retries or average percentages", () => {

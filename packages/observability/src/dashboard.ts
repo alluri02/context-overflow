@@ -107,8 +107,8 @@ export interface AuditPreparationView {
   signals: ContextAssessment["signals"];
   missingOrIncompleteEvidence: Array<Pick<
     ContextAssessment["missingOrIncompleteEvidence"][number],
-    "findingId" | "detectorId" | "requirement" | "status"
-  >>;
+    "findingId" | "detectorId" | "requirement" | "status" | "description" | "suggestedNextEvidence"
+  > & { detailsTruncated: boolean }>;
   pipeline: {
     assessmentDigest: string;
     projectionDigest: string;

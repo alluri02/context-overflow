@@ -100,9 +100,10 @@ Restart the host after setup. The extension loads the configuration
 automatically and writes append-only `.session` metadata. It records the
 pipeline's bounded `ContextAssessment` metrics projection together with offer,
 decision, gate, and prepared-context submission events. It does not store
-source text, prompts, responses, assessment prose, suggested-evidence text, or
-source paths. Recording is optional and failures never weaken or block the
-plugin's existing review and permission behavior.
+source text, prompts, responses, or source paths. Missing-evidence records retain
+bounded assessment descriptions and up to two suggested next-evidence items so
+the session detail remains actionable. Recording is optional and failures never
+weaken or block the plugin's existing review and permission behavior.
 
 Inspect or disable the setting with:
 

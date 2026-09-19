@@ -142,3 +142,5 @@ Restart the host after disabling telemetry.
 - Telemetry is local and optional.
 - Source contents, prompts, responses, paths, filenames, and credentials are
   not stored in the audit files.
+- Missing-evidence entries include bounded assessment descriptions and up to
+  two suggested next-evidence items.

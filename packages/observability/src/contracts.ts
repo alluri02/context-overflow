@@ -60,11 +60,17 @@ const TokenizerSchema = z.strictObject({
   method: z.literal("estimate"),
 });
 const Trigger = z.enum(["initial", "evidence-added", "omission-restored", "reprepared"]);
+const FindingDetailSchema = z.string().min(1).max(256).refine((value) => value.isWellFormed(), {
+  message: "Finding detail must contain valid Unicode scalar values.",
+});
 const ContextAssessmentFindingSchema = z.strictObject({
   findingId: ContextAssessmentSchema.shape.missingOrIncompleteEvidence.element.shape.findingId,
   detectorId: ContextAssessmentSchema.shape.missingOrIncompleteEvidence.element.shape.detectorId,
   requirement: ContextAssessmentSchema.shape.missingOrIncompleteEvidence.element.shape.requirement,
   status: ContextAssessmentSchema.shape.missingOrIncompleteEvidence.element.shape.status,
+  description: FindingDetailSchema,
+  suggestedNextEvidence: z.array(FindingDetailSchema).max(2),
+  detailsTruncated: z.boolean(),
 });
 export const AuditContextAssessmentSchema = z.strictObject({
   schemaVersion: ContextAssessmentSchema.shape.schemaVersion,

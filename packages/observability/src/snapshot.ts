@@ -12,6 +12,15 @@ export interface CreatePreparationSnapshotInput {
   trigger: "initial" | "evidence-added" | "omission-restored" | "reprepared";
 }
 
+function boundedDetail(value: string): { value: string; truncated: boolean } {
+  let result = "";
+  for (const character of value) {
+    if (result.length + character.length > 256) return { value: result, truncated: true };
+    result += character;
+  }
+  return { value: result, truncated: false };
+}
+
 export function projectContextAssessment(assessment: ContextAssessment) {
   return AuditContextAssessmentSchema.parse({
     schemaVersion: assessment.schemaVersion,
@@ -19,12 +28,21 @@ export function projectContextAssessment(assessment: ContextAssessment) {
     intentConfidence: assessment.intentConfidence,
     tokens: assessment.tokens,
     signals: assessment.signals,
-    missingOrIncompleteEvidence: assessment.missingOrIncompleteEvidence.map((finding) => ({
-      findingId: finding.findingId,
-      detectorId: finding.detectorId,
-      requirement: finding.requirement,
-      status: finding.status,
-    })),
+    missingOrIncompleteEvidence: assessment.missingOrIncompleteEvidence.map((finding) => {
+      const description = boundedDetail(finding.description);
+      const suggestions = finding.suggestedNextEvidence.slice(0, 2).map(boundedDetail);
+      return {
+        findingId: finding.findingId,
+        detectorId: finding.detectorId,
+        requirement: finding.requirement,
+        status: finding.status,
+        description: description.value,
+        suggestedNextEvidence: suggestions.map((suggestion) => suggestion.value),
+        detailsTruncated: description.truncated
+          || finding.suggestedNextEvidence.length > suggestions.length
+          || suggestions.some((suggestion) => suggestion.truncated),
+      };
+    }),
   });
 }
 

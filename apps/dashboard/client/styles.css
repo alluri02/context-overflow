@@ -224,6 +224,10 @@ select { border: 1px solid #e7eaf2; background: #fff; color: #667087; padding: 7
 .issue-row strong { font-size: 12px; font-weight: 550; text-transform: capitalize; }
 .issue-row p { font-size: 11px; color: #8994a8; line-height: 1.8; margin: 6px 0; }
 .issue-row small { font-size: 9px; color: #a9b1bf; }
+.missing-evidence-list .issue-row > div { min-width: 0; }
+.finding-guidance-label { display: block; margin-top: 10px; color: #8b95a8; font-size: 9px; font-weight: 600; }
+.finding-guidance { margin: 6px 0 10px; padding-left: 17px; color: #77849a; font-size: 10px; line-height: 1.7; }
+.finding-guidance li + li { margin-top: 3px; }
 .methodology { padding: 25px; margin-top: 23px; display: flex; gap: 19px; }
 .method-icon { display: grid; place-items: center; border-radius: 12px; width: 49px; height: 49px; background: #f0ecfa; color: #9c8ecb; flex-shrink: 0; }
 .methodology h3 { font-size: 13px; font-weight: 550; }

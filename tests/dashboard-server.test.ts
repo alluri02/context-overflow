@@ -80,6 +80,10 @@ test("session detail and list pagination retain contribution records and exact c
   assert.equal(detail.offers.filter((offer) => offer.state === "accepted").length, 3);
   assert.ok(detail.preparations.every((preparation) => preparation.signals.length === 7));
   assert.ok(detail.preparations.every((preparation) => preparation.pipeline.assessmentDigest.length > 0));
+  const missing = detail.preparations.flatMap((preparation) => preparation.missingOrIncompleteEvidence);
+  assert.ok(missing.length > 0);
+  assert.ok(missing.every((finding) => finding.description.length > 0));
+  assert.ok(missing.some((finding) => finding.suggestedNextEvidence.length > 0));
   const list = await fixture.get("/api/audit/sessions?limit=1");
   const page: { sessions: unknown[]; total: number; nextOffset: number | null } = await list.json();
   assert.equal(page.sessions.length, 1);
