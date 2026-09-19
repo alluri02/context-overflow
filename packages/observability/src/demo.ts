@@ -1,12 +1,14 @@
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { ContextAssessmentSchema, hashText } from "@context-overflow/core";
+import { ContextAssessmentSchema, hashText, utf8EstimateTokenizer } from "@context-overflow/core";
 import { LocalFileScope } from "@context-overflow/intake";
+import { ModelSelectionResultSchema } from "@context-overflow/model-selection";
 import { PipelineReviewBindingSchema } from "@context-overflow/review";
 import { AuditError, AuditEventSchema, AuditManifestSchema, PreparationSnapshotSchema } from "./contracts.js";
 import type { AuditEvent, AuditEventType, AuditManifest, EventOf, PreparationSnapshot } from "./contracts.js";
 import type { AuditFlow, ContextClassification } from "./dashboard.js";
 import type { AuditDataset } from "./reader.js";
+import { projectModelSelectionResult } from "./model-selection.js";
 import { projectContextAssessment } from "./snapshot.js";
 
 export interface SyntheticAuditSession {
@@ -190,7 +192,55 @@ class SyntheticRecorder {
       surface: this.#flow === "automatic-paste" ? "automatic-canvas" : "configured-canvas",
       reviewedBinding: preparation.binding,
     }, workflowId);
+    this.modelSelection(workflowId, preparation);
     return offer;
+  }
+
+  modelSelection(workflowId: string, preparation: PreparedFixture): void {
+    const adviceId = this.id();
+    const variant = this.#identity % 4;
+    const unavailable = variant === 0;
+    const recommend = !unavailable && variant !== 1;
+    const currentModelId = unavailable ? null : "gpt-5.4-mini";
+    const recommendedModelId = recommend ? "gpt-5.6-sol" : null;
+    const selection = ModelSelectionResultSchema.parse({
+      schemaVersion: 1,
+      method: "post-context-model-selection-v1",
+      promptOrigin: "suggested",
+      binding: {
+        promptDigest: preparation.snapshot.pipeline.projectionDigest,
+        reviewGeneration: preparation.binding.generation,
+        reviewRevision: preparation.binding.revision,
+      },
+      status: unavailable ? "unavailable" : "ready",
+      action: unavailable || !recommend ? "keep-current" : "recommend-model",
+      currentModelId,
+      recommendedModelId,
+      eligibleModelIds: unavailable ? [] : ["gpt-5.4-mini", "gpt-5.6-sol"],
+      reasons: [unavailable
+        ? "Model advice is unavailable. The context decision and current host model are unchanged."
+        : recommend ? "A deeper-reasoning model is recommended for this assessed context."
+          : "The current model remains suitable for this assessed context."],
+      inputTokens: {
+        count: preparation.snapshot.contextAssessment.tokens.final,
+        tokenizer: utf8EstimateTokenizer.descriptor,
+      },
+      automaticRouting: false,
+    });
+    this.emit("model-selection.assessed", {
+      preparationId: preparation.snapshot.preparationId,
+      adviceId,
+      selection: projectModelSelectionResult(selection),
+    }, workflowId);
+    if (!recommend) return;
+    const decision = variant === 2 ? "accepted" : "rejected";
+    this.emit("model-selection.decided", {
+      preparationId: preparation.snapshot.preparationId,
+      adviceId,
+      choice: decision === "accepted" ? "accept" : "reject",
+      decision,
+      observedCurrentModelId: decision === "accepted" ? recommendedModelId : currentModelId,
+    }, workflowId);
   }
 
   choose(offer: OfferedFixture, choice: "accepted" | "rejected" | "cancelled" = "accepted"): ChoiceFixture {

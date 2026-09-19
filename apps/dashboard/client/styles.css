@@ -304,6 +304,18 @@ select { border: 1px solid #e7eaf2; background: #fff; color: #667087; padding: 7
 .recorded-gate strong { font-size: 11px; color: #78879c; font-weight: 550; }
 .recorded-gate p { margin-top: 7px; font-size: 10px; color: #98a7b8; }
 .recorded-gate small { display: block; margin-top: 9px; font-size: 9px; line-height: 1.8; color: #a7b0c1; }
+.model-selection-list { display: grid; gap: 13px; padding-bottom: 18px; }
+.model-selection-card { border: 1px solid #e8ebf3; border-radius: 11px; padding: 17px; background: #fbfcfe; }
+.model-selection-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.model-selection-top h4 { margin: 6px 0 0; color: #59667d; font-size: 13px; font-weight: 600; }
+.model-selection-badges { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.model-route { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 14px; margin-top: 16px; padding: 14px; border-radius: 9px; background: #f4f2fa; color: #9b90bd; }
+.model-route > div > span { display: block; color: #9aa4b5; font-size: 9px; }
+.model-route strong { display: block; margin-top: 6px; color: #5e6a82; font-size: 12px; overflow-wrap: anywhere; }
+.model-route svg { color: #ada4c5; }
+.model-reasons { margin: 14px 0 0; padding-left: 18px; color: #78869b; font-size: 10px; line-height: 1.75; }
+.model-reasons li + li { margin-top: 4px; }
+.model-selection-meta { display: flex; flex-wrap: wrap; gap: 7px 14px; margin-top: 14px; color: #a2acbb; font-size: 9px; }
 .timeline { list-style: none; padding: 0; margin: 10px 0 20px; }
 .timeline-item { display: flex; gap: 13px; position: relative; padding: 0 0 25px; }
 .timeline-item::before { position: absolute; content: ""; width: 1px; background: #e9edf5; top: 30px; bottom: 0; left: 15px; }

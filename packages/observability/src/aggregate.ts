@@ -3,8 +3,8 @@ import { AuditError, AuditFilterSchema, AUDIT_LIMITS } from "./contracts.js";
 import type { AuditEvent, AuditFilter, AuditManifest, EventOf } from "./contracts.js";
 import type {
   AuditAssessmentMetrics, AuditDashboardData, AuditIssue, AuditMetrics, AuditOfferView,
-  AuditPreparationView, AuditReason, AuditSessionDetail, AuditSessionSummary, AuditTrendPoint,
-  ContextSignalId,
+  AuditModelSelectionMetrics, AuditModelSelectionView, AuditPreparationView, AuditReason,
+  AuditSessionDetail, AuditSessionSummary, AuditTrendPoint, ContextSignalId,
 } from "./dashboard.js";
 import type { AuditDataset, AuditSessionRecords } from "./reader.js";
 import { auditIssue, logicalEvent } from "./reader.js";
@@ -49,6 +49,7 @@ interface SessionAnalysis {
   events: AuditEvent[];
   preparations: AuditPreparationView[];
   offers: AuditOfferView[];
+  modelSelections: AuditModelSelectionView[];
   issues: AuditIssue[];
   latencies: number[];
   reasons: Map<string, number>;
@@ -127,6 +128,8 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
   const invalidations = new Map<string, EventOf<"suggestion.invalidated">[]>();
   const submissions = new Map<string, EventOf<"submission.started">>();
   const finishes = new Map<string, EventOf<"submission.finished">>();
+  const modelSelections = new Map<string, EventOf<"model-selection.assessed">>();
+  const modelDecisions = new Map<string, EventOf<"model-selection.decided">>();
   const failures = new Map<string, EventOf<"operation.failed">>();
   const problem = (workflowId: string | null, code: string, message: string) => {
     if (!issues.some((issue) => issue.workflowId === workflowId && issue.code === code)) {
@@ -160,6 +163,8 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
       }
       case "submission.started": register(submissions, event.payload.attemptId, event); break;
       case "submission.finished": register(finishes, event.payload.attemptId, event); break;
+      case "model-selection.assessed": register(modelSelections, event.payload.adviceId, event); break;
+      case "model-selection.decided": register(modelDecisions, event.payload.adviceId, event); break;
       case "operation.failed":
         if (event.operationId !== null) register(failures, event.operationId, event);
         break;
@@ -232,6 +237,19 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
       || !("label" in classification)
       || preparation.payload.snapshot.contextAssessment.classification !== classification.label) {
       problem(event.workflowId, "unbound-presentation", "A presented offer does not match its recorded prepared context.");
+    }
+    for (const event of modelSelections.values()) {
+      const preparation = preparations.get(event.payload.preparationId);
+      if (preparation === undefined || preparation.workflowId !== event.workflowId) {
+        problem(event.workflowId, "unbound-model-selection", "Model advice references an absent or unrelated context assessment.");
+      }
+    }
+    for (const event of modelDecisions.values()) {
+      const assessed = modelSelections.get(event.payload.adviceId);
+      if (assessed === undefined || assessed.workflowId !== event.workflowId
+        || assessed.payload.preparationId !== event.payload.preparationId) {
+        problem(event.workflowId, "unbound-model-decision", "A model-selection decision has no matching assessed advice.");
+      }
     }
   }
   for (const event of decisions.values()) {
@@ -325,6 +343,7 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
     });
   }
   const preparationViews: AuditPreparationView[] = [];
+  const modelSelectionViews: AuditModelSelectionView[] = [];
   const latencies: number[] = [];
   for (const event of preparations.values()) {
     if (!valid(event) || event.workflowId === null) continue;
@@ -352,6 +371,21 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
       pipeline: snapshot.pipeline,
     });
   }
+  for (const event of modelSelections.values()) {
+    if (!valid(event) || event.workflowId === null) continue;
+    const decision = modelDecisions.get(event.payload.adviceId);
+    modelSelectionViews.push({
+      ...event.payload.selection,
+      adviceId: event.payload.adviceId,
+      workflowId: event.workflowId,
+      preparationId: event.payload.preparationId,
+      assessedAt: event.occurredAt,
+      decisionAt: decision?.occurredAt ?? null,
+      choice: decision?.payload.choice ?? null,
+      decision: decision?.payload.decision ?? (event.payload.selection.status === "unavailable" ? "unavailable" : "pending"),
+      observedCurrentModelId: decision?.payload.observedCurrentModelId ?? event.payload.selection.currentModelId,
+    });
+  }
   for (const event of submissions.values()) {
     if (!valid(event)) continue;
     metrics.submissions += 1;
@@ -374,6 +408,7 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
   }
   finishMetrics(metrics, latencies);
   preparationViews.sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || a.revision - b.revision || a.id.localeCompare(b.id));
+  modelSelectionViews.sort((a, b) => Date.parse(a.assessedAt) - Date.parse(b.assessedAt) || a.adviceId.localeCompare(b.adviceId));
   const latestByWorkflow = new Map<string, AuditPreparationView>();
   for (const preparation of preparationViews) {
     const previous = latestByWorkflow.get(preparation.workflowId);
@@ -384,6 +419,7 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
   }
   const latestAssessments = [...latestByWorkflow.values()];
   const latest = preparationViews.at(-1);
+  const latestModelSelection = modelSelectionViews.at(-1);
   const ended = events.some((event) => event.eventType === "session.ended");
   const hasError = excluded.size > 0 || issues.some((issue) => issue.severity === "error");
   const recordingIssue = issues.some((issue) => issue.code !== "stream-unclosed");
@@ -404,9 +440,17 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
         signalHits: latest.signals.filter((signal) => signal.hit).length,
         missingEvidence: latest.missingOrIncompleteEvidence.length,
       },
+      latestModelSelection: latestModelSelection === undefined ? null : {
+        status: latestModelSelection.status,
+        action: latestModelSelection.action,
+        currentModelId: latestModelSelection.currentModelId,
+        recommendedModelId: latestModelSelection.recommendedModelId,
+        decision: latestModelSelection.decision,
+      },
       eventCount: events.length, issueCount: issues.length, metrics,
     },
-    events, preparations: preparationViews, offers, issues: issues.slice(0, AUDIT_LIMITS.maxIssues),
+    events, preparations: preparationViews, offers, modelSelections: modelSelectionViews,
+    issues: issues.slice(0, AUDIT_LIMITS.maxIssues),
     latencies, reasons, latestAssessments,
   };
 }
@@ -439,6 +483,23 @@ function assessmentMetrics(analyses: readonly SessionAnalysis[]): AuditAssessmen
     signals: CONTEXT_SIGNAL_IDS.map((id) => ({ id, hits: signalHits.get(id) ?? 0, workflows: assessments.length })),
     missingEvidence: [...missing.values()].sort((left, right) =>
       right.count - left.count || left.requirement.localeCompare(right.requirement) || left.status.localeCompare(right.status)),
+  };
+}
+
+function modelSelectionMetrics(analyses: readonly SessionAnalysis[]): AuditModelSelectionMetrics {
+  const selections = analyses.flatMap((analysis) => analysis.modelSelections);
+  return {
+    assessments: selections.length,
+    ready: selections.filter((selection) => selection.status === "ready").length,
+    unavailable: selections.filter((selection) => selection.status === "unavailable").length,
+    recommendations: selections.filter((selection) => selection.action === "recommend-model").length,
+    keepCurrent: selections.filter((selection) => selection.action === "keep-current").length,
+    gatherEvidence: selections.filter((selection) => selection.action === "gather-evidence").length,
+    decisions: {
+      accepted: selections.filter((selection) => selection.decision === "accepted").length,
+      rejected: selections.filter((selection) => selection.decision === "rejected").length,
+      unconfirmed: selections.filter((selection) => selection.decision === "unconfirmed").length,
+    },
   };
 }
 
@@ -490,13 +551,13 @@ export function aggregateAudit(dataset: AuditDataset, input: unknown = {}): Audi
   const included = new Set(analyses.map((analysis) => analysis.summary.id));
   const reasonRows: AuditReason[] = [...reasons].map(([code, count]) => ({ code, count })).sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
   return {
-    schemaVersion: 1, metricDefinitionVersion: "context-overflow-metrics-v2",
+    schemaVersion: 1, metricDefinitionVersion: "context-overflow-metrics-v3",
     generatedAt: dataset.observedAt, asOf,
     counting: { basis: "context-assessment-v1", method: "estimate" },
     source: { kind: "local-files", readOnly: true, label: "Pinned local session files" },
     availableModes: [...availableModes].map(([mode, sessions]) => ({ mode, sessions })),
     filters: { mode: filter.mode, from: filter.from ?? null, to: filter.to ?? null },
-    metrics, assessment: assessmentMetrics(analyses),
+    metrics, assessment: assessmentMetrics(analyses), modelSelection: modelSelectionMetrics(analyses),
     sessions: analyses.map((analysis) => analysis.summary).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || a.id.localeCompare(b.id)),
     trend: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)), reasons: reasonRows,
     quality: {
@@ -529,6 +590,7 @@ export function auditSessionDetail(dataset: AuditDataset, id: string, options: {
   const end = Math.min(timeline.length, offset + limit);
   return {
     session: analysis.summary, preparations: analysis.preparations, offers: analysis.offers,
+    modelSelections: analysis.modelSelections,
     timeline: { events: timeline.slice(offset, end).map(timelineEvent), total: timeline.length, offset, nextOffset: end < timeline.length ? end : null },
     issues: analysis.issues,
   };

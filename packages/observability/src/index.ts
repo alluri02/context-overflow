@@ -8,6 +8,8 @@ export type { AuditDataset, AuditSessionRecords } from "./reader.js";
 export { aggregateAudit, auditSessionDetail, emptyMetrics } from "./aggregate.js";
 export { createPreparationSnapshot, projectContextAssessment } from "./snapshot.js";
 export type { CreatePreparationSnapshotInput } from "./snapshot.js";
+export { AuditModelSelectionSchema, projectModelSelectionResult } from "./model-selection.js";
+export type { AuditModelSelection } from "./model-selection.js";
 export { LocalAuditWriter } from "./writer.js";
 export type { AuditEventContext, LocalAuditWriterOptions } from "./writer.js";
 export type * from "./dashboard.js";

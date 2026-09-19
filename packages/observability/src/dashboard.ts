@@ -1,4 +1,5 @@
 import type { ContextAssessment } from "@context-overflow/core";
+import type { AuditModelSelection } from "./model-selection.js";
 
 export type AuditRunMode = "interactive" | "offline-eval" | "live-eval" | "simulated-test";
 export type AuditModeFilter = AuditRunMode | "all";
@@ -51,6 +52,16 @@ export interface AuditAssessmentMetrics {
   missingEvidence: { requirement: string; status: MissingEvidenceStatus; count: number }[];
 }
 
+export interface AuditModelSelectionMetrics {
+  assessments: number;
+  ready: number;
+  unavailable: number;
+  recommendations: number;
+  keepCurrent: number;
+  gatherEvidence: number;
+  decisions: { accepted: number; rejected: number; unconfirmed: number };
+}
+
 export interface AuditTrendPoint {
   date: string;
   sessions: number;
@@ -83,6 +94,13 @@ export interface AuditSessionSummary {
     reducedPercent: number;
     signalHits: number;
     missingEvidence: number;
+  } | null;
+  latestModelSelection: {
+    status: AuditModelSelection["status"];
+    action: AuditModelSelection["action"];
+    currentModelId: string | null;
+    recommendedModelId: string | null;
+    decision: "pending" | "accepted" | "rejected" | "unconfirmed" | "unavailable";
   } | null;
   eventCount: number;
   issueCount: number;
@@ -133,6 +151,17 @@ export interface AuditOfferView {
   surface: string;
 }
 
+export interface AuditModelSelectionView extends AuditModelSelection {
+  adviceId: string;
+  workflowId: string;
+  preparationId: string;
+  assessedAt: string;
+  decisionAt: string | null;
+  choice: "accept" | "reject" | null;
+  decision: "pending" | "accepted" | "rejected" | "unconfirmed" | "unavailable";
+  observedCurrentModelId: string | null;
+}
+
 export interface AuditTimelineEvent {
   id: string;
   type: string;
@@ -150,7 +179,7 @@ export interface AuditTimelineEvent {
 
 export interface AuditDashboardData {
   schemaVersion: 1;
-  metricDefinitionVersion: "context-overflow-metrics-v2";
+  metricDefinitionVersion: "context-overflow-metrics-v3";
   generatedAt: string;
   asOf: string;
   counting: { basis: "context-assessment-v1"; method: "estimate" };
@@ -159,6 +188,7 @@ export interface AuditDashboardData {
   filters: { mode: AuditModeFilter; from: string | null; to: string | null };
   metrics: AuditMetrics;
   assessment: AuditAssessmentMetrics;
+  modelSelection: AuditModelSelectionMetrics;
   sessions: AuditSessionSummary[];
   trend: AuditTrendPoint[];
   reasons: AuditReason[];
@@ -180,6 +210,7 @@ export interface AuditSessionDetail {
   session: AuditSessionSummary;
   preparations: AuditPreparationView[];
   offers: AuditOfferView[];
+  modelSelections: AuditModelSelectionView[];
   timeline: {
     events: AuditTimelineEvent[];
     total: number;

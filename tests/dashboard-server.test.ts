@@ -46,6 +46,8 @@ test("dashboard serves self-contained assets and capability-protected metrics de
   assert.equal(data.counting.method, "estimate");
   assert.equal(data.counting.basis, "context-assessment-v1");
   assert.equal(data.assessment.workflows, 3);
+  assert.ok(data.modelSelection.assessments > 0);
+  assert.ok(data.modelSelection.recommendations > 0);
   assert.equal(data.source.readOnly, true);
   assert.deepEqual(fixture.errors, []);
 });
@@ -80,6 +82,8 @@ test("session detail and list pagination retain contribution records and exact c
   assert.equal(detail.offers.filter((offer) => offer.state === "accepted").length, 3);
   assert.ok(detail.preparations.every((preparation) => preparation.signals.length === 7));
   assert.ok(detail.preparations.every((preparation) => preparation.pipeline.assessmentDigest.length > 0));
+  assert.ok(detail.modelSelections.length > 0);
+  assert.ok(detail.modelSelections.every((selection) => selection.reasons.length > 0));
   const missing = detail.preparations.flatMap((preparation) => preparation.missingOrIncompleteEvidence);
   assert.ok(missing.length > 0);
   assert.ok(missing.every((finding) => finding.description.length > 0));

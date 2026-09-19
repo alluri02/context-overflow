@@ -6,9 +6,11 @@ import { countTokens, hashText, utf8EstimateTokenizer } from "@context-overflow/
 import {
   LocalAuditWriter,
   createPreparationSnapshot,
+  projectModelSelectionResult,
   readAuditDirectory,
 } from "@context-overflow/observability";
 import type { AuditEvent, AuditManifest } from "@context-overflow/observability";
+import type { ModelReviewView } from "@context-overflow/model-selection";
 import { PipelineReviewBindingSchema } from "@context-overflow/review";
 import type { ValidatedReview } from "@context-overflow/review";
 
@@ -49,9 +51,14 @@ export interface AutomaticPasteAuditOptions {
   onError?: (code: string) => void;
 }
 
-function reconstruct(events: readonly AuditEvent[]): { current: ActiveAudit | null; previous: ActiveAudit | null } {
+function reconstruct(events: readonly AuditEvent[]): {
+  current: ActiveAudit | null;
+  previous: ActiveAudit | null;
+  modelAdviceEvents: Map<string, string>;
+} {
   let current: ActiveAudit | null = null;
   let previous: ActiveAudit | null = null;
+  const modelAdviceEvents = new Map<string, string>();
   for (const event of [...events].sort((left, right) =>
     Date.parse(left.recordedAt) - Date.parse(right.recordedAt)
     || left.producerInstanceId.localeCompare(right.producerInstanceId)
@@ -110,13 +117,15 @@ function reconstruct(events: readonly AuditEvent[]): { current: ActiveAudit | nu
         current.decisionId = null;
         current.decisionEventId = null;
       }
+    } else if (event.eventType === "model-selection.assessed") {
+      modelAdviceEvents.set(event.payload.adviceId, event.eventId);
     }
   }
   if (current?.preparationCompletedEventId === null) {
     current = previous;
     previous = null;
   }
-  return { current, previous };
+  return { current, previous, modelAdviceEvents };
 }
 
 function isCode(error: unknown, code: string): boolean {
@@ -140,16 +149,22 @@ export class AutomaticPasteAuditRecorder {
   readonly #onError: (code: string) => void;
   #current: ActiveAudit | null;
   #previous: ActiveAudit | null = null;
+  readonly #modelAdviceEvents: Map<string, string>;
   #disabled = false;
 
   private constructor(
     writer: LocalAuditWriter,
-    state: { current: ActiveAudit | null; previous: ActiveAudit | null },
+    state: {
+      current: ActiveAudit | null;
+      previous: ActiveAudit | null;
+      modelAdviceEvents: Map<string, string>;
+    },
     onError: (code: string) => void,
   ) {
     this.#writer = writer;
     this.#current = state.current;
     this.#previous = state.previous;
+    this.#modelAdviceEvents = state.modelAdviceEvents;
     this.#onError = onError;
   }
 
@@ -393,6 +408,42 @@ export class AutomaticPasteAuditRecorder {
       }, {
         workflowId: current.workflowId,
         causedByEventId: current.decisionEventId ?? current.presentedEventId ?? current.preparationCompletedEventId,
+      });
+    });
+  }
+
+  async modelSelectionAssessed(view: ModelReviewView): Promise<void> {
+    await this.#record(async () => {
+      const current = this.#current;
+      if (current?.preparationCompletedEventId === null || current === null) return;
+      const event = await this.#writer.emit("model-selection.assessed", {
+        preparationId: current.preparationId,
+        adviceId: view.adviceId,
+        selection: projectModelSelectionResult(view.result),
+      }, {
+        workflowId: current.workflowId,
+        causedByEventId: current.presentedEventId ?? current.preparationCompletedEventId,
+      });
+      this.#modelAdviceEvents.set(view.adviceId, event.eventId);
+    });
+  }
+
+  async modelSelectionDecided(view: ModelReviewView, choice: "accept" | "reject"): Promise<void> {
+    await this.#record(async () => {
+      const current = this.#current;
+      const assessedEventId = this.#modelAdviceEvents.get(view.adviceId);
+      if (current === null || assessedEventId === undefined) return;
+      const decision = view.decision === "accepted" || view.decision === "rejected" || view.decision === "unconfirmed"
+        ? view.decision : "unavailable";
+      await this.#writer.emit("model-selection.decided", {
+        preparationId: current.preparationId,
+        adviceId: view.adviceId,
+        choice,
+        decision,
+        observedCurrentModelId: view.observedCurrentModelId,
+      }, {
+        workflowId: current.workflowId,
+        causedByEventId: assessedEventId,
       });
     });
   }

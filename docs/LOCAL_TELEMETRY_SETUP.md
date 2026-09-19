@@ -146,3 +146,5 @@ Restart the host after disabling telemetry.
   two suggested next-evidence items.
 - Every assessment revision stores all seven CQ outcomes and hit flags plus the
   bounded workflow-classification reason.
+- Model-selection assessments and explicit accept/reject outcomes are stored
+  separately from context approval and prompt submission.

@@ -12,7 +12,12 @@ import type { AutomaticPasteWorkflow } from "./paste-workflow.js";
 
 export function createAutomaticModelReview(session: JoinedModelSession, workflow: AutomaticPasteWorkflow) {
   return createModelReviewController({ host: createCustomerModelAdapter(session),
-    context: (input) => workflow.modelSelectionRequest(input) });
+    context: (input) => workflow.modelSelectionRequest(input),
+    observer: {
+      assessed: (view) => workflow.recordModelSelectionAssessment(view),
+      decided: (view, choice) => workflow.recordModelSelectionDecision(view, choice),
+    },
+  });
 }
 
 export { sufficiencyLabel } from "./sufficiency-label.js";

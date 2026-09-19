@@ -97,6 +97,26 @@ test("host catalog keeps every provider ID, uncurated model, order, and disabled
   assert.deepEqual(parseSessionModelCatalog({ list: [] }), []);
 });
 
+test("model review observers receive the exact assessed and decided views", async () => {
+  const fixture = hostFixture();
+  const input = request();
+  const assessed: unknown[] = [];
+  const decided: Array<{ view: unknown; choice: string }> = [];
+  const controller = createModelReviewController({
+    host: fixture.host,
+    policy: policy(),
+    async context() { return structuredClone(input); },
+    observer: {
+      assessed(view) { assessed.push(structuredClone(view)); },
+      decided(view, choice) { decided.push({ view: structuredClone(view), choice }); },
+    },
+  });
+  const advice = await controller.refresh({});
+  assert.deepEqual(assessed, [advice]);
+  const rejected = await controller.decide({}, { adviceId: advice.adviceId, choice: "reject" });
+  assert.deepEqual(decided, [{ view: rejected, choice: "reject" }]);
+});
+
 test("host catalog accepts id/modelId aliases and equal aliases, never display-name identity", () => {
   assert.deepEqual(parseSessionModelCatalog({ list: [
     { id: "by-id" }, { modelId: "by-modelId", name: "" },

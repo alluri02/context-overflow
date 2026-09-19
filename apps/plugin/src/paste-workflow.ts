@@ -19,7 +19,7 @@ import {
 } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
 import { assessModelSelection, ModelSelectionResultSchema } from "@context-overflow/model-selection";
-import type { ModelSelectionRequest, ModelSelectionStageOptions } from "@context-overflow/model-selection";
+import type { ModelReviewView, ModelSelectionRequest, ModelSelectionStageOptions } from "@context-overflow/model-selection";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import {
@@ -862,6 +862,20 @@ export class AutomaticPasteWorkflow {
         gate: { decision: accepted.state.summary.decision, readiness: accepted.state.summary.readiness },
         inputTokens: countTokens(prompt, utf8EstimateTokenizer),
       };
+    });
+  }
+
+  async recordModelSelectionAssessment(view: ModelReviewView): Promise<void> {
+    await this.#exclusive(async () => {
+      await this.#load();
+      await this.#observe((telemetry) => telemetry.modelSelectionAssessed(view));
+    });
+  }
+
+  async recordModelSelectionDecision(view: ModelReviewView, choice: "accept" | "reject"): Promise<void> {
+    await this.#exclusive(async () => {
+      await this.#load();
+      await this.#observe((telemetry) => telemetry.modelSelectionDecided(view, choice));
     });
   }
 

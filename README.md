@@ -202,7 +202,8 @@ npm run dashboard
 
 Open the printed local capability URL. The dashboard derives classification,
 intent confidence, CQ-01 through CQ-07 signal hits, missing-evidence counts,
-accepted-context token reduction, user acceptance, and decision timelines from
+accepted-context token reduction, model-selection advice and decisions, user
+acceptance, and decision timelines from
 **15 explicitly simulated session recordings**, not hardcoded UI totals. The
 quality and reduction fields come from the pipeline's canonical
 `ContextAssessment`; the dashboard does not score the context again. It is

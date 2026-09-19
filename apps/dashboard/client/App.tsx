@@ -70,6 +70,24 @@ function AssessmentOverview({ data }: { data: AuditDashboardData }) {
   </section>;
 }
 
+function ModelSelectionOverview({ data }: { data: AuditDashboardData }) {
+  const model = data.modelSelection;
+  return <section className="panel assessment-panel">
+    <div className="panel-heading"><div><h2>Model selection</h2><p>Post-context model advice. Suggestions never approve or send a prompt automatically.</p></div><Badge>{model.assessments} assessments</Badge></div>
+    {model.assessments === 0 ? <EmptyState title="No model-selection records">Model advice will appear after the host runs the post-context selection stage.</EmptyState> : <>
+      <div className="assessment-content">
+        <div className="assessment-summary-grid">
+          <div className="health-card"><span>Model recommendations</span><strong>{number(model.recommendations)}</strong><small>suggested a different eligible model</small></div>
+          <div className="health-card"><span>Keep current</span><strong>{number(model.keepCurrent)}</strong><small>current model remained the recommendation</small></div>
+          <div className="health-card"><span>Unavailable</span><strong>{number(model.unavailable)}</strong><small>host metadata or advice unavailable</small></div>
+          <div className="health-card"><span>Confirmed changes</span><strong>{number(model.decisions.accepted)}</strong><small>{number(model.decisions.rejected)} rejected / {number(model.decisions.unconfirmed)} unconfirmed</small></div>
+        </div>
+      </div>
+      <div className="panel-footnote"><Icon name="shield" size={14}/> Model selection is advisory and remains separate from evidence sufficiency, acceptance, and submission.</div>
+    </>}
+  </section>;
+}
+
 function HealthView({ data, open }: { data: AuditDashboardData; open: (id: string) => void }) {
   const quality = data.quality;
   const metrics = data.metrics;
@@ -135,6 +153,7 @@ export default function App() {
           {view === "overview" && <>
             <div className="chart-grid"><section className="panel trend-panel"><div className="panel-heading"><div><h2>Context footprint</h2><p>Canonical assessment tokens for accepted contexts, by session start date</p></div><span className="chart-period"><Icon name="clock" size={14}/> UTC</span></div><div className="chart-legend"><span><i className="legend-original"/> Original</span><span><i className="legend-prepared"/> Final</span><strong>{data.metrics.reductionPercent === null ? "No accepted contexts" : `${percent(data.metrics.reductionPercent)} reduction`}</strong></div><TrendChart points={data.trend}/><div className="panel-footnote"><Icon name="file" size={14}/> ContextAssessment v1 estimates. Not provider usage or billing.</div></section><section className="panel decision-panel"><div className="panel-heading"><div><h2>Offer outcomes</h2><p>{number(data.metrics.suggestions)} shown suggestions</p></div><Icon name="activity" size={19}/></div><DecisionMix metrics={data.metrics}/><div className="panel-footnote">Human choices, not automatic tool permissions.</div></section></div>
             <AssessmentOverview data={data}/>
+            <ModelSelectionOverview data={data}/>
             <section className="panel"><div className="panel-heading"><div><h2>Recent sessions <span className="heading-count">{data.metrics.sessions}</span></h2><p>The evidence, the choice, and what happened next.</p></div><button className="text-button" onClick={() => { setContribution("all"); navigate("sessions"); }}>View all sessions <Icon name="arrow" size={16}/></button></div><SessionTable sessions={data.sessions.slice(0, 6)} onOpen={openSession}/></section>
             <div className="insight-grid"><section className="panel insight-panel"><div className="insight-icon"><Icon name="shield" size={24}/></div><div><h3>Findings are not permissions.</h3><p><strong>{data.metrics.gates.deny}</strong> actions withheld, <strong>{data.metrics.gates.caution}</strong> allowed with caution. These decisions do not count as user acceptances.</p><button className="text-button" onClick={() => navigate("trail")}>Follow the decision trail <Icon name="arrow" size={15}/></button></div></section><section className="panel insight-panel"><div className="insight-icon amber"><Icon name="activity" size={24}/></div><div><h3>{data.quality.issues.length === 0 ? "The recording is readable." : `${data.quality.affectedSessions} recordings need context.`}</h3><p>{data.quality.issues.length === 0 ? "No structural or correlation issues were detected in this population." : `${data.quality.unclosedSessions} unclosed recording(s), ${data.metrics.unknownSubmissions} unknown submission(s). Missing outcomes are never filled in.`}</p><button className="text-button" onClick={() => navigate("health")}>Inspect data health <Icon name="arrow" size={15}/></button></div></section></div>
           </>}

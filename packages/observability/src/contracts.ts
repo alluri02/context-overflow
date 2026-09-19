@@ -3,6 +3,7 @@ import {
   ContextAssessmentSchema, EvaluationOutcomeSchema, HashSchema, RetrievalHandleSchema,
 } from "@context-overflow/core";
 import { PipelineReviewBindingSchema } from "@context-overflow/review";
+import { AuditModelSelectionSchema } from "./model-selection.js";
 
 export const AUDIT_LIMITS = Object.freeze({
   maxEventBytes: 128 * 1024,
@@ -169,6 +170,18 @@ export const AuditEventSchema = z.discriminatedUnion("eventType", [
     previousPreparationId: Id, newPreparationId: Id,
     change: z.enum(["sources-added", "omission-restored", "reprepared"]),
     addedSourceCount: Count.max(32), restoredOmissionCount: Count.max(4_096),
+  })),
+  event("model-selection.assessed", z.strictObject({
+    preparationId: Id,
+    adviceId: Id,
+    selection: AuditModelSelectionSchema,
+  })),
+  event("model-selection.decided", z.strictObject({
+    preparationId: Id,
+    adviceId: Id,
+    choice: z.enum(["accept", "reject"]),
+    decision: z.enum(["accepted", "rejected", "unconfirmed", "unavailable"]),
+    observedCurrentModelId: z.string().min(1).max(256).nullable(),
   })),
   event("gate.evaluated", z.strictObject({
     preparationId: Id.nullable(),

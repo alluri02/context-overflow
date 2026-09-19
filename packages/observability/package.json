@@ -14,6 +14,7 @@
   "dependencies": {
     "@context-overflow/core": "0.1.0",
     "@context-overflow/intake": "0.1.0",
+    "@context-overflow/model-selection": "0.1.0",
     "@context-overflow/review": "0.1.0",
     "zod": "4.5.4"
   }

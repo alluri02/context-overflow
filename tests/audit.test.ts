@@ -162,9 +162,12 @@ test("the agreed worked example counts distinct offers and accepted preparations
   assert.equal(report.assessment.signals.find((signal) => signal.id === "CQ-04")?.hits, 3);
   assert.ok(report.assessment.missingEvidence.some((row) => row.requirement === "implicated-source"));
   assert.ok(!report.assessment.missingEvidence.some((row) => row.requirement === "causal-chain"));
+  assert.ok(report.modelSelection.assessments > 0);
+  assert.ok(report.modelSelection.ready + report.modelSelection.unavailable === report.modelSelection.assessments);
   assert.deepEqual(report.quality.issues, []);
   const detail = auditSessionDetail(syntheticDataset([fixture]), fixture.manifest.auditSessionId, { limit: 5 });
   assert.equal(detail.preparations.filter((preparation) => preparation.contributesToSavings).length, 2);
+  assert.ok(detail.modelSelections.length > 0);
   assert.equal(detail.timeline.events.length, 5);
   assert.equal(detail.timeline.nextOffset, 5);
 });
@@ -235,6 +238,15 @@ test("a submission cannot switch the assessment or projection authorized by the 
   const report = aggregateAudit(syntheticDataset([fixture]), { mode: "simulated-test" });
   assert.equal(report.metrics.excludedWorkflows, 1);
   assert.ok(report.quality.issues.some((issue) => issue.code === "unbound-submission"));
+});
+
+test("a model-selection decision must reference assessed advice for the same preparation", () => {
+  const fixture = createWorkedExampleAudit();
+  const decision = findEvent(fixture, "model-selection.decided");
+  decision.payload.preparationId = "abc00019-0000-4000-8000-000000000000";
+  const report = aggregateAudit(syntheticDataset([fixture]), { mode: "simulated-test" });
+  assert.equal(report.metrics.excludedWorkflows, 1);
+  assert.ok(report.quality.issues.some((issue) => issue.code === "unbound-model-decision"));
 });
 
 test("a later invalidation does not erase an acceptance or count that offer twice in the adoption breakdown", () => {

@@ -90,6 +90,38 @@ export function timelineEvent(event: AuditEvent): AuditTimelineEvent {
           ? `${event.payload.restoredOmissionCount} omitted block(s) restored.`
           : "The context was explicitly prepared again.";
       break;
+    case "model-selection.assessed": {
+      const selection = event.payload.selection;
+      result.title = selection.status === "unavailable" ? "Model advice unavailable"
+        : selection.action === "recommend-model" ? "Model change suggested"
+          : selection.action === "gather-evidence" ? "Model advice needs evidence" : "Current model retained";
+      result.tone = selection.status === "unavailable" || selection.action === "gather-evidence" ? "warning" : "neutral";
+      result.preparationId = event.payload.preparationId;
+      result.description = selection.reasons[0] ?? "The post-context model-selection stage completed.";
+      result.details = [
+        { label: "Current model", value: selection.currentModelId ?? "Unknown" },
+        { label: "Recommended model", value: selection.recommendedModelId ?? "None" },
+        { label: "Input estimate", value: `${count(selection.inputTokens.count)} tokens` },
+      ];
+      break;
+    }
+    case "model-selection.decided":
+      result.title = event.payload.decision === "accepted" ? "Model suggestion accepted"
+        : event.payload.decision === "rejected" ? "Model suggestion rejected"
+          : event.payload.decision === "unconfirmed" ? "Model change unconfirmed" : "Model decision unavailable";
+      result.tone = event.payload.decision === "accepted" ? "positive"
+        : event.payload.decision === "rejected" ? "neutral" : "warning";
+      result.preparationId = event.payload.preparationId;
+      result.description = event.payload.decision === "accepted"
+        ? "The host confirmed the selected model change. Prompt submission remains separate."
+        : event.payload.decision === "rejected"
+          ? "The suggestion was rejected and the host model was not changed."
+          : "The host did not confirm a completed model change.";
+      result.details = [
+        { label: "Choice", value: event.payload.choice },
+        { label: "Observed model", value: event.payload.observedCurrentModelId ?? "Unknown" },
+      ];
+      break;
     case "gate.evaluated":
       result.title = event.payload.effectivePermission === "deny" ? "Action withheld"
         : event.payload.effectivePermission === "caution" ? "Action allowed with caution" : "Action permitted";

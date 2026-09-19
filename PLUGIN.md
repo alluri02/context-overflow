@@ -104,8 +104,11 @@ source text, prompts, responses, or source paths. Missing-evidence records retai
 bounded assessment descriptions and up to two suggested next-evidence items so
 the session detail remains actionable. Each revision retains all seven CQ
 evaluation outcomes and hit flags plus a bounded workflow-classification reason.
-Recording is optional and failures never weaken or block the plugin's existing
-review and permission behavior.
+The post-context model-selection result is recorded separately with its exact
+prompt/review binding, current and recommended model IDs, bounded eligibility
+and reason data, input-token estimate, and explicit accept/reject/confirmation
+outcome. Recording is optional and failures never weaken or block the plugin's
+existing review and permission behavior.
 
 Inspect or disable the setting with:
 

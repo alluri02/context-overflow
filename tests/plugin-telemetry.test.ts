@@ -3,6 +3,8 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { aggregateAudit, projectContextAssessment, readAuditDirectory } from "@context-overflow/observability";
+import { countTokens, utf8EstimateTokenizer } from "@context-overflow/core";
+import { ModelReviewViewSchema } from "@context-overflow/model-selection";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { loadReview } from "@context-overflow/review";
 import { createAutomaticPasteWorkflow } from "../apps/plugin/dist/paste-workflow.js";
@@ -28,6 +30,47 @@ test("automatic paste production telemetry writes a replayable ContextAssessment
     projectionDigest: pending.pipeline.projectionDigest,
   };
   await workflow.recordPresented(request);
+  const modelAdvice = ModelReviewViewSchema.parse({
+    schemaVersion: 1,
+    adviceId: "abc00018-0000-4000-8000-000000000000",
+    result: {
+      schemaVersion: 1,
+      method: "post-context-model-selection-v1",
+      promptOrigin: "suggested",
+      binding: {
+        promptDigest: pending.pipeline.projectionDigest,
+        reviewGeneration: pending.binding.generation,
+        reviewRevision: pending.binding.revision,
+      },
+      status: "ready",
+      action: "recommend-model",
+      currentModelId: "gpt-5.4-mini",
+      recommendedModelId: "gpt-5.6-sol",
+      eligibleModelIds: ["gpt-5.4-mini", "gpt-5.6-sol"],
+      reasons: ["A deeper-reasoning model is recommended for this assessed context."],
+      inputTokens: countTokens(pending.summary.suggestedPrompt, utf8EstimateTokenizer),
+      automaticRouting: false,
+    },
+    availableModels: [
+      { id: "gpt-5.4-mini", name: "GPT 5.4 mini", enabled: true },
+      { id: "gpt-5.6-sol", name: "GPT 5.6 Sol", enabled: true },
+    ],
+    catalogStatus: "available",
+    observedCurrentModelId: "gpt-5.4-mini",
+    policyVersion: "curated-default-1",
+    currentContextWindowTokens: 128_000,
+    currentModelCostPerMillionTokens: 0.5,
+    recommendedModelCostPerMillionTokens: 2,
+    facts: [],
+    decision: "pending",
+    canAccept: true,
+    message: "Selecting a model is separate from approving or sending the prompt.",
+  });
+  await workflow.recordModelSelectionAssessment(modelAdvice);
+  await workflow.recordModelSelectionDecision(
+    ModelReviewViewSchema.parse({ ...modelAdvice, decision: "rejected", canAccept: false }),
+    "reject",
+  );
   assert.equal((await workflow.writeGate())?.decision, "deny");
   let sent = "";
   await workflow.continueWithPreparedContext(request, async (prompt) => {
@@ -49,6 +92,9 @@ test("automatic paste production telemetry writes a replayable ContextAssessment
   assert.equal(report.metrics.submitted, 1);
   assert.equal(report.assessment.workflows, 1);
   assert.equal(report.assessment.signals.length, 7);
+  assert.equal(report.modelSelection.assessments, 1);
+  assert.equal(report.modelSelection.recommendations, 1);
+  assert.equal(report.modelSelection.decisions.rejected, 1);
   assert.equal(report.quality.issues.length, 0);
   assert.equal(await readFile(join(auditRoot, ".gitignore"), "utf8"), "*\n!.gitignore\n");
 
@@ -59,6 +105,8 @@ test("automatic paste production telemetry writes a replayable ContextAssessment
     "preparation.started",
     "preparation.completed",
     "suggestion.presented",
+    "model-selection.assessed",
+    "model-selection.decided",
     "gate.evaluated",
     "suggestion.decided",
     "submission.started",

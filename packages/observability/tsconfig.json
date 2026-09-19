@@ -9,6 +9,7 @@
   "references": [
     { "path": "../core" },
     { "path": "../intake" },
+    { "path": "../model-selection" },
     { "path": "../review" }
   ],
   "include": ["src/**/*.ts"]
