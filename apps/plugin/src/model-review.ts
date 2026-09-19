@@ -16,11 +16,17 @@ export interface ModelReviewController {
   close(): void;
 }
 
+export interface ModelReviewObserver {
+  assessed(view: ModelReviewView): Promise<void> | void;
+  decided(view: ModelReviewView, choice: "accept" | "reject"): Promise<void> | void;
+}
+
 /** Ephemeral, canvas-owned decision state; never exposed as an agent tool. */
 export function createModelReviewController(options: {
   host: CustomerModelPort;
   context(input: unknown): Promise<ModelSelectionRequest>;
   policy?: CapabilityPolicy;
+  observer?: ModelReviewObserver;
 }): ModelReviewController {
   const policy = CapabilityPolicySchema.parse(options.policy ?? defaultCapabilityPolicy);
   const policyDigest = hashText(JSON.stringify(policy));
@@ -39,6 +45,13 @@ export function createModelReviewController(options: {
   }
   function contextHash(request: ModelSelectionRequest): string {
     return hashText(JSON.stringify({ ...request, policyDigest }));
+  }
+  async function notify(operation: () => Promise<void> | void): Promise<void> {
+    try {
+      await operation();
+    } catch {
+      // Optional observability must never change model advice or host mutation.
+    }
   }
   return {
     close() { closed = true; current = undefined; lifetime.abort(); },
@@ -74,7 +87,9 @@ export function createModelReviewController(options: {
             : "Selecting a model is separate from approving or sending the prompt. No model has been changed by this review.",
         });
         current = { view, contextHash: contextHash(request), host };
-        return structuredClone(view);
+        const output = structuredClone(view);
+        if (options.observer !== undefined) await notify(() => options.observer!.assessed(output));
+        return output;
       });
     },
     decide(input, selection) {
@@ -89,7 +104,9 @@ export function createModelReviewController(options: {
         if (decision.choice === "reject") {
           accepted.view = ModelReviewViewSchema.parse({ ...accepted.view, decision: "rejected", canAccept: false,
             message: "Suggestion rejected. The plugin did not change your model or send the prompt." });
-          return structuredClone(accepted.view);
+          const output = structuredClone(accepted.view);
+          if (options.observer !== undefined) await notify(() => options.observer!.decided(output, decision.choice));
+          return output;
         }
         const target = accepted.view.result.recommendedModelId;
         if (!accepted.view.canAccept || target === null || uncertain) throw new Error("There is no current eligible model suggestion to accept.");
@@ -112,7 +129,9 @@ export function createModelReviewController(options: {
             message: "The model change could not be confirmed. Check the host model selector. No prompt was sent and no automatic retry will occur.",
           });
         }
-        return structuredClone(accepted.view);
+        const output = structuredClone(accepted.view);
+        if (options.observer !== undefined) await notify(() => options.observer!.decided(output, decision.choice));
+        return output;
       });
     },
   };

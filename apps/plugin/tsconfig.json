@@ -13,6 +13,7 @@
     { "path": "../../packages/evidence" },
     { "path": "../../packages/intake" },
     { "path": "../../packages/model-selection" },
+    { "path": "../../packages/observability" },
     { "path": "../../packages/reducer" },
     { "path": "../../packages/retrieval" },
     { "path": "../../packages/review" },

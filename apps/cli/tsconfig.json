@@ -10,6 +10,7 @@
   "references": [
     { "path": "../../packages/core" },
     { "path": "../../packages/eval" },
+    { "path": "../../packages/observability" },
     { "path": "../../packages/classifiers" },
     { "path": "../../packages/intake" },
     { "path": "../../packages/evidence" },
@@ -18,6 +19,7 @@
     { "path": "../../packages/review" },
     { "path": "../../packages/casefile" },
     { "path": "../preview/tsconfig.server.json" },
+    { "path": "../dashboard/tsconfig.server.json" },
     { "path": "../plugin" }
   ],
   "include": ["src/**/*.ts"]

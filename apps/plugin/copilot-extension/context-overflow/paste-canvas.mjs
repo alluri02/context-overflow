@@ -672,8 +672,25 @@ function render(state) {
   if (state.stage === "cancelled") byId("notice").textContent = "The paste was cancelled and was not sent to the agent.";
   if (state.stage === "missing") byId("notice").textContent = "No active automatic paste review is available.";
 }
+async function show(state) {
+  render(state);
+  if (state?.stage !== "awaiting-decision"
+    || state.binding === undefined
+    || state.pipeline?.projectionDigest === undefined) return;
+  try {
+    await request("/api/presented", {
+      method: "POST",
+      body: JSON.stringify({
+        binding: state.binding,
+        projectionDigest: state.pipeline.projectionDigest,
+      }),
+    });
+  } catch {
+    // Audit acknowledgement is optional and must not block the review.
+  }
+}
 async function refresh() {
-  try { render(await request("/api/state")); }
+  try { await show(await request("/api/state")); }
   catch (error) {
     displayedState = null;
     byId("notice").textContent = error instanceof Error ? error.message : "The review response could not be displayed. Refresh the review before continuing.";
@@ -696,7 +713,7 @@ async function continueReview(path, prompt, message) {
       || displayedState.pipeline?.projectionDigest === undefined) {
       throw new Error("Refresh the review before continuing; its displayed projection is not bound.");
     }
-    render(await request(path, {
+    await show(await request(path, {
       method: "POST",
       body: JSON.stringify({
         binding: displayedState.binding,
@@ -770,7 +787,7 @@ byId("rescore").addEventListener("click", async () => {
   byId("notice").textContent = "Rescoring the edited prompt…";
   for (const button of document.querySelectorAll("button")) button.disabled = true;
   try {
-    render(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt }) }));
+    await show(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt }) }));
     byId("notice").textContent = "Prompt rescored. Review the updated receipt before continuing.";
   } catch (error) { byId("notice").textContent = error.message; await refresh(); }
 });
@@ -830,6 +847,12 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue, modelRev
                 }
                 return;
               }
+            if (request.method === "POST" && url.pathname === "/api/presented") {
+                const body = await readJson(request);
+                await workflow.recordPresented(body);
+                sendJson(response, 200, { recorded: true }, nonce);
+                return;
+            }
             if (request.method === "POST" && url.pathname === "/api/evidence") {
                 const body = await readJson(request);
                 if (typeof body.content !== "string" || body.content.length === 0) {

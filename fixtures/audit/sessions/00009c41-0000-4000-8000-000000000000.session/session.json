@@ -1,0 +1,14 @@
+{
+  "kind": "context-overflow-session-audit",
+  "schemaVersion": 1,
+  "auditSessionId": "00009c41-0000-4000-8000-000000000000",
+  "startedAt": "2026-09-15T08:00:00.000Z",
+  "appVersion": "0.3.0",
+  "host": "agency-copilot",
+  "platform": "win32",
+  "runMode": "simulated-test",
+  "instrumentedFlows": [
+    "configured-review"
+  ],
+  "capturePolicy": "local-metadata-v1"
+}

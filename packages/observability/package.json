@@ -1,0 +1,21 @@
+{
+  "name": "@context-overflow/observability",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./dashboard": { "types": "./dist/dashboard.d.ts", "import": "./dist/dashboard.js" },
+    "./demo": { "types": "./dist/demo.d.ts", "import": "./dist/demo.js" }
+  },
+  "files": ["dist"],
+  "engines": { "node": ">=24.13.1 <25" },
+  "dependencies": {
+    "@context-overflow/core": "0.1.0",
+    "@context-overflow/intake": "0.1.0",
+    "@context-overflow/model-selection": "0.1.0",
+    "@context-overflow/review": "0.1.0",
+    "zod": "4.5.4"
+  }
+}

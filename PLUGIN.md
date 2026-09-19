@@ -76,6 +76,61 @@ current terminal environment:
 [Environment]::SetEnvironmentVariable('CONTEXT_OVERFLOW_CONFIG', 'C:\work\context-config.json', 'User')
 ```
 
+Enable the local production audit trail once with the packaged CLI:
+
+```powershell
+node .\dist\context-overflow\runtime\cli.mjs telemetry setup
+```
+
+The command creates:
+
+```text
+%LOCALAPPDATA%\ContextOverflow\telemetry.json
+%LOCALAPPDATA%\ContextOverflow\telemetry\
+```
+
+For Agency Copilot:
+
+```powershell
+node .\dist\context-overflow\runtime\cli.mjs telemetry setup --host agency-copilot
+```
+
+Use `--audit-root <absolute-directory>` to select another private local root.
+Restart the host after setup. The extension loads the configuration
+automatically and writes append-only `.session` metadata. It records the
+pipeline's bounded `ContextAssessment` metrics projection together with offer,
+decision, gate, and prepared-context submission events. It does not store
+source text, prompts, responses, or source paths. Missing-evidence records retain
+bounded assessment descriptions and up to two suggested next-evidence items so
+the session detail remains actionable. Each revision retains all seven CQ
+evaluation outcomes and hit flags plus a bounded workflow-classification reason.
+The post-context model-selection result is recorded separately with its exact
+prompt/review binding, current and recommended model IDs, bounded eligibility
+and reason data, input-token estimate, and explicit accept/reject/confirmation
+outcome. Recording is optional and failures never weaken or block the plugin's
+existing review and permission behavior.
+
+Inspect or disable the setting with:
+
+```powershell
+node .\dist\context-overflow\runtime\cli.mjs telemetry status
+node .\dist\context-overflow\runtime\cli.mjs telemetry disable
+```
+
+Inspect the resulting records in another terminal:
+
+```powershell
+npm run dashboard
+```
+
+The dashboard reads the enabled user-local telemetry configuration by default.
+Use `dashboard --demo` for mock data or `dashboard --audit-root
+<absolute-directory>` to inspect another root.
+
+The current production writer covers the automatic-paste extension flow.
+Configured MCP review and isolated handoff are not yet recorded and therefore
+must not be interpreted as zero usage in the dashboard.
+
 An already-open terminal or VS Code process does not refresh its environment
 from the user profile. When launching Desktop from that process, set the current
 process value explicitly before `Start-Process`:

@@ -178,7 +178,10 @@ test("the original prompt and edited prompt choices dispatch their exact selecte
   const rescored = await editedWorkflow.rescoreEditedPrompt(editedPrompt);
   assert.equal(rescored.stage, "awaiting-decision");
   assert.notEqual(rescored.binding.caseHandle, editedPending.binding.caseHandle);
-  assert.ok(rescored.schemaVersion === 2 && rescored.pipeline !== null);
+  if (rescored.schemaVersion !== 2 || rescored.pipeline === null) {
+    throw new Error("Expected a pipeline-bound rescored state.");
+  }
+  const projectionDigest = rescored.pipeline.projectionDigest;
   assert.equal(rescored.summary.originalTokens, editedPending.summary.originalTokens);
   assert.equal(rescored.summary.savedTokens,
     Math.max(0, editedPending.summary.originalTokens - rescored.summary.preparedTokens));
@@ -186,7 +189,11 @@ test("the original prompt and edited prompt choices dispatch their exact selecte
 
   let editedSent = "";
   const editedContinuation = await editedWorkflow.continueWithPreparedContext(
-    { binding: rescored.binding, projectionDigest: rescored.pipeline.projectionDigest, prompt: editedPrompt },
+    {
+      binding: rescored.binding,
+      projectionDigest,
+      prompt: editedPrompt,
+    },
     async (prompt) => { editedSent = prompt; },
   );
   assert.equal(editedContinuation.prompt, editedPromptWithoutHostContext);

@@ -192,6 +192,42 @@ correlated with the generator's failure mode cannot bound it, and a sampled judg
 cannot be replayed, audited, or shown to be untampered months later. Determinism is what
 makes the verdict reviewable — by you now, and by anyone re-running the case file later.
 
+## Explore the local audit dashboard
+
+After building, run:
+
+```powershell
+npm run dashboard
+```
+
+Open the printed local capability URL. The dashboard derives classification,
+intent confidence, CQ-01 through CQ-07 signal hits, missing-evidence counts,
+accepted-context token reduction, model-selection advice and decisions, user
+acceptance, and decision timelines from
+**15 explicitly simulated session recordings**, not hardcoded UI totals. The
+quality and reduction fields come from the pipeline's canonical
+`ContextAssessment`; the dashboard does not score the context again. It is
+read-only and makes no model or remote analytics calls.
+
+Enable automatic-paste production capture once:
+
+```powershell
+npm run --silent cli -- telemetry setup
+```
+
+Restart the host, exercise an automatic paste review, then open the real local
+recordings:
+
+```powershell
+npm run dashboard
+```
+
+Real-root launches default to interactive recordings and never fall back to
+sample data. The selected root must contain
+`sessions\<auditSessionId>.session\session.json` and per-producer JSONL streams
+under its `events` directory. Use `dashboard --demo` explicitly for mock data or
+`dashboard --audit-root <absolute-directory>` to inspect another root.
+
 ## Score a log in 30 seconds
 
 The fastest way to see what this does. No store, no review, no plugin:

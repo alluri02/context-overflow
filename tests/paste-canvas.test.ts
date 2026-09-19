@@ -44,6 +44,7 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
           expected: unknown,
           onContinue?: (prompt: string) => Promise<void>,
         ): Promise<{ prompt: string; state: CanvasState }>;
+        recordPresented(expected: unknown): Promise<void>;
         retryAfterSendFailure(request?: { outcome: "not-sent" }): Promise<void>;
       };
       onContinue(prompt: string): Promise<void>;
@@ -80,6 +81,7 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   let continued = "";
   let continueRequest: unknown;
   let originalRequest: unknown;
+  let presentedRequest: unknown;
   const opened = await module.startAutomaticPasteCanvas({
     workflow: {
       async current() { return state; },
@@ -104,6 +106,9 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
         state = { ...state, stage: "active" };
         if (dispatch !== undefined) await dispatch("original prompt");
         return { prompt: "original prompt", state };
+      },
+      async recordPresented(expected) {
+        presentedRequest = expected;
       },
       async retryAfterSendFailure() {
         state = { ...state, stage: "awaiting-decision" };
@@ -162,6 +167,13 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   const initialState = await initial.json() as CanvasState;
   assert.equal(initialState.summary.savedPercent, 97);
   assert.equal(initialState.summary.workflow.label, "ci_failure");
+  const presented = await fetch(`${location.origin}/api/presented`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ binding: { generation: "canvas-test" }, projectionDigest: "digest" }),
+  });
+  assert.equal(presented.status, 200);
+  assert.deepEqual(presentedRequest, { binding: { generation: "canvas-test" }, projectionDigest: "digest" });
 
   const evidence = await fetch(`${location.origin}/api/evidence`, {
     method: "POST",

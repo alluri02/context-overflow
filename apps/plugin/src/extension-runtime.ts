@@ -4,6 +4,7 @@ import { z } from "zod";
 import { startPreview } from "@context-overflow/preview";
 import { loadConfig } from "./config.js";
 import { openConfiguredStore } from "./store.js";
+export { resolveAutomaticPasteTelemetryConfig } from "./telemetry-config.js";
 import { createCustomerModelAdapter } from "./customer-model.js";
 import type { JoinedModelSession } from "./customer-model.js";
 import { createModelReviewController } from "./model-review.js";
@@ -11,7 +12,12 @@ import type { AutomaticPasteWorkflow } from "./paste-workflow.js";
 
 export function createAutomaticModelReview(session: JoinedModelSession, workflow: AutomaticPasteWorkflow) {
   return createModelReviewController({ host: createCustomerModelAdapter(session),
-    context: (input) => workflow.modelSelectionRequest(input) });
+    context: (input) => workflow.modelSelectionRequest(input),
+    observer: {
+      assessed: (view) => workflow.recordModelSelectionAssessment(view),
+      decided: (view, choice) => workflow.recordModelSelectionDecision(view, choice),
+    },
+  });
 }
 
 export { sufficiencyLabel } from "./sufficiency-label.js";
