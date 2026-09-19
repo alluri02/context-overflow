@@ -22,6 +22,7 @@ function exportMetrics(data: AuditDashboardData): void {
   const report = {
     metricDefinitionVersion: data.metricDefinitionVersion, asOf: data.asOf, filters: data.filters,
     counting: data.counting, metrics: data.metrics, assessment: data.assessment,
+    modelSelection: data.modelSelection,
     quality: { status: data.quality.status, includedSessions: data.quality.includedSessions, affectedSessions: data.quality.affectedSessions, excludedWorkflows: data.quality.excludedWorkflows },
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));

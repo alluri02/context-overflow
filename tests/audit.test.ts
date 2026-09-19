@@ -6,11 +6,13 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import {
   AuditError, AuditEventSchema, AuditManifestSchema, aggregateAudit, auditSessionDetail,
-  createPreparationSnapshot, parseAuditStream, projectContextAssessment, readAuditDirectory,
+  createPreparationSnapshot, parseAuditStream, projectContextAssessment,
+  projectModelSelectionResult, readAuditDirectory,
 } from "@context-overflow/observability";
 import type { AuditEvent, AuditEventType, EventOf } from "@context-overflow/observability";
-import { ContextAssessmentSchema, hashText } from "@context-overflow/core";
+import { ContextAssessmentSchema, countTokens, hashText, utf8EstimateTokenizer } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
+import { ModelSelectionResultSchema } from "@context-overflow/model-selection";
 import {
   createDemoAuditSessions, createWorkedExampleAudit, syntheticDataset, writeDemoAudit,
 } from "@context-overflow/observability/demo";
@@ -130,6 +132,35 @@ test("missing evidence descriptions and next steps survive the bounded telemetry
       description: "Missing evidence for implicated-source.",
       suggestedNextEvidence: ["Provide total.ts."],
     }],
+  });
+
+  test("model-selection telemetry keeps decisions useful while bounding roster and reason detail", () => {
+    const result = ModelSelectionResultSchema.parse({
+      schemaVersion: 1,
+      method: "post-context-model-selection-v1",
+      promptOrigin: "suggested",
+      binding: {
+        promptDigest: hashText("prepared prompt"),
+        reviewGeneration: "abc00020-0000-4000-8000-000000000000",
+        reviewRevision: 2,
+      },
+      status: "ready",
+      action: "recommend-model",
+      currentModelId: "current-model",
+      recommendedModelId: "recommended-model",
+      eligibleModelIds: ["recommended-model", ...Array.from({ length: 39 }, (_, index) => `eligible-${index}`)],
+      reasons: Array.from({ length: 6 }, (_, index) => `Reason ${index}: ${"x".repeat(300)}`),
+      inputTokens: countTokens("prepared prompt", utf8EstimateTokenizer),
+      automaticRouting: false,
+    });
+    const projected = projectModelSelectionResult(result);
+    assert.equal(projected.eligibleModelCount, 40);
+    assert.equal(projected.eligibleModelIds.length, 32);
+    assert.equal(projected.eligibleModelsTruncated, true);
+    assert.equal(projected.reasons.length, 4);
+    assert.ok(projected.reasons.every((reason) => reason.length <= 256));
+    assert.equal(projected.detailsTruncated, true);
+    assert.equal(Object.hasOwn(projected, "prompt"), false);
   });
   const projected = projectContextAssessment(assessment);
   assert.deepEqual(projected.missingOrIncompleteEvidence, [{

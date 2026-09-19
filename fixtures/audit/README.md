@@ -6,7 +6,11 @@ Every manifest is `runMode: simulated-test`.
 The dataset contains 15 recordings across September 10-16, 2026. It includes
 acceptance, explicit configured-review rejection, cancellation, an evidence
 update, a re-offer after a submission failure, unknown delivery, an unclosed
-recording, and an explicitly reported audit gap.
+recording, an explicitly reported audit gap, model recommendations,
+keep-current/unavailable advice, and accepted/rejected model decisions.
+
+Model-selection records contain bounded result metadata and decision outcomes,
+not prompts, responses, automatic routing, or claims of model quality.
 
 The dashboard reads these JSON/JSONL files through its normal strict reader.
 Changing a valid event changes the derived report; the UI does not substitute

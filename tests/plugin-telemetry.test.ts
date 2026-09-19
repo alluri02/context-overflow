@@ -123,6 +123,7 @@ test("automatic paste production telemetry writes a replayable ContextAssessment
   const raw = await readFile(join(auditRoot, "sessions", `${sessionId}.session`, "events", eventFile), "utf8");
   assert.ok(!raw.includes("RateTable.cs"));
   assert.ok(!raw.includes("not ok 421"));
+  assert.ok(!raw.includes(pending.summary.suggestedPrompt));
 });
 
 test("an unavailable optional audit root never blocks automatic paste preparation", async (context) => {
