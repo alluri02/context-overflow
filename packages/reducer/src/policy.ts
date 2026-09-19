@@ -52,24 +52,11 @@ function maskFrom(difference: Int32Array, length: number): Uint8Array {
   });
 }
 
-const timestampPrefix = /^[ \t]*(?:\[(?:\d{4}-\d{2}-\d{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\]|(?:\d{4}-\d{2}-\d{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})))[ \t]+/;
-
-function reductionText(text: string): string {
-  return text.replace(timestampPrefix, "");
-}
-
-const contextualEvidenceCategories: ReadonlySet<EvidenceSpan["category"]> = new Set([
-  "error-message", "exception-type", "stack-frame", "failing-test", "command", "code", "diff",
-]);
-
 function foldOperation(text: string): "fold-success" | "reduce-boilerplate" | undefined {
-  const body = reductionText(text);
-  if (/^(?:ok \d+(?: - [^\r\n]+)?|PASS(?:[ \t]+[^\r\n]+)?|(?:INFO|DEBUG|TRACE)[: \t]+(?:heartbeat ok|health check passed|operation completed successfully)|Build succeeded\.|found 0 vulnerabilities|Process completed with exit code 0)[ \t]*$/i.test(body)) {
+  if (/^(?:ok \d+(?: - [^\r\n]+)?|PASS(?:[ \t]+[^\r\n]+)?|(?:INFO|DEBUG|TRACE)[: \t]+(?:heartbeat ok|health check passed|operation completed successfully)|Build succeeded\.)[ \t]*$/i.test(text)) {
     return "fold-success";
   }
-  if (/^##\[(?:group|endgroup|section)\](?:[ \t]+[^\r\n]*)?$/i.test(body)
-    || /^(?:Prepare workflow directory|Prepare all required actions|Getting action download info|Complete job name:[ \t]*\S[^\r\n]*|Download action repository[ \t]+\S[^\r\n]*|Syncing repository:[ \t]*\S[^\r\n]*|Checking out the ref|Post job cleanup\.|Cleaning up orphan processes|added \d+ packages, and audited \d+ packages in [\d.]+s)$/i.test(body)
-    || /^[ \t]*$|^[ \t]*[-=]{3,}[ \t]*$/.test(body)) {
+  if (/^[ \t]*$|^[ \t]*[-=]{3,}[ \t]*$/.test(text)) {
     return "reduce-boilerplate";
   }
   return undefined;
@@ -78,7 +65,7 @@ function foldOperation(text: string): "fold-success" | "reduce-boilerplate" | un
 const reasons = {
   "collapse-repetition": "Keep a complete exact repeat and neighboring boundary context; consecutive omitted copies remain unchanged in local storage.",
   "fold-success": "Fold only explicitly successful, unprotected whole lines outside the configured evidence neighbors.",
-  "reduce-boilerplate": "Fold only unprotected blank, separator or CI control lines outside the configured evidence neighbors.",
+  "reduce-boilerplate": "Fold only unprotected blank or separator lines outside the configured evidence neighbors.",
   "scope-omission": "Omit only bytes outside the explicitly selected source ranges; every omitted interval remains exactly retrievable.",
 } as const;
 
@@ -120,12 +107,7 @@ export function chooseOmissions(
   const foldDifference = new Int32Array(lines.length + 1);
   const fixedDifference = new Int32Array(lines.length + 1);
   for (const span of evidence) {
-    // Timestamps, paths, coordinates and identifiers are independently
-    // retrievable evidence, but treating every metadata capture as a causal
-    // anchor makes timestamp-prefixed CI logs protect their entire source.
-    if (contextualEvidenceCategories.has(span.category)) {
-      markRange(foldDifference, lines, span.range, options.neighborLines);
-    }
+    markRange(foldDifference, lines, span.range, options.neighborLines);
     if (span.category === "code" || span.category === "diff") {
       markRange(fixedDifference, lines, span.range, options.neighborLines);
     }

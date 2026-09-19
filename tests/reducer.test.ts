@@ -120,46 +120,6 @@ test("boilerplate folding is conservative, profitable, reversible and distinct f
   await assertExactCoverage(result, store);
 });
 
-test("timestamp-prefixed CI success and control lines remain reducible without hiding diagnostics", async () => {
-  const line = (body: string, second: number) => `2026-09-18T12:04:11.${String(second).padStart(7, "0")}Z ${body}`;
-  const content = [
-    line("##[group]Run actions/checkout@v4", 1000000),
-    line("##[endgroup]", 1000001),
-    line("Prepare workflow directory", 1000002),
-    line("Prepare all required actions", 1000003),
-    line("Getting action download info", 1000004),
-    line("Download action repository 'actions/checkout@v4'", 1000005),
-    line("Download action repository 'actions/setup-node@v4'", 1000006),
-    line("Complete job name: build", 1000007),
-    line("Syncing repository: example/web-api", 1000008),
-    line("Checking out the ref", 1000009),
-    line("added 427 packages, and audited 428 packages in 5s", 1000010),
-    line("found 0 vulnerabilities", 1000011),
-    line("Post job cleanup.", 1000012),
-    line("Cleaning up orphan processes", 1000013),
-    line("INFO heartbeat ok", 1000014),
-    line("INFO heartbeat ok", 1000015),
-    line("INFO heartbeat ok", 1000016),
-    line("INFO heartbeat ok", 1000017),
-    line("INFO heartbeat ok", 1000018),
-    line("INFO heartbeat ok", 1000019),
-    line("INFO heartbeat ok", 1000020),
-    line("src/invoices/invoice-mapper.ts(47,9): error TS2322: Type string is not assignable", 1000021),
-    line("##[error]Process completed with exit code 2", 1000022),
-  ].join("\r\n");
-  const store = new MemoryStore();
-  const result = await prepareContext(intakeOf([{ id: "github-actions", content }], "diagnose"), store);
-  assert.ok(result.document.context.transformations.length > 0);
-  assert.ok(result.document.tokenChange.delta < 0);
-  assert.ok(result.document.context.transformations.some((record) =>
-    record.operation === "fold-success" || record.operation === "reduce-boilerplate"));
-  assert.match(result.document.context.preparedText, /error TS2322/);
-  assert.match(result.document.context.preparedText, /Process completed with exit code 2/);
-  assert.ok(result.document.context.evidenceManifest.some((span) => span.category === "timestamp"));
-  assert.ok(result.document.evidenceCoverage.some((coverage) => coverage.outputRange === null));
-  await assertExactCoverage(result, store);
-});
-
 test("repetition reduction never hides an explicit diagnostic truncation signal", async () => {
   const before = "INFO heartbeat ok\n".repeat(80);
   const marker = "[output truncated]\n";
