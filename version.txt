@@ -1,0 +1,4 @@
+MVP version 1.1
+
+This has added features of model selection 
+Also has UI and canvas improvements along with bugfix
