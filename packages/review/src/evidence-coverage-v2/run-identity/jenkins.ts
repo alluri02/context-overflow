@@ -1,26 +1,33 @@
 import type { RunIdentityProvider } from "../ports.js";
-
-function value(content: string, key: string): string | null {
-  return new RegExp(`\\b${key}\\s*[:=]\\s*([^\\s]+)`, "i").exec(content)?.[1] ?? null;
-}
+import { capturedRevision, environmentValue } from "./facts.js";
 
 export const jenkinsRunIdentityProvider = Object.freeze({
   id: "jenkins-run-identity",
-  version: "jenkins-run-identity-v1",
+  version: "jenkins-run-identity-v2",
   async parse(input, signal) {
     signal.throwIfAborted();
-    const content = input.sources.map(({ content: source }) => source).join("\n");
-    if (!/BUILD_NUMBER|JENKINS_URL|jenkins/i.test(content)) return null;
+    const provider = environmentValue(input, ["provider", "ci_provider"]);
+    const runId = environmentValue(input, ["BUILD_NUMBER"]);
+    if (provider !== "jenkins" && runId === null) return null;
+    const repository = environmentValue(input, ["GIT_URL"]);
+    const ref = environmentValue(input, ["GIT_BRANCH"]);
+    const sha = environmentValue(input, ["GIT_COMMIT"]) ?? capturedRevision(input);
+    const workflow = environmentValue(input, ["JOB_NAME"]);
+    const attempt = environmentValue(input, ["BUILD_ATTEMPT"]);
+    const job = environmentValue(input, ["JOB_NAME"]);
+    const capturedAt = environmentValue(input, ["BUILD_ID", "captured_at"]);
+    if ([repository, ref, sha, workflow, runId, attempt, job, capturedAt]
+      .every((value) => value === null)) return null;
     return {
       provider: "jenkins",
-      repository: value(content, "GIT_URL"),
-      ref: value(content, "GIT_BRANCH"),
-      sha: value(content, "GIT_COMMIT"),
-      workflow: value(content, "JOB_NAME"),
-      runId: value(content, "BUILD_NUMBER"),
-      attempt: null,
-      job: value(content, "JOB_NAME"),
-      capturedAt: value(content, "BUILD_ID"),
+      repository,
+      ref,
+      sha,
+      workflow,
+      runId,
+      attempt,
+      job,
+      capturedAt,
     };
   },
 } satisfies RunIdentityProvider);

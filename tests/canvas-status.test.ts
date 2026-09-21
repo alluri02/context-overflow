@@ -5,14 +5,25 @@ import { pluginFixture } from "./plugin-helpers.ts";
 
 const { sufficiencyStatus } = (await import(
   new URL("../apps/plugin/copilot-extension/context-overflow/canvas-status.mjs", import.meta.url).href
-)) as { sufficiencyStatus(percent: unknown, detail: unknown, fallback: string): string };
+)) as {
+  sufficiencyStatus(
+    percent: unknown,
+    detail: unknown,
+    fallback: string,
+    scoreKind?: "evidence-coverage-v2" | "legacy-sufficiency-v1",
+  ): string;
+};
 
-test("canvas status leads with the sufficiency score the panel then explains", () => {
-  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Sufficiency 43% · insufficient");
-  assert.equal(sufficiencyStatus(92, "partial", "Current receipt"), "Sufficiency 92% · partial");
-  assert.equal(sufficiencyStatus(0, "insufficient", "Current receipt"), "Sufficiency 0% · insufficient");
-  assert.equal(sufficiencyStatus(100, "sufficient", "Current receipt"), "Sufficiency 100% · sufficient");
-  assert.equal(sufficiencyStatus(43, "", "Current receipt"), "Sufficiency 43%");
+test("canvas status uses the exact Evidence Coverage score label", () => {
+  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Evidence Coverage score 43% · insufficient");
+  assert.equal(sufficiencyStatus(92, "partial", "Current receipt"), "Evidence Coverage score 92% · partial");
+  assert.equal(sufficiencyStatus(0, "insufficient", "Current receipt"), "Evidence Coverage score 0% · insufficient");
+  assert.equal(sufficiencyStatus(100, "sufficient", "Current receipt"), "Evidence Coverage score 100% · sufficient");
+  assert.equal(sufficiencyStatus(43, "", "Current receipt"), "Evidence Coverage score 43%");
+  assert.equal(
+    sufficiencyStatus(43, "partial", "Current receipt", "legacy-sufficiency-v1"),
+    "Sufficiency 43% · partial",
+  );
 });
 
 test("canvas status falls back rather than inventing a score it does not have", () => {
@@ -21,7 +32,7 @@ test("canvas status falls back rather than inventing a score it does not have", 
   for (const absent of [undefined, null, "43", Number.NaN, -1, 101]) {
     assert.equal(sufficiencyStatus(absent, "insufficient", "Current receipt"), "Current receipt");
   }
-  assert.equal(sufficiencyStatus(43.5, "partial", "Current receipt"), "Sufficiency 43.5% · partial");
+  assert.equal(sufficiencyStatus(43.5, "partial", "Current receipt"), "Evidence Coverage score 43.5% · partial");
 });
 
 test("the canvas provider's formatter agrees with the built runtime's on every input", () => {
@@ -59,12 +70,13 @@ test("the review canvas reports the receipt's own sufficiency score to the host 
     percent: receipt.evidenceCoverage.coverage,
     verdict: receipt.evidenceCoverage.verdict,
     decision: receipt.gate.decision,
+    scoreKind: "evidence-coverage-v2",
   });
   // The score the chrome shows must be the score the opened panel explains, so a judge
   // reading the chip and a reviewer reading the panel never see different numbers.
   assert.equal(
     sufficiencyStatus(opened.sufficiency.percent, opened.sufficiency.verdict, "Current receipt"),
-    `Sufficiency ${receipt.evidenceCoverage.coverage}% · ${receipt.evidenceCoverage.verdict}`,
+    `Evidence Coverage score ${receipt.evidenceCoverage.coverage}% · ${receipt.evidenceCoverage.verdict}`,
   );
   assert.match(opened.url, /^http:\/\/127\.0\.0\.1:\d+\//);
 });

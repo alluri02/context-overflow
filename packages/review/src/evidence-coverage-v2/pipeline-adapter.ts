@@ -89,12 +89,7 @@ export async function adaptPipelineEvidenceCoverageInput(
   });
   const failureSet = createCombinedFailureSet(input.optimization, evidenceAccess);
   const runIdentity = await resolveRunIdentity({
-    request: input.intake.request,
-    sources: input.intake.sources.map(({ artifact }) => ({
-      sourceId: artifact.id,
-      name: artifact.name,
-      content: artifact.content,
-    })),
+    comparisons: input.optimization.originalAnalysis.authorizedSourceComparisons ?? [],
   }, input.ports?.runIdentityProviders ?? BUILT_IN_RUN_IDENTITY_PROVIDERS, signal);
   const revision = revisionFacts(input, runIdentity);
 

@@ -78,7 +78,10 @@ test("automatic paste production telemetry writes a replayable ContextAssessment
     sent = prompt;
   });
   assert.ok(sent.length > 0);
-  assert.notEqual((await workflow.writeGate())?.decision, "deny");
+  const expectedDecision = pending.summary.verdict === "sufficient"
+    ? "allow"
+    : pending.summary.verdict === "partial" ? "caution" : "deny";
+  assert.equal((await workflow.writeGate())?.decision, expectedDecision);
   await workflow.completeActiveTurn();
   await workflow.closeTelemetry(true);
 

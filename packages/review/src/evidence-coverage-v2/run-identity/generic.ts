@@ -1,20 +1,19 @@
 import type { RunIdentity, RunIdentityProvider } from "../ports.js";
-
-function capture(content: string, pattern: RegExp): string | null {
-  return pattern.exec(content)?.[1] ?? null;
-}
+import { capturedRevision, environmentValue } from "./facts.js";
 
 export const genericRunIdentityProvider = Object.freeze({
   id: "generic-run-identity",
-  version: "generic-run-identity-v1",
+  version: "generic-run-identity-v2",
   async parse(input, signal): Promise<RunIdentity | null> {
     signal.throwIfAborted();
-    const content = input.sources.map(({ content: value }) => value).join("\n");
-    const runId = capture(content, /\b(?:ci\s+run|run\s+id|run)\s*[:#]?\s*([A-Za-z0-9._-]+)/i);
-    const job = capture(content, /\bjob\s*[:#]?\s*([A-Za-z0-9._-]+)/i);
-    const workflow = capture(content, /\bworkflow\s*[:#]?\s*([A-Za-z0-9._-]+)/i);
-    const sha = capture(content, /\b(?:commit|sha|revision)\s*[:=]\s*([0-9a-f]{7,64})\b/i);
-    const ref = capture(content, /\b(?:ref|branch)\s*[:=]\s*([A-Za-z0-9._/-]+)/i);
+    const provider = environmentValue(input, ["provider", "ci_provider"]);
+    if (provider !== null && provider !== "generic") return null;
+    const runId = environmentValue(input, ["run_id", "ci_run_id"]);
+    const job = environmentValue(input, ["job", "job_name"]);
+    const workflow = environmentValue(input, ["workflow", "workflow_name"]);
+    const sha = environmentValue(input, ["sha", "commit", "revision"])
+      ?? capturedRevision(input);
+    const ref = environmentValue(input, ["ref", "branch"]);
     if ([runId, job, workflow, sha, ref].every((value) => value === null)) {
       return null;
     }
@@ -25,9 +24,9 @@ export const genericRunIdentityProvider = Object.freeze({
       sha,
       workflow,
       runId,
-      attempt: capture(content, /\battempt\s*[:#]?\s*([A-Za-z0-9._-]+)/i),
+      attempt: environmentValue(input, ["attempt"]),
       job,
-      capturedAt: capture(content, /\b(\d{4}-\d{2}-\d{2}T[0-9:.+-]+Z?)\b/),
+      capturedAt: environmentValue(input, ["captured_at"]),
     };
   },
 } satisfies RunIdentityProvider);

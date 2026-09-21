@@ -1,4 +1,5 @@
 import type {
+  AuthorizedSourceComparison,
   SourceRange,
 } from "@context-overflow/core";
 
@@ -15,12 +16,7 @@ export interface RunIdentity {
 }
 
 export interface RunIdentityInput {
-  readonly request: string | null;
-  readonly sources: readonly {
-    readonly sourceId: string;
-    readonly name: string;
-    readonly content: string;
-  }[];
+  readonly comparisons: readonly AuthorizedSourceComparison[];
 }
 
 export interface RunIdentityProvider {

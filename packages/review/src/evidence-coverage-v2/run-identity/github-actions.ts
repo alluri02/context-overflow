@@ -1,26 +1,33 @@
 import type { RunIdentityProvider } from "../ports.js";
-
-function value(content: string, key: string): string | null {
-  return new RegExp(`\\b${key}\\s*[:=]\\s*([^\\s]+)`, "i").exec(content)?.[1] ?? null;
-}
+import { capturedRevision, environmentValue } from "./facts.js";
 
 export const githubActionsRunIdentityProvider = Object.freeze({
   id: "github-actions-run-identity",
-  version: "github-actions-run-identity-v1",
+  version: "github-actions-run-identity-v2",
   async parse(input, signal) {
     signal.throwIfAborted();
-    const content = input.sources.map(({ content: source }) => source).join("\n");
-    if (!/GITHUB_(?:RUN_ID|SHA|REF|REPOSITORY)|github actions/i.test(content)) return null;
+    const provider = environmentValue(input, ["provider", "ci_provider"]);
+    const runId = environmentValue(input, ["GITHUB_RUN_ID"]);
+    if (provider !== "github-actions" && runId === null) return null;
+    const repository = environmentValue(input, ["GITHUB_REPOSITORY"]);
+    const ref = environmentValue(input, ["GITHUB_REF"]);
+    const sha = environmentValue(input, ["GITHUB_SHA"]) ?? capturedRevision(input);
+    const workflow = environmentValue(input, ["GITHUB_WORKFLOW"]);
+    const attempt = environmentValue(input, ["GITHUB_RUN_ATTEMPT"]);
+    const job = environmentValue(input, ["GITHUB_JOB"]);
+    const capturedAt = environmentValue(input, ["captured_at"]);
+    if ([repository, ref, sha, workflow, runId, attempt, job, capturedAt]
+      .every((value) => value === null)) return null;
     return {
       provider: "github-actions",
-      repository: value(content, "GITHUB_REPOSITORY"),
-      ref: value(content, "GITHUB_REF"),
-      sha: value(content, "GITHUB_SHA"),
-      workflow: value(content, "GITHUB_WORKFLOW"),
-      runId: value(content, "GITHUB_RUN_ID"),
-      attempt: value(content, "GITHUB_RUN_ATTEMPT"),
-      job: value(content, "GITHUB_JOB"),
-      capturedAt: null,
+      repository,
+      ref,
+      sha,
+      workflow,
+      runId,
+      attempt,
+      job,
+      capturedAt,
     };
   },
 } satisfies RunIdentityProvider);

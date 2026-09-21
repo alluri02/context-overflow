@@ -116,7 +116,12 @@ const reviewCanvas = createCanvas({
         if (current) await closeReview(ctx.instanceId);
         try {
             const opened = await (await runtime()).openCanvasReview(anchor, session);
-            const status = sufficiencyStatus(opened.sufficiency?.percent, opened.sufficiency?.verdict, "Current receipt");
+            const status = sufficiencyStatus(
+                opened.sufficiency?.percent,
+                opened.sufficiency?.verdict,
+                "Current receipt",
+                opened.sufficiency?.scoreKind,
+            );
             openReviews.set(ctx.instanceId, { ...opened, anchor, status });
             manualGateActive = true;
             return { title: "Context Overflow review", status, url: opened.url };
@@ -142,7 +147,12 @@ const reviewCanvas = createCanvas({
 async function pasteReviewStatus(workflow) {
     try {
         const state = await workflow.current();
-        return sufficiencyStatus(state?.summary?.percent, "awaiting your decision", "Awaiting your decision");
+        return sufficiencyStatus(
+            state?.summary?.percent,
+            "awaiting your decision",
+            "Awaiting your decision",
+            state?.schemaVersion === 1 ? "legacy-sufficiency-v1" : "evidence-coverage-v2",
+        );
     } catch {
         return "Awaiting your decision";
     }

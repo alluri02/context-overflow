@@ -109,6 +109,9 @@ export async function openCanvasReview(anchor: string, session?: JoinedModelSess
       percent: score.percent,
       verdict: score.verdict,
       decision: receipt.gate.decision,
+      scoreKind: receipt.schemaVersion === 1
+        ? "legacy-sufficiency-v1" as const
+        : "evidence-coverage-v2" as const,
     },
   };
 }

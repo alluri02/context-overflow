@@ -216,17 +216,17 @@ function reasonCodeFor(error: unknown): ReasonCode {
 
 function gateReasonCodes(
   decision: "allow" | "caution" | "deny",
-  verdict: "insufficient" | "partial" | "sufficient",
+  verdict: "invalid" | "insufficient" | "partial" | "sufficient",
   readiness: "unvalidated" | "ready" | "needs-evidence" | "blocked",
+  awaitingDecision: boolean,
 ): ReasonCode[] {
   if (decision === "allow") return [];
   const reasons: ReasonCode[] = [];
-  // A deny is only issued while the user has not yet decided, so that is its honest cause.
-  if (decision === "deny") reasons.push("awaiting-decision");
+  if (awaitingDecision) reasons.push("awaiting-decision");
   if (verdict !== "sufficient") reasons.push("evidence-gap");
   if (readiness === "blocked") reasons.push("integrity-failure");
   else if (readiness === "needs-evidence") reasons.push("evidence-gap");
-  if (reasons.length === 0) reasons.push(decision === "deny" ? "awaiting-decision" : "evidence-gap");
+  if (reasons.length === 0) reasons.push("evidence-gap");
   return [...new Set(reasons)];
 }
 
@@ -511,8 +511,9 @@ export class AutomaticPasteAuditRecorder {
 
   async gate(
     decision: "allow" | "caution" | "deny",
-    verdict: "insufficient" | "partial" | "sufficient",
+    verdict: "invalid" | "insufficient" | "partial" | "sufficient",
     readiness: "unvalidated" | "ready" | "needs-evidence" | "blocked",
+    awaitingDecision = false,
   ): Promise<void> {
     await this.#record(async () => {
       const current = this.#current;
@@ -523,7 +524,7 @@ export class AutomaticPasteAuditRecorder {
         requestedAction: "write",
         effectivePermission: decision,
         authorizationKind: decision === "deny" ? "none" : "automatic-go-ahead",
-        reasonCodes: gateReasonCodes(decision, verdict, readiness),
+        reasonCodes: gateReasonCodes(decision, verdict, readiness, awaitingDecision),
       }, {
         workflowId: current.workflowId,
         causedByEventId: current.decisionEventId ?? current.presentedEventId ?? current.preparationCompletedEventId,

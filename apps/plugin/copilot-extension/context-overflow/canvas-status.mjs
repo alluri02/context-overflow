@@ -10,10 +10,13 @@
 // A score is only shown when the receipt actually produced one. Reporting a placeholder
 // percentage would be worse than reporting none, because the whole point of the score is
 // that it is derived from the evidence rather than guessed.
-export function sufficiencyStatus(percent, detail, fallback) {
+export function sufficiencyStatus(percent, detail, fallback, scoreKind = "evidence-coverage-v2") {
     if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return fallback;
     const score = Math.round(percent * 100) / 100;
+    const label = scoreKind === "legacy-sufficiency-v1"
+        ? "Sufficiency"
+        : "Evidence Coverage score";
     return typeof detail === "string" && detail.length > 0
-        ? `Sufficiency ${score}% · ${detail}`
-        : `Sufficiency ${score}%`;
+        ? `${label} ${score}% · ${detail}`
+        : `${label} ${score}%`;
 }

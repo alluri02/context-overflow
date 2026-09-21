@@ -20,6 +20,13 @@ import { pluginFixture, syntheticSource } from "./plugin-helpers.ts";
 
 const signal = () => new AbortController().signal;
 
+function primaryFailurePointStatus(receipt: ReturnType<typeof ReceiptSchema.parse>): string | undefined {
+  return receipt.schemaVersion === 2
+    ? receipt.evidenceCoverage.parameters.find(({ id }) =>
+        id === "primary_failure_point_resolution")?.status
+    : undefined;
+}
+
 test("machine preparation only accepts configured source IDs; default receipts never include source/request/payload or paths", async (context) => {
   const fixture = await pluginFixture(context);
   const list = fixture.runtime.list();
@@ -110,6 +117,63 @@ test("scoped preparation uses configured ranges and returns the canonical suffic
   assert.equal(loaded.root.schemaVersion, 3);
   assert.ok(loaded.document.context.transformations.some((record) => record.operation === "scope-omission"));
   assert.ok(!JSON.stringify(receipt).includes(fixture.workspace));
+});
+
+test("configured prepare flows resolve bug-fix sources only inside the authorized workspace", async (context) => {
+  const fixture = await pluginFixture(context);
+  await mkdir(join(fixture.workspace, "src"));
+  await writeFile(join(fixture.workspace, "src", "app.ts"), "export const value = 1;\n");
+  const diagnostic = "src/app.ts(12,3): error TS2322: Type 'string' is not assignable to type 'number'.\n";
+  await writeFile(join(fixture.workspace, "synthetic.log"), diagnostic);
+
+  const prepared = ReceiptSchema.parse(await fixture.runtime.call("context_prepare", {
+    sourceIds: ["selected"],
+    request: "Fix this build failure.",
+    intent: "implement",
+    options: { neighborLines: 0 },
+  }, signal()));
+  assert.equal(primaryFailurePointStatus(prepared), "satisfied");
+
+  const scoped = ReceiptSchema.parse(await fixture.runtime.call("context_prepare_scoped", {
+    sourceIds: ["selected"],
+    request: "Fix this build failure.",
+    intent: "implement",
+    ranges: [{ sourceId: "selected", start: 0, end: diagnostic.length, role: "selected" }],
+    options: { neighborLines: 0 },
+  }, signal()));
+  assert.equal(primaryFailurePointStatus(scoped), "satisfied");
+});
+
+test("configured source resolution refuses ambiguous and missing bug-fix targets", async (context) => {
+  const ambiguous = await pluginFixture(context);
+  await mkdir(join(ambiguous.workspace, "first"));
+  await mkdir(join(ambiguous.workspace, "second"));
+  await writeFile(join(ambiguous.workspace, "first", "app.ts"), "export const first = 1;\n");
+  await writeFile(join(ambiguous.workspace, "second", "app.ts"), "export const second = 2;\n");
+  await writeFile(
+    join(ambiguous.workspace, "synthetic.log"),
+    "app.ts(12,3): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+  );
+  const ambiguousReceipt = ReceiptSchema.parse(await ambiguous.runtime.call("context_prepare", {
+    sourceIds: ["selected"],
+    request: "Fix this build failure.",
+    intent: "implement",
+    options: { neighborLines: 0 },
+  }, signal()));
+  assert.equal(primaryFailurePointStatus(ambiguousReceipt), "absent");
+
+  const missing = await pluginFixture(context);
+  await writeFile(
+    join(missing.workspace, "synthetic.log"),
+    "missing.ts(12,3): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+  );
+  const missingReceipt = ReceiptSchema.parse(await missing.runtime.call("context_prepare", {
+    sourceIds: ["selected"],
+    request: "Fix this build failure.",
+    intent: "implement",
+    options: { neighborLines: 0 },
+  }, signal()));
+  assert.equal(primaryFailurePointStatus(missingReceipt), "absent");
 });
 
 test("configured-source mismatch invalidates approved handoff before the provider starts", async (context) => {

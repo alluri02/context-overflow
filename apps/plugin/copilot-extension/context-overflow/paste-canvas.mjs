@@ -39,6 +39,11 @@ function canvasBinding(value) {
         && (item.revision === 0 ? item.digest === null : canvasHash(item.digest));
     const pipeline = value.pipeline;
     const classification = pipeline.classification;
+    const evidenceCoverage = pipeline.evidenceCoverage;
+    const validEvidenceCoverage = evidenceCoverage === undefined
+        || (canvasRecord(evidenceCoverage) && canvasHandle(evidenceCoverage.handle)
+            && canvasHash(evidenceCoverage.digest) && evidenceCoverage.schemaVersion === 2
+            && canvasHash(evidenceCoverage.reportDigest) && canvasHash(evidenceCoverage.deliveryDigest));
     return epoch(value.anchorPreparation) && epoch(value.casePreparation)
         && canvasRecord(pipeline.assessment) && canvasHandle(pipeline.assessment.handle)
         && canvasHash(pipeline.assessment.digest) && pipeline.assessment.schemaVersion === 1
@@ -56,13 +61,14 @@ function canvasBinding(value) {
         && canvasRecord(pipeline.policy)
         && canvasText(pipeline.policy.classifierVersion)
         && canvasText(pipeline.policy.analysisVersion)
-        && canvasText(pipeline.policy.reductionPolicyVersion);
+        && canvasText(pipeline.policy.reductionPolicyVersion)
+        && validEvidenceCoverage;
 }
 
 function canvasPipelineSummary(summary) {
     if (!canvasRecord(summary) || !canvasRecord(summary.assessment)
         || !canvasRecord(summary.projection) || !canvasRecord(summary.classification)
-        || !canvasRecord(summary.policy) || !canvasRecord(summary.legacySufficiency)
+        || !canvasRecord(summary.policy)
         || !canvasRecord(summary.verification) || !canvasRecord(summary.cq)) return false;
     const assessment = summary.assessment;
     const projection = summary.projection;
@@ -71,6 +77,36 @@ function canvasPipelineSummary(summary) {
     const cq = summary.cq;
     const evaluations = cq.evaluations;
     const compression = cq.compression;
+    const legacyScore = canvasRecord(summary.legacySufficiency)
+        && summary.legacySufficiency.source === "legacy-sufficiency-v1"
+        && Number.isSafeInteger(summary.legacySufficiency.percent)
+        && ["insufficient", "partial", "sufficient"].includes(summary.legacySufficiency.verdict);
+    const evidenceCoverage = summary.evidenceCoverage;
+    const gate = summary.gate;
+    const delivery = summary.delivery;
+    const v2Score = canvasRecord(evidenceCoverage)
+        && evidenceCoverage.method === "evidence-coverage-v2"
+        && evidenceCoverage.schemaVersion === 2
+        && ["available", "invalid"].includes(evidenceCoverage.status)
+        && ((Number.isFinite(evidenceCoverage.coverage)
+            && evidenceCoverage.coverage >= 0 && evidenceCoverage.coverage <= 100)
+          || (evidenceCoverage.coverage === null && evidenceCoverage.verdict === "invalid"))
+        && ["invalid", "insufficient", "partial", "sufficient"].includes(evidenceCoverage.verdict)
+        && evidenceCoverage.action === (evidenceCoverage.verdict === "sufficient"
+            ? "proceed" : evidenceCoverage.verdict === "partial" ? "caution" : "block")
+        && canvasHash(evidenceCoverage.reportDigest)
+        && canvasRecord(gate) && gate.method === "evidence-coverage-gate-v2"
+        && gate.requestedAction === "read"
+        && gate.decision === "proceed"
+        && gate.enforcement === "advisory"
+        && gate.exitCode === 0
+        && gate.reportDigest === evidenceCoverage.reportDigest
+        && canvasRecord(delivery) && canvasHash(delivery.digest)
+        && ["sendable", "blocked"].includes(delivery.status)
+        && (delivery.textHash === null || canvasHash(delivery.textHash))
+        && ((evidenceCoverage.verdict === "sufficient" || evidenceCoverage.verdict === "partial")
+            ? delivery.status === "sendable" && canvasHash(delivery.textHash)
+            : delivery.status === "blocked" && delivery.textHash === null);
     return canvasHandle(assessment.handle) && canvasHash(assessment.digest) && assessment.schemaVersion === 1
         && canvasHash(projection.digest) && projection.schemaVersion === 1
         && ["automatic-conversation", "configured-handoff", "manual"].includes(projection.kind)
@@ -80,9 +116,7 @@ function canvasPipelineSummary(summary) {
         && classification.classifierVersion === "binary-workflow-rules-v2"
         && Number.isFinite(classification.confidence) && classification.confidence >= 0 && classification.confidence <= 1
         && typeof classification.ambiguous === "boolean" && canvasText(classification.reason)
-        && summary.legacySufficiency.source === "legacy-sufficiency-v1"
-        && Number.isSafeInteger(summary.legacySufficiency.percent)
-        && ["insufficient", "partial", "sufficient"].includes(summary.legacySufficiency.verdict)
+        && legacyScore !== v2Score
         && verification.source === "verification-placeholder-v1"
         && verification.implementation === "passthrough-v1"
         && verification.status === "not-implemented"
@@ -117,8 +151,8 @@ export function validateAutomaticPasteState(value) {
     if (!Array.isArray(value.summary.signals)) fail("the summary signals array is missing.");
     if (!["awaiting-decision", "active", "completed", "cancelled"].includes(value.stage)
         || !canvasText(value.summary.statement)
-        || !Number.isSafeInteger(value.summary.percent) || value.summary.percent < 0 || value.summary.percent > 100
-        || !["insufficient", "partial", "sufficient"].includes(value.summary.verdict)
+        || !Number.isFinite(value.summary.percent) || value.summary.percent < 0 || value.summary.percent > 100
+        || !["invalid", "insufficient", "partial", "sufficient"].includes(value.summary.verdict)
         || !["proceed", "gather-more-evidence"].includes(value.summary.decision)
         || !["unvalidated", "ready", "needs-evidence", "blocked"].includes(value.summary.readiness)
         || !Number.isSafeInteger(value.summary.originalTokens) || value.summary.originalTokens < 0
@@ -153,6 +187,17 @@ export function validateAutomaticPasteState(value) {
     const statePipeline = value.pipeline;
     const summaryPipeline = value.summary.pipeline;
     const bindingPipeline = value.binding.pipeline;
+    const summaryScore = canvasRecord(summaryPipeline.evidenceCoverage)
+        ? summaryPipeline.evidenceCoverage
+        : summaryPipeline.legacySufficiency;
+    const summaryPercent = canvasRecord(summaryPipeline.evidenceCoverage)
+        && summaryPipeline.evidenceCoverage.coverage === null
+        && summaryPipeline.evidenceCoverage.verdict === "invalid"
+        ? 0
+        : summaryScore?.coverage ?? summaryScore?.percent;
+    const scoreMatches = canvasRecord(summaryScore)
+        && summaryPercent === value.summary.percent
+        && summaryScore.verdict === value.summary.verdict;
     if (statePipeline.assessmentVersion !== 1 || statePipeline.projectionVersion !== 1
         || !canvasHash(statePipeline.assessmentDigest) || !canvasHash(statePipeline.projectionDigest)
         || !["automatic-conversation", "configured-handoff", "manual"].includes(statePipeline.projectionKind)
@@ -166,8 +211,7 @@ export function validateAutomaticPasteState(value) {
         || summaryPipeline.assessment.digest !== statePipeline.assessmentDigest
         || summaryPipeline.projection.digest !== statePipeline.projectionDigest
         || summaryPipeline.projection.kind !== statePipeline.projectionKind
-        || summaryPipeline.legacySufficiency.percent !== value.summary.percent
-        || summaryPipeline.legacySufficiency.verdict !== value.summary.verdict
+        || !scoreMatches
         || summaryPipeline.classification.label !== statePipeline.classification
         || summaryPipeline.classification.routing !== statePipeline.routing
         || summaryPipeline.classification.classifierVersion !== statePipeline.classifierVersion
@@ -177,7 +221,11 @@ export function validateAutomaticPasteState(value) {
         || bindingPipeline.classification.label !== statePipeline.classification
         || bindingPipeline.classification.routing !== statePipeline.routing
         || bindingPipeline.classification.classifierVersion !== statePipeline.classifierVersion
-        || bindingPipeline.policy.reductionPolicyVersion !== statePipeline.policyVersion) {
+        || bindingPipeline.policy.reductionPolicyVersion !== statePipeline.policyVersion
+        || (canvasRecord(summaryPipeline.evidenceCoverage)
+            && (!canvasRecord(bindingPipeline.evidenceCoverage)
+                || bindingPipeline.evidenceCoverage.reportDigest !== summaryPipeline.evidenceCoverage.reportDigest
+                || bindingPipeline.evidenceCoverage.deliveryDigest !== summaryPipeline.delivery.digest))) {
         fail("the displayed projection is not bound to the binary classification envelope and current review identity.");
     }
     return value;

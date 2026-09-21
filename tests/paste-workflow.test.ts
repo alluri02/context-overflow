@@ -6,9 +6,12 @@ import {
   AUTOMATIC_PASTE_PROMPT_PREFIX,
   AUTOMATIC_PASTE_MIN_TOKENS,
   createAutomaticPasteWorkflow,
+  enforceActiveAutomaticWriteGate,
   isAutomaticPaste,
+  selectActedSignal,
 } from "../apps/plugin/dist/paste-workflow.js";
 import { countTokens, utf8EstimateTokenizer } from "@context-overflow/core";
+import type { ReceiptSummary } from "@context-overflow/review";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
 test("automatic paste detection requires developer evidence plus forty lines or enough estimated tokens", () => {
@@ -74,7 +77,10 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.doesNotMatch(continued.prompt, /Context Overflow v1|Case: blob:|retrieve blob:|transform-\d/);
 
   const activeGate = await workflow.writeGate();
-  assert.notEqual(activeGate?.decision, "deny");
+  const expectedDecision = result.summary.verdict === "sufficient"
+    ? "allow"
+    : result.summary.verdict === "partial" ? "caution" : "deny";
+  assert.equal(activeGate?.decision, expectedDecision);
   await workflow.completeActiveTurn();
   assert.equal(await workflow.writeGate(), null);
 });
@@ -234,7 +240,7 @@ test("persisted reviews created before prompt previews regenerate on load", asyn
   assert.match(await readFile(statePath, "utf8"), /"suggestedPrompt":/);
 });
 
-test("Go ahead with incomplete evidence permits normal actions with an uncertainty caution", async (context) => {
+test("Go ahead with insufficient evidence still blocks durable actions", async (context) => {
   const directory = await temporaryDirectory(context);
   const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
   const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
@@ -252,8 +258,41 @@ test("Go ahead with incomplete evidence permits normal actions with an uncertain
   assert.doesNotMatch(continued.prompt, /Evidence status:/);
   assert.doesNotMatch(continued.prompt, /Do not infer facts absent from the supplied evidence/);
   const activeGate = await workflow.writeGate();
-  assert.equal(activeGate?.decision, "caution");
-  assert.match(activeGate?.decision === "caution" ? activeGate.message : "", /explicitly chose to continue/);
+  assert.equal(activeGate?.decision, "deny");
+  assert.match(activeGate?.decision === "deny" ? activeGate.message : "", /blocked this durable action/);
+});
+
+test("active automatic write gate denies invalid and insufficient, cautions partial, and allows sufficient", () => {
+  assert.equal(enforceActiveAutomaticWriteGate({ percent: 0, verdict: "invalid" }).decision, "deny");
+  assert.equal(enforceActiveAutomaticWriteGate({ percent: 42, verdict: "insufficient" }).decision, "deny");
+  assert.equal(enforceActiveAutomaticWriteGate({ percent: 72.5, verdict: "partial" }).decision, "caution");
+  assert.deepEqual(
+    enforceActiveAutomaticWriteGate({ percent: 95, verdict: "sufficient" }),
+    { decision: "allow" },
+  );
+});
+
+test("pipeline selected action uses the v2 blocking verdict instead of the advisory read gate", () => {
+  const signals = [
+    { id: "CQ-06", label: "Specific missing facts", status: "present", finding: "Evidence is missing.", nextAction: null },
+    { id: "CQ-03", label: "Completeness", status: "absent", finding: "The record is incomplete.", nextAction: null },
+  ];
+  const selected = selectActedSignal({
+    schemaVersion: 2,
+    signals: { signals },
+    warningCounts: {},
+    evidenceCoverage: { action: "block", verdict: "insufficient" },
+    gate: { decision: "proceed" },
+  } as unknown as ReceiptSummary);
+  assert.equal(selected?.id, "CQ-06");
+
+  const legacy = selectActedSignal({
+    schemaVersion: 1,
+    signals: { signals },
+    warningCounts: {},
+    gate: { decision: "gather-more-evidence" },
+  } as unknown as ReceiptSummary);
+  assert.equal(legacy?.id, "CQ-06");
 });
 
 test("cancelling an automatic paste removes the write gate without releasing content", async (context) => {

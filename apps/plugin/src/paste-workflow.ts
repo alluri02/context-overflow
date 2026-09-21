@@ -78,7 +78,7 @@ const SummarySchema = z.strictObject({
   lineCount: z.number().int().positive(),
   sourceCount: z.number().int().positive(),
   percent: z.number().min(0).max(100),
-  verdict: z.enum(["insufficient", "partial", "sufficient"]),
+  verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
   decision: z.enum(["proceed", "gather-more-evidence"]),
   readiness: z.enum(["unvalidated", "ready", "needs-evidence", "blocked"]),
   statement: z.string().min(1),
@@ -182,6 +182,24 @@ export interface AutomaticPasteWorkflowOptions {
   readonly modelSelection?: ModelSelectionStageOptions;
 }
 
+export function enforceActiveAutomaticWriteGate(
+  summary: Pick<AutomaticPasteSummary, "percent" | "verdict">,
+): WriteGateEnforcement {
+  if (summary.verdict === "invalid" || summary.verdict === "insufficient") {
+    return {
+      decision: "deny",
+      message: `Context Overflow blocked this durable action: the user continued with ${summary.percent}% ${summary.verdict} evidence. Add the recorded evidence gaps and rescore before writing.`,
+    };
+  }
+  if (summary.verdict === "partial") {
+    return {
+      decision: "caution",
+      message: `The user explicitly chose to continue with ${summary.percent}% partial evidence. Keep the recorded gaps explicit and do not infer missing facts.`,
+    };
+  }
+  return { decision: "allow" };
+}
+
 function defaultTimingSink(timing: AutomaticPasteTiming): void {
   if (process.env.CONTEXT_OVERFLOW_TIMING !== "1") return;
   process.stderr.write(`[context-overflow timing] ${JSON.stringify(timing)}\n`);
@@ -191,7 +209,7 @@ function countLines(text: string): number {
   return text.length === 0 ? 0 : text.split(/\r\n|\n|\r/).length;
 }
 
-function selectActedSignal(receipt: ReceiptSummary): DeveloperSignal | null {
+export function selectActedSignal(receipt: ReceiptSummary): DeveloperSignal | null {
   const signals = new Map(receipt.signals.signals.map((signal) => [signal.id, signal]));
   const actionable = (id: DeveloperSignal["id"]) => {
     const candidate = signals.get(id);
@@ -202,7 +220,10 @@ function selectActedSignal(receipt: ReceiptSummary): DeveloperSignal | null {
   if (receipt.signals.signals.some((signal) => signal.id === "CQ-05" && signal.status === "present")) return actionable("CQ-05");
   if (receipt.signals.signals.some((signal) => signal.id === "CQ-04" && signal.status === "present")) return actionable("CQ-04");
   if ((receipt.warningCounts["truncated-input"] ?? 0) > 0) return actionable("CQ-03");
-  if (receipt.gate.decision === "gather-more-evidence") return actionable("CQ-06") ?? actionable("CQ-03");
+  const needsEvidence = receipt.schemaVersion === 2
+    ? receipt.evidenceCoverage.action === "block"
+    : receipt.gate.decision === "gather-more-evidence";
+  if (needsEvidence) return actionable("CQ-06") ?? actionable("CQ-03");
   for (const id of ["CQ-01", "CQ-02", "CQ-07"] as const) {
     const candidate = actionable(id);
     if (candidate !== null) return candidate;
@@ -376,15 +397,10 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
   const percent = pipelineReceipt
     ? receipt.evidenceCoverage.coverage
     : receipt.gate.sufficiency.percent;
-  if (percent === null) {
-    throw new Error("Invalid Evidence Coverage cannot be displayed as a successful paste review.");
-  }
+  const displayedPercent = percent ?? 0;
   const verdict = pipelineReceipt
     ? receipt.evidenceCoverage.verdict
     : receipt.gate.sufficiency.verdict;
-  if (verdict === "invalid") {
-    throw new Error("Invalid Evidence Coverage cannot be displayed as a successful paste review.");
-  }
   const namedButAbsent = pipelineReceipt
     ? receipt.pipeline.cq.missingFacts.facts.flatMap(({ kind, reference }) =>
         kind === "source-reference" && reference !== null ? [reference] : [])
@@ -393,7 +409,7 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
     ? evidenceCoverageNextActions(receipt.evidenceCoverage)
     : [];
   const suggestions = [
-    verdict === "insufficient"
+    verdict === "insufficient" || verdict === "invalid"
       ? "Add missing evidence to the prompt, then rescore."
       : "Review the reduced prompt, then continue when it matches the task.",
     ...scoreActions,
@@ -402,7 +418,7 @@ function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, 
   return SummarySchema.parse({
     lineCount,
     sourceCount,
-    percent,
+    percent: displayedPercent,
     verdict,
     decision: receipt.gate.decision,
     readiness: receipt.readiness.status,
@@ -1153,21 +1169,17 @@ export class AutomaticPasteWorkflow {
       }
       const summary = this.#state.summary;
       if (this.#state.stage !== "active") {
-        await this.#observe((telemetry) => telemetry.gate("deny", summary.verdict, summary.readiness));
+        await this.#observe((telemetry) =>
+          telemetry.gate("deny", summary.verdict, summary.readiness, true));
         return {
           decision: "deny",
           message: `Context Overflow is waiting for the user's decision on the ${summary.percent}% evidence receipt. Choose an original-prompt handoff, rescore the edited prompt, or continue with the edited prompt before a durable action.`,
         };
       }
-      if (summary.verdict === "sufficient") {
-        await this.#observe((telemetry) => telemetry.gate("allow", summary.verdict, summary.readiness));
-        return { decision: "allow" };
-      }
-      await this.#observe((telemetry) => telemetry.gate("caution", summary.verdict, summary.readiness));
-      return {
-        decision: "caution",
-        message: `The user explicitly chose to continue with ${summary.percent}% ${summary.verdict} evidence. Keep the recorded gaps explicit and do not infer missing facts.`,
-      };
+      const enforcement = enforceActiveAutomaticWriteGate(summary);
+      await this.#observe((telemetry) =>
+        telemetry.gate(enforcement.decision, summary.verdict, summary.readiness));
+      return enforcement;
     });
   }
 
