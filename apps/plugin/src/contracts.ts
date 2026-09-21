@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   ArtifactTypeSchema, ContextWarningSchema, EvidenceCoverageSchema, EvidencePrioritySchema,
   EvidenceSpanSchema, HashSchema, IdentifierSchema, INTAKE_LIMITS, IntakeRequestSchema, IntentSchema,
-  EvidenceGateSchema, PREPARATION_LIMITS, ReductionOptionsSchema, RestorationChoiceSchema, RetrievalHandleSchema,
+  EvidenceCoverageGateV2Schema, EvidenceGateSchema, PREPARATION_LIMITS, ReductionOptionsSchema, RestorationChoiceSchema, RetrievalHandleSchema,
   ScopedRangeRoleSchema, SourceMappingSchema, SourceRangeSchema, TextSchema, TokenChangeSchema, TransformationRecordSchema,
   DeveloperSignalMatrixSchema, MissingFactsReportSchema, ModelFitFactsSchema, ReductionFactsSchema,
   RepetitionCandidatesSchema, SourceMatchesReportSchema, AnswerGroundingSchema,
@@ -84,7 +84,7 @@ export const SourceStatusSchema = z.strictObject({
   storeSelection: z.literal("fixed-by-local-config"),
 });
 
-export const ReceiptSchema = z.strictObject({
+const ReceiptCommonShape = {
   kind: z.literal("context-overflow-receipt"),
   binding: ReviewBindingSchema,
   status: z.enum(["pending", "approved", "rejected"]),
@@ -107,8 +107,47 @@ export const ReceiptSchema = z.strictObject({
     utf8Bytes: Count.max(INTAKE_LIMITS.maxSourceBytes), utf16Units: Count.max(INTAKE_LIMITS.maxSourceBytes),
     evidenceCount: Count, omissionCount: Count,
   })).max(INTAKE_LIMITS.maxSources),
-  pipeline: PipelineReceiptProjectionSchema.optional(),
+} as const;
+
+const PluginEvidenceCoverageSchema = z.strictObject({
+  method: z.literal("evidence-coverage-v2"),
+  schemaVersion: z.literal(2),
+  coverage: z.number().min(0).max(100).nullable(),
+  verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
+  parameters: z.array(z.strictObject({
+    id: IdentifierSchema,
+    status: z.enum(["satisfied", "partial", "absent", "conflicting", "not-applicable"]),
+    finding: z.string().min(1),
+    nextAction: z.string().min(1).nullable(),
+  })).max(64),
+  reportDigest: HashSchema,
 });
+const PluginPipelineReceiptProjectionSchema = PipelineReceiptProjectionSchema.omit({
+  evidenceCoverage: true,
+  gate: true,
+});
+
+const LegacyReceiptSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  ...ReceiptCommonShape,
+  gate: EvidenceGateSchema,
+  pipeline: z.never().optional(),
+  evidenceCoverage: z.never().optional(),
+});
+
+const PipelineReceiptSchema = z.strictObject({
+  schemaVersion: z.literal(2),
+  ...ReceiptCommonShape,
+  evidenceCoverage: PluginEvidenceCoverageSchema,
+  gate: EvidenceCoverageGateV2Schema,
+  delivery: PluginPipelineReceiptProjectionSchema.shape.delivery,
+  pipeline: PluginPipelineReceiptProjectionSchema,
+});
+
+export const ReceiptSchema = z.discriminatedUnion("schemaVersion", [
+  LegacyReceiptSchema,
+  PipelineReceiptSchema,
+]);
 
 export const FactsSchema = z.strictObject({
   kind: z.literal("context-overflow-facts"),
@@ -122,15 +161,42 @@ export const FactsSchema = z.strictObject({
 });
 
 export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptSchema> {
-  return ReceiptSchema.parse({
-    kind: "context-overflow-receipt", binding: receipt.binding, status: receipt.status, decision: receipt.decision,
+  const common = {
+    kind: "context-overflow-receipt" as const,
+    binding: receipt.binding, status: receipt.status, decision: receipt.decision,
     readiness: receipt.readiness.status,
-    gate: { ...receipt.gate, reasons: receipt.gate.reasons.slice(0, 2) },
     tokenChange: receipt.tokenChange,
     original: receipt.original, prepared: receipt.prepared, counts: receipt.counts, warningCounts: receipt.warningCounts,
     sources: receipt.sources.map(({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount }) =>
       ({ id, type, hash, handle, utf8Bytes, utf16Units, evidenceCount, omissionCount })),
-    ...(receipt.pipeline === undefined ? {} : { pipeline: projectPipelineSummary(receipt.pipeline) }),
+  };
+  return ReceiptSchema.parse(receipt.schemaVersion === 1 ? {
+    ...common,
+    schemaVersion: 1,
+    gate: { ...receipt.gate, reasons: receipt.gate.reasons.slice(0, 2) },
+  } : {
+    ...common,
+    schemaVersion: 2,
+    evidenceCoverage: {
+      method: receipt.evidenceCoverage.method,
+      schemaVersion: receipt.evidenceCoverage.schemaVersion,
+      coverage: receipt.evidenceCoverage.coverage,
+      verdict: receipt.evidenceCoverage.verdict,
+      parameters: receipt.evidenceCoverage.parameters.map((parameter) => ({
+        id: parameter.id,
+        status: parameter.status,
+        finding: parameter.finding,
+        nextAction: parameter.nextAction,
+      })),
+      reportDigest: receipt.evidenceCoverage.reportDigest,
+    },
+    gate: { ...receipt.gate, reasons: receipt.gate.reasons.slice(0, 8) },
+    delivery: receipt.pipeline.delivery,
+    pipeline: (() => {
+      const { evidenceCoverage: _coverage, gate: _gate, ...pipeline } =
+        projectPipelineSummary(receipt.pipeline);
+      return pipeline;
+    })(),
   });
 }
 

@@ -84,10 +84,12 @@ test("portable bundle initializes/calls/restarts over real stdio outside the che
     name: "context_open_review", arguments: { anchor },
   })).structuredContent);
   assert.equal(opened.receipt.status, "pending");
+  assert.equal(opened.receipt.schemaVersion, 2);
+  if (opened.receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   // The human clicks this link, so its text must carry the same score the panel explains.
   assert.equal(
     opened.label,
-    `Sufficiency ${opened.receipt.gate.sufficiency.percent}% · ${opened.receipt.gate.sufficiency.verdict}`,
+    `Evidence Coverage score ${opened.receipt.evidenceCoverage.coverage}% · ${opened.receipt.evidenceCoverage.verdict}`,
   );
   const html = await (await fetch(opened.url)).text();
   assert.match(html, /<div id="root"><\/div>/);
@@ -160,7 +162,10 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   const { sufficiencyStatus } = (await import(pathToFileURL(canvasStatus).href)) as {
     sufficiencyStatus(percent: unknown, detail: unknown, fallback: string): string;
   };
-  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Sufficiency 43% · insufficient");
+  assert.equal(
+    sufficiencyStatus(43, "insufficient", "Current receipt"),
+    "Evidence Coverage score 43% · insufficient",
+  );
   assert.equal(sufficiencyStatus(undefined, "insufficient", "Current receipt"), "Current receipt");
   const locator = join(bundle, "com.github.copilot", "extensions", "context-overflow", "runtime-locator.mjs");
   assert.match(await readFile(locator, "utf8"), /extension-runtime\.mjs/);

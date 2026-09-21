@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
   AUTOMATIC_PASTE_PROMPT_PREFIX,
   AUTOMATIC_PASTE_MIN_TOKENS,
   createAutomaticPasteWorkflow,
+  enforceActiveAutomaticWriteGate,
   isAutomaticPaste,
+  selectActedSignal,
 } from "../apps/plugin/dist/paste-workflow.js";
 import { countTokens, utf8EstimateTokenizer } from "@context-overflow/core";
+import { FileSystemStore } from "@context-overflow/retrieval";
+import { inspectReceipt, type ReceiptSummary } from "@context-overflow/review";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
 test("automatic paste detection requires developer evidence plus forty lines or enough estimated tokens", () => {
@@ -49,7 +53,7 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.equal(result.kind, "review");
   if (result.kind !== "review") throw new Error("Expected an automatic review.");
   assert.match(result.modifiedPrompt, /AUTOMATIC PASTE REVIEW/);
-  assert.match(result.modifiedPrompt, /Evidence sufficiency: \d+%/);
+  assert.match(result.modifiedPrompt, /Evidence Coverage: \d+(?:\.\d+)?%/);
   assert.match(result.modifiedPrompt, /Estimated context: \d+ -> \d+ tokens; reduced by \d+/);
   assert.match(result.modifiedPrompt, /Wait for the user's decision in the review panel/);
   assert.doesNotMatch(result.modifiedPrompt, /Go ahead with original prompt|Use edited prompt and rescore|Go ahead with edited prompt/);
@@ -67,6 +71,38 @@ test("a large paste is withheld until Continue and only the reduced context is r
     binding: pending.binding,
     projectionDigest: pending.pipeline.projectionDigest,
   });
+
+  test("automatic paste can receive the authorized source root after startup", async (context) => {
+    const directory = await temporaryDirectory(context);
+    const stateRoot = join(directory, "automatic-paste");
+    const workspace = join(directory, "workspace");
+    await mkdir(join(workspace, "src"), { recursive: true });
+    await writeFile(join(workspace, "src", "app.ts"), "export const value = 1;\n", "utf8");
+    const workflow = createAutomaticPasteWorkflow(stateRoot);
+    assert.equal(await workflow.current(), null);
+    workflow.setSourceRoot(workspace);
+    const log = [
+      "Fix this build failure",
+      "",
+      "src/app.ts(12,3): error TS2322: Type 'string' is not assignable to type 'number'.",
+      ...Array.from({ length: 45 }, (_, index) => `PASS unrelated test ${index}`),
+    ].join("\n");
+    const result = await workflow.handlePrompt(log);
+    assert.equal(result.kind, "review");
+    const state = await workflow.current();
+    assert.ok(state);
+    const receipt = await inspectReceipt(
+      await FileSystemStore.open(join(stateRoot, "store"), { create: false }),
+      state.anchor,
+    );
+    assert.equal(
+      receipt.schemaVersion === 2
+        ? receipt.evidenceCoverage.parameters.find(({ id }) =>
+          id === "primary_failure_point_resolution")?.status
+        : undefined,
+      "satisfied",
+    );
+  });
   assert.equal(continued.prompt, result.summary.suggestedPrompt);
   assert.match(continued.prompt, /not ok 421/);
   assert.match(continued.prompt, /RateTable\.cs:87/);
@@ -74,7 +110,10 @@ test("a large paste is withheld until Continue and only the reduced context is r
   assert.doesNotMatch(continued.prompt, /Context Overflow v1|Case: blob:|retrieve blob:|transform-\d/);
 
   const activeGate = await workflow.writeGate();
-  assert.notEqual(activeGate?.decision, "deny");
+  const expectedDecision = result.summary.verdict === "sufficient"
+    ? "allow"
+    : result.summary.verdict === "partial" ? "caution" : "deny";
+  assert.equal(activeGate?.decision, expectedDecision);
   await workflow.completeActiveTurn();
   assert.equal(await workflow.writeGate(), null);
 });
@@ -146,7 +185,7 @@ test("automatic paste review uses compact evidence gap copy", async (context) =>
   if (result.kind !== "review") throw new Error("Expected an automatic review.");
   assert.ok(result.summary.missing.length > 0);
   assert.ok(result.summary.missing.every((item) => item.length < 160));
-  assert.ok(result.summary.missing.some((item) => item.startsWith("Failure type - ")));
+  assert.ok(result.summary.missing.some((item) => item.startsWith("Causal evidence - ")));
   assert.ok(result.summary.suggestions.includes("Add missing evidence to the prompt, then rescore."));
   assert.doesNotMatch(result.summary.missing.join("\n"), /Next:/);
 });
@@ -234,7 +273,7 @@ test("persisted reviews created before prompt previews regenerate on load", asyn
   assert.match(await readFile(statePath, "utf8"), /"suggestedPrompt":/);
 });
 
-test("Go ahead with incomplete evidence permits normal actions with an uncertainty caution", async (context) => {
+test("Go ahead with insufficient evidence still blocks durable actions", async (context) => {
   const directory = await temporaryDirectory(context);
   const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
   const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
@@ -252,8 +291,41 @@ test("Go ahead with incomplete evidence permits normal actions with an uncertain
   assert.doesNotMatch(continued.prompt, /Evidence status:/);
   assert.doesNotMatch(continued.prompt, /Do not infer facts absent from the supplied evidence/);
   const activeGate = await workflow.writeGate();
-  assert.equal(activeGate?.decision, "caution");
-  assert.match(activeGate?.decision === "caution" ? activeGate.message : "", /explicitly chose to continue/);
+  assert.equal(activeGate?.decision, "deny");
+  assert.match(activeGate?.decision === "deny" ? activeGate.message : "", /blocked this durable action/);
+});
+
+test("active automatic write gate denies invalid and insufficient, cautions partial, and allows sufficient", () => {
+  assert.equal(enforceActiveAutomaticWriteGate({ percent: 0, verdict: "invalid" }).decision, "deny");
+  assert.equal(enforceActiveAutomaticWriteGate({ percent: 42, verdict: "insufficient" }).decision, "deny");
+  assert.equal(enforceActiveAutomaticWriteGate({ percent: 72.5, verdict: "partial" }).decision, "caution");
+  assert.deepEqual(
+    enforceActiveAutomaticWriteGate({ percent: 95, verdict: "sufficient" }),
+    { decision: "allow" },
+  );
+});
+
+test("pipeline selected action uses the v2 blocking verdict instead of the advisory read gate", () => {
+  const signals = [
+    { id: "CQ-06", label: "Specific missing facts", status: "present", finding: "Evidence is missing.", nextAction: null },
+    { id: "CQ-03", label: "Completeness", status: "absent", finding: "The record is incomplete.", nextAction: null },
+  ];
+  const selected = selectActedSignal({
+    schemaVersion: 2,
+    signals: { signals },
+    warningCounts: {},
+    evidenceCoverage: { action: "block", verdict: "insufficient" },
+    gate: { decision: "proceed" },
+  } as unknown as ReceiptSummary);
+  assert.equal(selected?.id, "CQ-06");
+
+  const legacy = selectActedSignal({
+    schemaVersion: 1,
+    signals: { signals },
+    warningCounts: {},
+    gate: { decision: "gather-more-evidence" },
+  } as unknown as ReceiptSummary);
+  assert.equal(legacy?.id, "CQ-06");
 });
 
 test("cancelling an automatic paste removes the write gate without releasing content", async (context) => {

@@ -19,6 +19,7 @@ export type {
 } from "./telemetry-config.js";
 export {
   BINARY_PIPELINE_POLICY,
+  createPluginEvidenceCoveragePorts,
   createPluginPipelineDependencies,
   preparePipelineReview,
 } from "./pipeline-composition.js";
@@ -26,3 +27,4 @@ export type {
   PluginPipelinePreparationInput,
   PluginPipelinePreparationOptions,
 } from "./pipeline-composition.js";
+export { createConfiguredSourceResolver } from "./evidence-coverage/configured-source-resolver.js";

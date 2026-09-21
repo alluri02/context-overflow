@@ -107,8 +107,10 @@ test("restore-then-add preserves the restored range and recomputes the new gener
       && mapping.source.range.utf16.end >= restoredRange.utf16.end));
   if (!("pipeline" in current.binding)) throw new Error("Expected a pipeline binding.");
   assert.equal(current.pipeline?.body.projection.textHash, current.binding.pipeline.projection.digest);
-  assert.equal(current.pipeline?.body.legacyScore.percent, createPipelineReceiptSummary(current).gate.sufficiency.percent);
-  assert.equal(current.pipeline?.body.legacyScore.verdict, createPipelineReceiptSummary(current).gate.sufficiency.verdict);
+  const receipt = createPipelineReceiptSummary(current);
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected an Evidence Coverage receipt.");
+  assert.equal(receipt.evidenceCoverage.reportDigest, current.evidenceCoverage?.body.result.reportDigest);
   assert.notEqual(current.binding.generation, restoredBinding.generation);
 
   const beforeReprepare = current;

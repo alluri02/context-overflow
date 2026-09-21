@@ -74,7 +74,7 @@ function EvidenceUploadPanel({ summary, session }: { summary: ReceiptSummary; se
     {file && <p className="evidence-file">Selected: <strong>{display(file.name)}</strong> · {number(file.size)} bytes. No filesystem path is available to this page.</p>}
     {validation && <p className="evidence-validation" role="alert">{validation}</p>}
     {session.evidenceDelta && <div className="evidence-delta" role="status">
-      <strong>Evidence sufficiency: {number(session.evidenceDelta.before)}% → {number(session.evidenceDelta.after)}%
+      <strong>Evidence Coverage score: {number(session.evidenceDelta.before)}% → {number(session.evidenceDelta.after)}%
         {" "}({session.evidenceDelta.delta >= 0 ? "+" : ""}{number(session.evidenceDelta.delta)})</strong>
       {session.evidenceDelta.resolved.length > 0 && <span>Improved: {session.evidenceDelta.resolved.map(humanize).join(", ")}.</span>}
       {session.evidenceDelta.suppliedReferences.length > 0 && <span>Now supplied: {session.evidenceDelta.suppliedReferences.map(display).join(", ")}.</span>}
@@ -84,46 +84,63 @@ function EvidenceUploadPanel({ summary, session }: { summary: ReceiptSummary; se
 }
 
 function SufficiencyPanel({ summary, session }: { summary: ReceiptSummary; session: ReceiptSession }) {
-  const { sufficiency, decision, reasons } = summary.gate;
-  const tone = sufficiency.verdict === "sufficient" ? "success" : sufficiency.verdict === "partial" ? "warning" : "danger";
-  return <section className={`sufficiency-card is-${sufficiency.verdict}`} aria-labelledby="sufficiency-title">
+  const legacy = summary.schemaVersion === 1;
+  const score = legacy ? summary.gate.sufficiency.percent : summary.evidenceCoverage.coverage;
+  const verdict = legacy ? summary.gate.sufficiency.verdict : summary.evidenceCoverage.verdict;
+  const tone = verdict === "sufficient" ? "success" : verdict === "partial" ? "warning" : "danger";
+  const statement = legacy
+    ? summary.gate.sufficiency.statement
+    : `Evidence Coverage is ${score === null ? "not scored" : `${number(score)}%`} (${verdict}).`;
+  return <section className={`sufficiency-card is-${verdict}`} aria-labelledby="sufficiency-title">
     <div className="card-title-row">
-      <h3 id="sufficiency-title">Evidence sufficiency</h3>
-      <span className={`badge ${tone}`}>{decision === "proceed" ? "Proceed" : "Gather more evidence"}</span>
+      <h3 id="sufficiency-title">Evidence Coverage score</h3>
+      <span className={`badge ${tone}`}>{summary.gate.decision === "proceed" ? "Proceed" : "Gather more evidence"}</span>
     </div>
     <div className="sufficiency-gauge">
-      <strong className="sufficiency-percent">{number(sufficiency.percent)}%</strong>
+      <strong className="sufficiency-percent">{score === null ? "N/A" : `${number(score)}%`}</strong>
       <div className="sufficiency-track" role="img"
-        aria-label={`Evidence sufficiency ${sufficiency.percent} percent, ${sufficiency.verdict}`}>
-        <span className={`sufficiency-fill is-${sufficiency.verdict}`} style={{ width: `${sufficiency.percent}%` }} />
+        aria-label={`Evidence Coverage ${score === null ? "not scored" : `${score} percent`}, ${verdict}`}>
+        <span className={`sufficiency-fill is-${verdict}`} style={{ width: `${score ?? 0}%` }} />
       </div>
     </div>
-    <p className="sufficiency-statement">{display(sufficiency.statement)}</p>
+    <p className="sufficiency-statement">{display(statement)}</p>
     <ul className="sufficiency-requirements">
-      {sufficiency.requirements.map((requirement) => <li key={requirement.id} className={`is-${requirement.status}`}>
-        <span className="requirement-mark" aria-hidden="true">{requirement.status === "present" ? "✓" : requirement.status === "partial" ? "~" : "✕"}</span>
-        <span className="requirement-label">{display(requirement.label)}</span>
-        <span className="requirement-weight">{number(requirement.weight)} pts · {humanize(requirement.status)}</span>
-        <span className="requirement-finding">{display(requirement.finding)}</span>
-        {requirement.nextAction && <span className="requirement-action">{display(requirement.nextAction)}</span>}
-      </li>)}
+      {legacy
+        ? summary.gate.sufficiency.requirements.map((requirement) => <li key={requirement.id} className={`is-${requirement.status}`}>
+            <span className="requirement-mark" aria-hidden="true">{requirement.status === "present" ? "✓" : requirement.status === "partial" ? "~" : "✕"}</span>
+            <span className="requirement-label">{display(requirement.label)}</span>
+            <span className="requirement-weight">{number(requirement.weight)} pts · {humanize(requirement.status)}</span>
+            <span className="requirement-finding">{display(requirement.finding)}</span>
+            {requirement.nextAction && <span className="requirement-action">{display(requirement.nextAction)}</span>}
+          </li>)
+        : summary.evidenceCoverage.parameters.map((parameter) => <li key={parameter.id} className={`is-${parameter.status}`}>
+            <span className="requirement-mark" aria-hidden="true">{parameter.status === "satisfied" ? "✓" : parameter.status === "partial" ? "~" : "✕"}</span>
+            <span className="requirement-label">{display(parameter.label)}</span>
+            <span className="requirement-weight">{number(Math.round(parameter.normalizedWeight * 100) / 100)} pts · {humanize(parameter.status)}</span>
+            <span className="requirement-finding">{display(parameter.finding)}</span>
+            {parameter.nextAction && <span className="requirement-action">{display(parameter.nextAction)}</span>}
+          </li>)}
     </ul>
-    {sufficiency.namedButAbsent.length > 0 && <div className="named-absent">
+    {legacy && summary.gate.sufficiency.namedButAbsent.length > 0 && <div className="named-absent">
       <strong>Named in the evidence, absent from this context:</strong>
-      <ul>{sufficiency.namedButAbsent.map((entry) => <li key={entry.reference}>
+      <ul>{summary.gate.sufficiency.namedButAbsent.map((entry) => <li key={entry.reference}>
         <code>{display(entry.reference)}</code> · {number(entry.occurrences)} reference{entry.occurrences === 1 ? "" : "s"}
       </li>)}</ul>
     </div>}
-    {summary.pipeline && <div className="token-note">
-      <span className="badge neutral">Legacy score</span>
-      <p>The score above is the persisted <strong>legacy-sufficiency-v1</strong> score. Pipeline verification is pending: the verification stage is not implemented, so no verification score or passed result is claimed.</p>
+    {!legacy && <div className="token-note">
+      <span className="badge neutral">Authoritative score</span>
+      <p>The score and gate above come from <strong>evidence-coverage-v2</strong>. Pipeline verification remains separate and is not implemented, so no verification score or passed result is claimed.</p>
     </div>}
     <EvidenceUploadPanel summary={summary} session={session} />
     <details className="token-limitations">
       <summary>How this score is computed</summary>
-      <ul>{reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>
-      <p>{summary.gate.uncertainty}</p>
-      <Metadata value={summary.gate.inputs} label="Deterministic gate inputs" />
+      <ul>{summary.gate.reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>
+      <p>{legacy ? summary.gate.uncertainty : summary.evidenceCoverage.uncertainty}</p>
+      <Metadata value={legacy ? summary.gate.inputs : {
+        reportDigest: summary.evidenceCoverage.reportDigest,
+        assessmentDigest: summary.evidenceCoverage.assessmentDigest,
+        gate: summary.gate,
+      }} label="Deterministic gate inputs" />
     </details>
   </section>;
 }

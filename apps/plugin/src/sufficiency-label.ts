@@ -10,9 +10,18 @@
 // A score is only rendered when the receipt actually produced one. A placeholder
 // percentage would be worse than none, because the point of the score is that it is
 // derived from the evidence rather than guessed.
-export function sufficiencyLabel(percent: unknown, detail: unknown, fallback: string): string {
-  if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100) return fallback;
+export function sufficiencyLabel(
+  percent: unknown,
+  detail: unknown,
+  fallback: string,
+  scoreKind: "evidence-coverage-v2" | "legacy-sufficiency-v1" = "evidence-coverage-v2",
+): string {
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return fallback;
+  const score = Math.round(percent * 100) / 100;
+  const label = scoreKind === "legacy-sufficiency-v1"
+    ? "Sufficiency"
+    : "Evidence Coverage score";
   return typeof detail === "string" && detail.length > 0
-    ? `Sufficiency ${percent}% · ${detail}`
-    : `Sufficiency ${percent}%`;
+    ? `${label} ${score}% · ${detail}`
+    : `${label} ${score}%`;
 }

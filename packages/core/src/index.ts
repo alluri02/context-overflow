@@ -22,3 +22,4 @@ export * from "./pipeline-contracts.js";
 export * from "./signals-noise.js";
 export * from "./signals-gap.js";
 export * from "./signals-conflict.js";
+export * from "./evidence-coverage-v2/index.js";

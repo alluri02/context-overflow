@@ -30,6 +30,7 @@ import type { ValidatedReview } from "./workflow.js";
 import { passThroughProtect } from "./stages/protect.js";
 import { passThroughVerify } from "./stages/verify.js";
 import { scoreWithLegacySufficiency } from "./legacy-score.js";
+import type { EvidenceCoverageV2Ports } from "./evidence-coverage-v2/index.js";
 
 export const BINARY_PIPELINE_POLICY = PipelinePolicyIdentitySchema.parse({
   classifierVersion: "binary-workflow-rules-v2",
@@ -95,6 +96,9 @@ export function createReviewPipelineDependencies(
         }
         const classification = classifyWorkflow({
           request: input.task,
+          ...(input.intake.intent.status === "explicit" && input.intake.intent.intent !== null
+            ? { explicitIntent: input.intake.intent.intent }
+            : {}),
           sources: input.intake.sources.map(({ artifact }) => ({
             id: artifact.id,
             name: artifact.name,
@@ -139,6 +143,7 @@ export interface ReviewPipelinePreparationOptions {
   readonly scope?: ExplicitSourceScope;
   readonly reductionOptions?: ReductionOptions;
   readonly anchorCaseHandle?: string;
+  readonly evidenceCoverage?: EvidenceCoverageV2Ports;
 }
 
 export interface ReviewPipelinePreparationInput {
@@ -166,6 +171,9 @@ export async function runReviewPipeline(
   };
   const binary = BinaryWorkflowClassificationSchema.parse(classifyWorkflow({
     request: input.intake.request,
+    ...(input.intake.intent.status === "explicit" && input.intake.intent.intent !== null
+      ? { explicitIntent: input.intake.intent.intent }
+      : {}),
     sources: input.intake.sources.map(({ artifact }) => ({
       id: artifact.id,
       name: artifact.name,
@@ -211,5 +219,11 @@ export async function prepareReviewPipeline(
 ): Promise<ValidatedReview> {
   const { assessment } = await runReviewPipeline(input);
   const { startPipelineReview } = await import("./workflow.js");
-  return startPipelineReview(input.store, assessment, input.signal, input.options.anchorCaseHandle);
+  return startPipelineReview(
+    input.store,
+    assessment,
+    input.signal,
+    input.options.anchorCaseHandle,
+    input.options.evidenceCoverage,
+  );
 }

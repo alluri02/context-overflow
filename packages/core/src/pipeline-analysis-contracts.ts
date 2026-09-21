@@ -93,6 +93,10 @@ export const OriginalDiagnosticFailureSchema = z.strictObject({
   assertions: z.array(z.strictObject({ expected: DescriptionSchema, actual: DescriptionSchema })).max(16),
   frames: z.array(DescriptionSchema).max(128),
   nestedCauses: z.array(z.strictObject({ type: DescriptionSchema, message: z.string() })).max(32),
+  causalSignals: z.array(z.strictObject({
+    kind: z.enum(["nested-cause", "compiler-diagnostic", "infrastructure-cause", "assertion-symptom"]),
+    evidenceIds: z.array(EvidenceIdSchema).min(1).max(16),
+  })).max(64).default([]),
 });
 export type OriginalDiagnosticFailure = z.infer<typeof OriginalDiagnosticFailureSchema>;
 

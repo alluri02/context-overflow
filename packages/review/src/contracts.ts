@@ -61,6 +61,13 @@ const PipelineIdentitySchema = z.strictObject({
     BinaryPipelineClassificationIdentitySchema,
   ]),
   policy: z.strictObject({ classifierVersion: IdentifierSchema, analysisVersion: IdentifierSchema, reductionPolicyVersion: IdentifierSchema }),
+  evidenceCoverage: z.strictObject({
+    handle: RetrievalHandleSchema,
+    digest: HashSchema,
+    schemaVersion: z.literal(2),
+    reportDigest: HashSchema,
+    deliveryDigest: HashSchema,
+  }).optional(),
 });
 
 export const PipelineReviewBindingSchema = z.strictObject({

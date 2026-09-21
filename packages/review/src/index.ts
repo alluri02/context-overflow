@@ -7,17 +7,18 @@ export type {
 } from "./contracts.js";
 export {
   startReview, restoreReview, reprepareReview, addEvidenceReview, revokeReview, consumeApprovedReview, loadReview,
+  assertStoredEvidenceCoveragePermits, evidenceCoverageGateFor,
   readStoredReview, publishPipelineReview, startPipelineReview, intakeWithEvidence,
 } from "./workflow.js";
 export type { PipelineMutationOptions, ValidatedReview } from "./workflow.js";
 export {
-  createReceiptSummary, createPipelineReceiptSummary, createFactsSummary, createPipelinePreparationSummary, projectPipelineSummary,
+  compareReceiptEvidenceCoverage, createReceiptSummary, createPipelineReceiptSummary, createFactsSummary, createPipelinePreparationSummary, projectPipelineSummary,
   projectPipelineCaseFile, pipelineDiagnostics, pipelineSourceMatches, pipelineRepetitionFacts, pipelineMissingFacts, pipelineReductionFacts,
   inspectReceipt, receiptPage, reviewText, retrieveReviewContent, formatReceipt,
 } from "./receipt.js";
 export { safeDisplay } from "./display.js";
 export type {
-  SourceSummary, ReceiptSummary, PipelineReceiptSummary, PipelineClassificationReceipt, PipelineFactsSummary, PipelineProjectionSummary, PipelineReceiptProjection,
+  SourceSummary, ReceiptSummary, LegacyReceiptSummary, PipelineReceiptSummaryV2, PipelineReceiptSummary, PipelineClassificationReceipt, PipelineFactsSummary, PipelineProjectionSummary, PipelineReceiptProjection,
   PipelineCaseFileProjection, FactsSummary, PipelinePreparationSummary, DiagnosticReceipt, CompletenessReceipt, RepetitionReceipt, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage,
 } from "./receipt.js";
 export {
@@ -53,3 +54,4 @@ export type {
   ReviewPipelinePreparationInput,
   ReviewPipelinePreparationOptions,
 } from "./pipeline-composition.js";
+export * from "./evidence-coverage-v2/index.js";

@@ -2,10 +2,13 @@ import type {
   LedgerRow, PageRequest, ReceiptPage, ReceiptSummary, ReviewBinding,
   ReviewRetrievalTarget, TextPage, TextRequest,
 } from "@context-overflow/review";
+import {
+  EvidenceCoverageDeltaSchema, EvidenceCoverageReceiptSchema,
+} from "@context-overflow/review/evidence-coverage-v2-receipt";
 import { PipelineFactsSummarySchema } from "@context-overflow/review/pipeline-facts-schema";
 import { EvidenceGateSchema } from "@context-overflow/core/gate";
-import { SufficiencyDeltaSchema } from "@context-overflow/core/sufficiency";
-import type { SufficiencyDelta } from "@context-overflow/core/sufficiency";
+import { EvidenceCoverageGateV2Schema } from "@context-overflow/core";
+import type { EvidenceCoverageDelta } from "@context-overflow/review";
 
 type JsonRecord = Record<string, unknown>;
 type JsonRoute = "/api/receipt" | "/api/page" | "/api/text" | "/api/retrieve"
@@ -118,13 +121,22 @@ function validPipelineIdentity(value: unknown): boolean {
       || classification.workflow === "ci-failure"
       || classification.workflow === "runtime-failure")
       && text(classification.classifierVersion);
+  const evidenceCoverage = value.evidenceCoverage;
+  const validEvidenceCoverage = evidenceCoverage === undefined
+    || (record(evidenceCoverage)
+      && handle(evidenceCoverage.handle)
+      && hash(evidenceCoverage.digest)
+      && evidenceCoverage.schemaVersion === 2
+      && hash(evidenceCoverage.reportDigest)
+      && hash(evidenceCoverage.deliveryDigest));
   return handle(assessment.handle) && hash(assessment.digest) && assessment.schemaVersion === 1
     && hash(projection.digest) && projection.schemaVersion === 1
     && ["automatic-conversation", "configured-handoff", "manual"].includes(String(projection.kind))
     && validClassification
     && text(policy.classifierVersion) && text(policy.analysisVersion) && text(policy.reductionPolicyVersion)
     && (value.task === null || hash(value.task))
-    && value.sources.every((source) => record(source) && identifier(source.sourceId) && hash(source.hash));
+    && value.sources.every((source) => record(source) && identifier(source.sourceId) && hash(source.hash))
+    && validEvidenceCoverage;
 }
 
 function validBinding(value: unknown): value is ReviewBinding {
@@ -208,6 +220,7 @@ function pipelineMatchesBinding(summary: unknown, binding: unknown): boolean {
   const identityPolicy = identity.policy as JsonRecord;
   const reductionPolicy = policy.reductionPolicy as JsonRecord;
   const boundClassification = identity.classification;
+  const boundEvidenceCoverage = identity.evidenceCoverage;
   if (!record(boundClassification) || !("label" in boundClassification)) return false;
   return assessment.handle === identityAssessment.handle
     && assessment.digest === identityAssessment.digest
@@ -219,22 +232,32 @@ function pipelineMatchesBinding(summary: unknown, binding: unknown): boolean {
     && classification.classifierVersion === boundClassification.classifierVersion
     && policy.classifierVersion === identityPolicy.classifierVersion
     && policy.analysisVersion === identityPolicy.analysisVersion
-    && reductionPolicy.version === identityPolicy.reductionPolicyVersion;
+    && reductionPolicy.version === identityPolicy.reductionPolicyVersion
+    && record(boundEvidenceCoverage)
+    && record(summary.evidenceCoverage)
+    && summary.evidenceCoverage.reportDigest === boundEvidenceCoverage.reportDigest
+    && record(summary.delivery)
+    && summary.delivery.digest === boundEvidenceCoverage.deliveryDigest;
 }
 
 function assertSummaryShape(value: unknown): asserts value is ReceiptSummary {
-  assert(record(value) && value.kind === "local-context-receipt" && value.schemaVersion === 1);
+  assert(record(value) && value.kind === "local-context-receipt"
+    && (value.schemaVersion === 1 || value.schemaVersion === 2));
   assert(validBinding(value.binding) && identifier(value.packageId) && text(value.summary));
-  const gateResult = EvidenceGateSchema.safeParse(value.gate);
-  assert(gateResult.success);
-  const gate = gateResult.data;
-  if (value.pipeline === undefined) {
+  if (value.schemaVersion === 1) {
+    assert(EvidenceGateSchema.safeParse(value.gate).success);
+    assert(value.pipeline === undefined && value.evidenceCoverage === undefined);
     assert(!record(value.binding) || !Object.prototype.hasOwnProperty.call(value.binding, "schemaVersion"));
   } else {
+    assert(EvidenceCoverageGateV2Schema.safeParse(value.gate).success);
+    assert(EvidenceCoverageReceiptSchema.safeParse(value.evidenceCoverage).success);
     assert(validPipelineSummary(value.pipeline) && pipelineMatchesBinding(value.pipeline, value.binding));
     const pipeline = value.pipeline as NonNullable<ReceiptSummary["pipeline"]>;
-    assert(pipeline.legacySufficiency.report.percent === gate.sufficiency.percent
-      && pipeline.legacySufficiency.report.verdict === gate.sufficiency.verdict);
+    const evidenceCoverage = EvidenceCoverageReceiptSchema.parse(value.evidenceCoverage);
+    const gate = EvidenceCoverageGateV2Schema.parse(value.gate);
+    assert(pipeline.evidenceCoverage.reportDigest === evidenceCoverage.reportDigest
+      && pipeline.gate.reportDigest === evidenceCoverage.reportDigest
+      && gate.reportDigest === evidenceCoverage.reportDigest);
   }
   assert(["pending", "approved", "rejected"].includes(String(value.status)));
   assert(record(value.readiness));
@@ -272,17 +295,30 @@ export function parseSummary(value: unknown): ReceiptSummary {
     && summary.sources.reduce((sum, source) => sum + source.utf16Units, 0) === summary.original.utf16Units);
   // The browser never receives source text, so it cannot rederive coverage. It independently
   // checks that the served gate is internally consistent with the receipt it is displayed beside.
-  const gate = EvidenceGateSchema.parse(summary.gate);
-  assert(gate.statement === gate.sufficiency.statement
-    && gate.inputs.readiness === summary.readiness.status
-    && gate.inputs.sourceCount === summary.sources.length
-    && gate.inputs.evidenceCount === summary.counts.evidence
-    && gate.inputs.estimatedContextTokens === summary.tokenChange.after.count
-    && gate.inputs.unknownSources === summary.sources.filter((source) => source.type === "unknown").length
-    && gate.inputs.codeOrDiffSources === summary.sources.filter((source) => source.type === "source" || source.type === "diff").length
-    && (gate.decision === "gather-more-evidence"
-      || (gate.inputs.integrity === "validated" && gate.inputs.readiness === "ready"
-        && gate.inputs.unknownSources === 0 && gate.sufficiency.verdict === "sufficient")));
+  if (summary.schemaVersion === 1) {
+    const gate = EvidenceGateSchema.parse(summary.gate);
+    assert(gate.statement === gate.sufficiency.statement
+      && gate.inputs.readiness === summary.readiness.status
+      && gate.inputs.sourceCount === summary.sources.length
+      && gate.inputs.evidenceCount === summary.counts.evidence
+      && gate.inputs.estimatedContextTokens === summary.tokenChange.after.count
+      && gate.inputs.unknownSources === summary.sources.filter((source) => source.type === "unknown").length
+      && gate.inputs.codeOrDiffSources === summary.sources.filter((source) => source.type === "source" || source.type === "diff").length
+      && (gate.decision === "gather-more-evidence"
+        || (gate.inputs.integrity === "validated" && gate.inputs.readiness === "ready"
+          && gate.inputs.unknownSources === 0 && gate.sufficiency.verdict === "sufficient")));
+  } else {
+    const gate = EvidenceCoverageGateV2Schema.parse(summary.gate);
+    const coverage = EvidenceCoverageReceiptSchema.parse(summary.evidenceCoverage);
+    assert(gate.requestedAction === "read"
+      && gate.reportDigest === coverage.reportDigest
+      && coverage.identity.caseHandle === summary.binding.caseHandle
+      && coverage.identity.packageId === summary.packageId
+      && coverage.identity.packageDigest === summary.binding.packageDigest
+      && coverage.identity.payloadDigest === summary.binding.payloadDigest
+      && coverage.identity.preparationRevision === summary.binding.casePreparation.revision
+      && coverage.identity.preparationDigest === summary.binding.casePreparation.digest);
+  }
   return summary;
 }
 
@@ -493,14 +529,17 @@ export async function retrieve(binding: ReviewBinding, target: ReviewRetrievalTa
 
 export interface EvidenceAddition {
   receipt: ReceiptSummary;
-  delta: SufficiencyDelta;
+  delta: EvidenceCoverageDelta;
 }
 
 export function parseEvidenceAddition(value: unknown): EvidenceAddition {
   assert(record(value));
   const receipt = parseSummary(value.receipt);
-  const delta = SufficiencyDeltaSchema.parse(value.delta);
-  assert(delta.after === receipt.gate.sufficiency.percent);
+  const delta = EvidenceCoverageDeltaSchema.parse(value.delta);
+  const score = receipt.schemaVersion === 1
+    ? receipt.gate.sufficiency.percent
+    : receipt.evidenceCoverage.coverage;
+  assert(delta.after === score);
   return { receipt, delta };
 }
 

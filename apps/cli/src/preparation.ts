@@ -3,7 +3,14 @@ import { DEFAULT_REDUCTION_OPTIONS, ReductionOptionsSchema, deriveModelFitFacts,
 import { retrieveContent } from "@context-overflow/reducer";
 import type { RetrievalTarget } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
-import { createPipelinePreparationSummary, pipelineReductionFacts, putPipelineAssessment, runReviewPipeline } from "@context-overflow/review";
+import {
+  createEvidenceCoverageRecord,
+  createPipelinePreparationSummary,
+  evidenceCoverageStatement,
+  pipelineReductionFacts,
+  putPipelineAssessment,
+  runReviewPipeline,
+} from "@context-overflow/review";
 import type { ContextPipelineProjectionContext } from "@context-overflow/review";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError } from "./input.js";
@@ -55,8 +62,14 @@ export async function prepare(args: string[]): Promise<void> {
     },
   });
   const assessmentHandle = await putPipelineAssessment(store, assessment);
+  const evidenceCoverage = await createEvidenceCoverageRecord({ store, assessment, preparation });
   const result = preparation;
-  const summary = createPipelinePreparationSummary(assessment, preparation, assessmentHandle);
+  const summary = createPipelinePreparationSummary(
+    assessment,
+    preparation,
+    evidenceCoverage,
+    assessmentHandle,
+  );
   const reduction = pipelineReductionFacts(
     assessment,
     result.root.intake.sources.reduce((bytes, { artifact }) => bytes + artifact.byteLength, 0),
@@ -65,7 +78,8 @@ export async function prepare(args: string[]): Promise<void> {
   if (values.json === true) {
     process.stdout.write(`${JSON.stringify({
       kind: "local-preparation-diagnostic",
-      sufficiency: summary.gate.sufficiency,
+      evidenceCoverage: summary.evidenceCoverage,
+      gate: summary.gate,
       signals: summary.signals,
       diagnostics: summary.diagnostics,
       completeness: summary.completeness,
@@ -79,7 +93,7 @@ export async function prepare(args: string[]): Promise<void> {
       ...result,
     }, null, 2)}\n`);
   } else {
-    process.stdout.write(`Evidence sufficiency: ${summary.gate.sufficiency.percent}% (${summary.gate.sufficiency.verdict}); signals ${summary.signals.signals.map((item) => `${item.id}=${item.status}`).join(", ")}.\n`);
+    process.stdout.write(`${evidenceCoverageStatement(summary.evidenceCoverage)} Signals ${summary.signals.signals.map((item) => `${item.id}=${item.status}`).join(", ")}.\n`);
     process.stdout.write(result.document.context.preparedText);
   }
 }

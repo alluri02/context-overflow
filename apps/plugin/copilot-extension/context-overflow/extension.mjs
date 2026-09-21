@@ -13,6 +13,7 @@ const openReviews = new Map();
 let session;
 let manualGateActive = false;
 let automaticWorkflowPromise;
+let automaticSourceRoot;
 let automaticTelemetryClosePromise;
 let automaticGateActive = false;
 const automaticCanvasId = "context-overflow-paste-review";
@@ -20,7 +21,13 @@ let automaticInstanceSequence = 0;
 let activeAutomaticInstanceId;
 const pastedTextHint = /pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt/i;
 
-async function automaticWorkflow() {
+async function automaticWorkflow(sourceRoot = automaticSourceRoot) {
+    if (sourceRoot) {
+        if (automaticSourceRoot && automaticSourceRoot !== sourceRoot) {
+            throw new Error("The automatic paste workspace changed during the session.");
+        }
+        automaticSourceRoot = sourceRoot;
+    }
     if (!automaticWorkflowPromise) {
         automaticWorkflowPromise = (async () => {
             const activeSession = session;
@@ -40,6 +47,7 @@ async function automaticWorkflow() {
                 void session.log("Context Overflow telemetry: [invalid-telemetry-config]", { level: "error" });
             }
             return extensionRuntime.createAutomaticPasteWorkflow(base, {
+                sourceRoot: automaticSourceRoot,
                 ...(telemetry ? {
                     telemetry: {
                         auditRoot: telemetry.auditRoot,
@@ -57,7 +65,9 @@ async function automaticWorkflow() {
             throw error;
         });
     }
-    return automaticWorkflowPromise;
+    const workflow = await automaticWorkflowPromise;
+    if (sourceRoot) workflow.setSourceRoot(sourceRoot);
+    return workflow;
 }
 
 function closeAutomaticTelemetry() {
@@ -116,7 +126,12 @@ const reviewCanvas = createCanvas({
         if (current) await closeReview(ctx.instanceId);
         try {
             const opened = await (await runtime()).openCanvasReview(anchor, session);
-            const status = sufficiencyStatus(opened.sufficiency?.percent, opened.sufficiency?.verdict, "Current receipt");
+            const status = sufficiencyStatus(
+                opened.sufficiency?.percent,
+                opened.sufficiency?.verdict,
+                "Current receipt",
+                opened.sufficiency?.scoreKind,
+            );
             openReviews.set(ctx.instanceId, { ...opened, anchor, status });
             manualGateActive = true;
             return { title: "Context Overflow review", status, url: opened.url };
@@ -142,7 +157,12 @@ const reviewCanvas = createCanvas({
 async function pasteReviewStatus(workflow) {
     try {
         const state = await workflow.current();
-        return sufficiencyStatus(state?.summary?.percent, "awaiting your decision", "Awaiting your decision");
+        return sufficiencyStatus(
+            state?.summary?.percent,
+            "awaiting your decision",
+            "Awaiting your decision",
+            state?.schemaVersion === 1 ? "legacy-sufficiency-v1" : "evidence-coverage-v2",
+        );
     } catch {
         return "Awaiting your decision";
     }
@@ -245,7 +265,7 @@ void joinSession({
                 const expanded = extensionRuntime.hasCopilotPastedTextReference(input.prompt)
                     ? await extensionRuntime.expandCopilotPastedTextPrompt(input.prompt, session.sessionId)
                     : null;
-                const result = await (await automaticWorkflow()).handlePrompt(
+                const result = await (await automaticWorkflow(input.workingDirectory)).handlePrompt(
                     expanded?.prompt ?? input.prompt,
                     expanded ?? undefined,
                 );

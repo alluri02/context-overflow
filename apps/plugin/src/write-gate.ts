@@ -149,7 +149,7 @@ export function classifyDurableToolCall(toolName: string, toolArgs: unknown): Du
 export type WriteGateStatus =
   | {
     status: "ready";
-    verdict: "sufficient" | "partial" | "insufficient";
+    verdict: "sufficient" | "partial" | "insufficient" | "invalid";
     decision: "proceed" | "gather-more-evidence";
     percent: number;
     reviewStatus: "pending" | "approved" | "rejected";
@@ -170,11 +170,24 @@ export async function readWriteGate(configPath = process.env.CONTEXT_OVERFLOW_CO
       return { status: "unavailable", code: "missing-review" };
     }
     const receipt = await inspectReceipt(store, stored.state.anchorCaseHandle);
+    const score = receipt.schemaVersion === 1
+      ? {
+          verdict: receipt.gate.sufficiency.verdict,
+          percent: receipt.gate.sufficiency.percent,
+        }
+      : {
+          verdict: receipt.evidenceCoverage.verdict,
+          percent: receipt.evidenceCoverage.coverage ?? 0,
+        };
     return {
       status: "ready",
-      verdict: receipt.gate.sufficiency.verdict,
-      decision: receipt.gate.decision,
-      percent: receipt.gate.sufficiency.percent,
+      verdict: score.verdict,
+      decision: receipt.schemaVersion === 1
+        ? receipt.gate.decision
+        : score.verdict === "sufficient" || score.verdict === "partial"
+          ? "proceed"
+          : "gather-more-evidence",
+      percent: score.percent,
       reviewStatus: receipt.status,
       readiness: receipt.readiness.status,
     };
@@ -196,7 +209,7 @@ export function enforceWriteGate(status: WriteGateStatus): WriteGateEnforcement 
       message: `Context Overflow could not validate the active evidence gate (${status.code}). Prepare and inspect a current receipt before a durable write.`,
     };
   }
-  if (status.verdict === "insufficient") {
+  if (status.verdict === "insufficient" || status.verdict === "invalid") {
     return {
       decision: "deny",
       message: `Context Overflow blocked this durable write: evidence sufficiency is ${status.percent}% and the causal evidence is insufficient. Add the named evidence and prepare again.`,

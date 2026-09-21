@@ -53,12 +53,14 @@ test("write gate blocks unavailable and insufficient evidence, cautions on parti
   assert.equal(isMissingReviewGate({ status: "unavailable", code: "invalid-config" }), false);
   assert.equal(enforceWriteGate(unavailable).decision, "deny");
   const receipt = await fixture.prepare();
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   const current = await readWriteGate(fixture.configPath);
   assert.equal(current.status, "ready");
   assert.equal(isMissingReviewGate(current), false);
-  assert.equal(current.status === "ready" && current.percent, receipt.gate.sufficiency.percent);
-  assert.equal(enforceWriteGate(current).decision, receipt.gate.sufficiency.verdict === "insufficient" ? "deny"
-    : receipt.gate.sufficiency.verdict === "partial" ? "caution" : "allow");
+  assert.equal(current.status === "ready" && current.percent, receipt.evidenceCoverage.coverage);
+  assert.equal(enforceWriteGate(current).decision, receipt.evidenceCoverage.verdict === "insufficient" ? "deny"
+    : receipt.evidenceCoverage.verdict === "partial" ? "caution" : "allow");
   assert.equal(enforceWriteGate({
     status: "ready",
     verdict: "partial",

@@ -36,11 +36,15 @@ test("official MCP initialize/list/call validates runtime contracts and bounds w
   });
   assert.equal(prepared.isError, undefined);
   const receipt = ReceiptSchema.parse(prepared.structuredContent);
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   assert.ok(!JSON.stringify(prepared).includes("PRIVATE_SOURCE_SENTINEL"));
   const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
   const freshness = FreshnessSchema.parse((await client.callTool({ name: "context_freshness", arguments: bound })).structuredContent);
   assert.equal(freshness.status, "match");
-  assert.equal(freshness.receipt.gate.sufficiency.percent, receipt.gate.sufficiency.percent);
+  assert.equal(freshness.receipt.schemaVersion, 2);
+  if (freshness.receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
+  assert.equal(freshness.receipt.evidenceCoverage.coverage, receipt.evidenceCoverage.coverage);
   for (const request of [
     { name: "context_approve", arguments: { approved: true } },
     { name: "context_prepare", arguments: { sourceIds: ["PRIVATE_RAW_BAD_ID"], paths: ["PRIVATE_RAW_PATH"] } },

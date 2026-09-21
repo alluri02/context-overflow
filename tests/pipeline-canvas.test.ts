@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import test from "node:test";
 import vm from "node:vm";
+import { createAutomaticPasteWorkflow } from "../apps/plugin/dist/paste-workflow.js";
+import { temporaryDirectory } from "./cli-helpers.ts";
 
-test("pipeline canvas validates versioned binary metadata, envelope binding and separate legacy conflicts", async (context) => {
+test("pipeline canvas validates fractional v2 score metadata and retains legacy compatibility", async (context) => {
   const module = await import(new URL("../apps/plugin/copilot-extension/context-overflow/paste-canvas.mjs", import.meta.url).href) as {
     validateAutomaticPasteState(value: unknown): unknown;
   };
   const digest = `sha256:${"a".repeat(64)}`;
   const assessmentHandle = `blob:sha256:${"b".repeat(64)}`;
   const generation = "11111111-1111-4111-8111-111111111111";
+  const reportDigest = `sha256:${"d".repeat(64)}`;
+  const deliveryDigest = `sha256:${"e".repeat(64)}`;
   const binding = {
     schemaVersion: 2,
     anchorCaseHandle: assessmentHandle,
@@ -33,6 +38,13 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
         classifierVersion: "binary-workflow-rules-v2",
         analysisVersion: "analysis-v1",
         reductionPolicyVersion: "v1",
+      },
+      evidenceCoverage: {
+        handle: `blob:sha256:${"f".repeat(64)}`,
+        digest: `sha256:${"1".repeat(64)}`,
+        schemaVersion: 2,
+        reportDigest,
+        deliveryDigest,
       },
     },
   };
@@ -62,7 +74,31 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
       analysisVersion: "analysis-v1",
       reductionPolicyVersion: "v1",
     },
-    legacySufficiency: { source: "legacy-sufficiency-v1" as const, method: "evidence-sufficiency-v1" as const, percent: 64, verdict: "partial" as const },
+    evidenceCoverage: {
+      method: "evidence-coverage-v2" as const,
+      schemaVersion: 2,
+      status: "available" as const,
+      workflow: "ci-failure" as const,
+      coverage: 64.5,
+      verdict: "partial" as const,
+      action: "caution" as const,
+      reportDigest,
+    },
+    gate: {
+      method: "evidence-coverage-gate-v2" as const,
+      workflow: "ci-failure" as const,
+      requestedAction: "read" as const,
+      decision: "proceed" as const,
+      enforcement: "advisory" as const,
+      exitCode: 0 as const,
+      reportDigest,
+      reasons: ["One parameter is incomplete."],
+    },
+    delivery: {
+      digest: deliveryDigest,
+      status: "sendable" as const,
+      textHash: digest,
+    },
     verification: {
       source: "verification-placeholder-v1" as const,
       implementation: "passthrough-v1" as const,
@@ -97,7 +133,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
     summary: {
       lineCount: 40,
       sourceCount: 1,
-      percent: 64,
+      percent: 64.5,
       verdict: "partial" as const,
       decision: "gather-more-evidence" as const,
       readiness: "ready" as const,
@@ -145,6 +181,52 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
   };
 
   assert.strictEqual(module.validateAutomaticPasteState(state), state);
+  const legacyPipeline = {
+    ...pipeline,
+    evidenceCoverage: undefined,
+    gate: undefined,
+    delivery: undefined,
+    legacySufficiency: {
+      source: "legacy-sufficiency-v1" as const,
+      method: "evidence-sufficiency-v1" as const,
+      percent: 64,
+      verdict: "partial" as const,
+    },
+  };
+  const legacyState = {
+    ...state,
+    binding: {
+      ...binding,
+      pipeline: { ...binding.pipeline, evidenceCoverage: undefined },
+    },
+    summary: { ...state.summary, percent: 64, pipeline: legacyPipeline },
+  };
+  assert.strictEqual(module.validateAutomaticPasteState(legacyState), legacyState);
+  const legacyAutomaticState = {
+    ...state,
+    schemaVersion: 1,
+    binding: {
+      anchorCaseHandle: binding.anchorCaseHandle,
+      caseHandle: binding.caseHandle,
+      generation: binding.generation,
+      revision: binding.revision,
+      packageDigest: binding.packageDigest,
+      payloadDigest: binding.payloadDigest,
+      anchorPreparation: binding.anchorPreparation,
+      casePreparation: binding.casePreparation,
+    },
+    summary: {
+      ...state.summary,
+      percent: 64,
+      verdict: "partial" as const,
+      pipeline: undefined,
+    },
+    pipeline: undefined,
+  };
+  assert.strictEqual(
+    module.validateAutomaticPasteState(legacyAutomaticState),
+    legacyAutomaticState,
+  );
   assert.throws(() => module.validateAutomaticPasteState({ ...state, schemaVersion: 3 }), /unsupported summary payload version/);
   assert.throws(() => module.validateAutomaticPasteState({
     ...state,
@@ -162,7 +244,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
   }), /binary classifier metadata|review binding is incomplete/);
   assert.throws(() => module.validateAutomaticPasteState({
     ...state,
-    pipeline: { ...state.pipeline, projectionDigest: `sha256:${"d".repeat(64)}` },
+    pipeline: { ...state.pipeline, projectionDigest: `sha256:${"2".repeat(64)}` },
   }), /not bound to the binary classification envelope/);
   assert.equal(state.summary.signals.length, 7);
   assert.equal(state.summary.pipeline.cq.findings.at(-1)?.detectorId, "legacy-conflict");
@@ -176,6 +258,7 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
     workflow: { async current() { return state; } },
     async onContinue() {},
   });
+
   context.after(() => opened.close());
   const page = await fetch(new URL(opened.url).origin);
   const html = await page.text();
@@ -269,4 +352,24 @@ test("pipeline canvas validates versioned binary metadata, envelope binding and 
     },
   })});`, sandbox);
   assert.equal(prompt.value, "Evidence");
+});
+
+test("canvas validator accepts a real production v2 state with a fractional score", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const workflow = createAutomaticPasteWorkflow(join(directory, "fractional-canvas"));
+  const content = [
+    "Tests 5 failed",
+    "Error: only parsed failure",
+    ...Array.from({ length: 45 }, (_, index) => `INFO line ${index}`),
+  ].join("\n");
+  const result = await workflow.handlePrompt(`Diagnose all failures\n\n${content}`);
+  assert.equal(result.kind, "review");
+  if (result.kind !== "review") throw new Error("Expected a production automatic review.");
+  assert.equal(Number.isInteger(result.summary.percent), false);
+  const state = await workflow.current();
+  assert.ok(state?.schemaVersion === 2);
+  const module = await import(
+    new URL("../apps/plugin/copilot-extension/context-overflow/paste-canvas.mjs", import.meta.url).href
+  ) as { validateAutomaticPasteState(value: unknown): unknown };
+  assert.strictEqual(module.validateAutomaticPasteState(state), state);
 });

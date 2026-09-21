@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  PageRequest, ReceiptSummary, ReviewBinding, ReviewRetrievalTarget, ReviewSection, TextRequest,
+  EvidenceCoverageDelta, PageRequest, ReceiptSummary, ReviewBinding, ReviewRetrievalTarget, ReviewSection, TextRequest,
 } from "@context-overflow/review";
-import type { SufficiencyDelta } from "@context-overflow/core/sufficiency";
 import {
   asReceiptError, assertDecisionTransition, bindingKey, bootstrap, invalidResponse, parsePage, parseSummary,
   parseEvidenceAddition, parseText, postJson, ReceiptError, retrieve, uploadEvidence,
@@ -37,7 +36,7 @@ export function useReceipt() {
   const [acknowledgment, setAcknowledgment] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [initialSection, setInitialSection] = useState<ReviewSection>("evidence");
-  const [evidenceDelta, setEvidenceDelta] = useState<SufficiencyDelta | null>(null);
+  const [evidenceDelta, setEvidenceDelta] = useState<EvidenceCoverageDelta | null>(null);
   const [evidenceUploadEnabled, setEvidenceUploadEnabled] = useState(false);
   const alive = useRef(true);
   const live = useRef<LiveState>({
@@ -279,7 +278,9 @@ export function useReceipt() {
         || bindingKey(next.binding) === bindingKey(binding)
         || next.status !== "pending"
         || next.counts.sources !== previous.counts.sources + 1
-        || result.delta.before !== previous.gate.sufficiency.percent) {
+        || result.delta.before !== (previous.schemaVersion === 1
+          ? previous.gate.sufficiency.percent
+          : previous.evidenceCoverage.coverage)) {
         throw invalidResponse();
       }
       state.summary = next;

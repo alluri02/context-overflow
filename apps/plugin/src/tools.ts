@@ -6,11 +6,11 @@ import { ingest, readSource } from "@context-overflow/intake";
 import { prepareScopedContext } from "@context-overflow/reducer";
 import { startPreview } from "@context-overflow/preview";
 import {
-  addEvidenceReview, createFactsSummary, createReceiptSummary, inspectReceipt, loadReview, receiptPage, reprepareReview,
+  addEvidenceReview, createFactsSummary, createReceiptSummary, inspectReceipt, intakeWithEvidence, loadReview, receiptPage, reprepareReview,
   restoreReview, revokeReview, reviewText, safeDisplay,
 } from "@context-overflow/review";
 import type { ContextPipelineProjectionContext } from "@context-overflow/review";
-import { preparePipelineReview } from "./pipeline-composition.js";
+import { createPluginEvidenceCoveragePorts, preparePipelineReview } from "./pipeline-composition.js";
 import {
   AnchorSchema, BoundSchema, EmptySchema, FreshnessSchema, HandoffResultSchema, HandoffSchema, InspectSchema, OpenReviewSchema,
   FactsSchema, PageSchema, PLUGIN_LIMITS, PrepareSchema, ReceiptSchema, RestoreSchema, RetrieveSchema, ScopedPrepareSchema,
@@ -159,6 +159,10 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
       && JSON.stringify(review.pipeline.body.originalAnalysis.authorizedSourceComparisons ?? []) !== JSON.stringify(comparisons)) {
       review = await reprepareReview(store, anchor, binding, {
         authorizedSourceComparisons: comparisons,
+        evidenceCoverage: createPluginEvidenceCoveragePorts(
+          review.preparation.root.intake,
+          { sourceScope: config.sources },
+        ),
         signal,
       });
     }
@@ -211,6 +215,9 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             reductionOptions: input.options,
             projectionFactory: configuredProjectionFactory,
             authorizedSourceComparisons: equalSourceComparisons(intake),
+            evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
+              sourceScope: config.sources,
+            }),
           },
           signal,
         })));
@@ -261,6 +268,9 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
             anchorCaseHandle: anchor,
             projectionFactory: configuredProjectionFactory,
             authorizedSourceComparisons: equalSourceComparisons(intake),
+            evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
+              sourceScope: config.sources,
+            }),
           },
           signal,
         })));
@@ -277,7 +287,15 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
           store,
           caseHandle: anchor,
           onError,
-          addEvidence: (binding, evidence) => addEvidenceReview(store, anchor, binding, evidence),
+          addEvidence: async (binding, evidence) => {
+            const current = await loadReview(store, anchor, binding);
+            const intake = intakeWithEvidence(current.preparation, evidence);
+            return addEvidenceReview(store, anchor, binding, evidence, {
+              evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
+                sourceScope: config.sources,
+              }),
+            });
+          },
         });
         preview = opened;
         if (signal.aborted) {
@@ -286,10 +304,26 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
           signal.throwIfAborted();
         }
         const receipt = projectReceipt(await inspectReceipt(store, anchor));
+        const score = receipt.schemaVersion === 1
+          ? {
+              percent: receipt.gate.sufficiency.percent,
+              verdict: receipt.gate.sufficiency.verdict,
+            }
+          : {
+              percent: receipt.evidenceCoverage.coverage ?? 0,
+              verdict: receipt.evidenceCoverage.verdict === "invalid"
+                ? "insufficient" as const
+                : receipt.evidenceCoverage.verdict,
+            };
         return {
           url: opened.url,
           receipt,
-          label: sufficiencyLabel(receipt.gate.sufficiency.percent, receipt.gate.sufficiency.verdict, "Open local review"),
+          label: sufficiencyLabel(
+            score.percent,
+            score.verdict,
+            "Open local review",
+            receipt.schemaVersion === 1 ? "legacy-sufficiency-v1" : "evidence-coverage-v2",
+          ),
         };
       }),
     defineTool("context_receipt",
@@ -324,12 +358,34 @@ export function createToolRuntime(config: RuntimeConfig, options: ToolRuntimeOpt
       }),
     defineTool("context_restore",
       "Explicitly restore one exact omission in the current binding, validate a new case and invalidate approval. Requires fresh human review; never approves or invokes a model.",
-      RestoreSchema, ReceiptSchema, false, async ({ anchor, binding, transformationId }, signal) =>
-        projectReceipt(createReceiptSummary(await restoreReview(await scopedStore(signal), anchor, binding, transformationId)))),
+      RestoreSchema, ReceiptSchema, false, async ({ anchor, binding, transformationId }, signal) => {
+        const store = await scopedStore(signal);
+        const current = await loadReview(store, anchor, binding);
+        return projectReceipt(createReceiptSummary(await restoreReview(
+          store,
+          anchor,
+          binding,
+          transformationId,
+          {
+            evidenceCoverage: createPluginEvidenceCoveragePorts(
+              current.preparation.root.intake,
+              { sourceScope: config.sources },
+            ),
+          },
+        )));
+      }),
     defineTool("context_reprepare",
       "Explicitly reprepare this exact review retaining restoration choices. Invalidates approval even if payload bytes are unchanged; requires a fresh human decision.",
-      BoundSchema, ReceiptSchema, false, async ({ anchor, binding }, signal) =>
-        projectReceipt(createReceiptSummary(await reprepareReview(await scopedStore(signal), anchor, binding)))),
+      BoundSchema, ReceiptSchema, false, async ({ anchor, binding }, signal) => {
+        const store = await scopedStore(signal);
+        const current = await loadReview(store, anchor, binding);
+        return projectReceipt(createReceiptSummary(await reprepareReview(store, anchor, binding, {
+          evidenceCoverage: createPluginEvidenceCoveragePorts(
+            current.preparation.root.intake,
+            { sourceScope: config.sources },
+          ),
+        })));
+      }),
     defineTool("context_revoke",
       "Explicitly invalidate this exact review without handing off. Cannot retract bytes already sent by an earlier authorized call.",
       BoundSchema, RevokedSchema, false, async ({ anchor, binding }, signal) => {

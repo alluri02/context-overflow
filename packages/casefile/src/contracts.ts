@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   ContextWarningSchema, DescriptionSchema, EvidenceIdSchema, EvidenceSpanSchema, HashSchema,
   IdentifierSchema, IntentSchema, ReadinessSchema, RetrievalHandleSchema, SourceRangeSchema,
-  SufficiencyReportSchema, EvidenceGateSchema, TextSchema, TokenChangeSchema, hashText,
+  SufficiencyReportSchema, EvidenceCoverageV2ReportSchema, EvidenceGateSchema, TextSchema, TokenChangeSchema, hashText,
 } from "@context-overflow/core";
 import { PipelineCaseFileProjectionSchema, ReviewBindingSchema } from "@context-overflow/review";
 
@@ -126,6 +126,7 @@ export const PipelineCaseFileBodySchema = z.strictObject({
   portable: z.strictObject({
     omissions: CaseFileOmissionPortabilitySchema,
   }),
+  evidenceCoverageV2: EvidenceCoverageV2ReportSchema.optional(),
   pipeline: PipelineCaseFileProjectionSchema,
 }).superRefine((body, context) => {
   const actual = omissionPortability({ schemaVersion: 1, omissions: body.omissions });

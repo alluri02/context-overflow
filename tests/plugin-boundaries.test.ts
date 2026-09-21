@@ -20,6 +20,13 @@ import { pluginFixture, syntheticSource } from "./plugin-helpers.ts";
 
 const signal = () => new AbortController().signal;
 
+function primaryFailurePointStatus(receipt: ReturnType<typeof ReceiptSchema.parse>): string | undefined {
+  return receipt.schemaVersion === 2
+    ? receipt.evidenceCoverage.parameters.find(({ id }) =>
+        id === "primary_failure_point_resolution")?.status
+    : undefined;
+}
+
 test("machine preparation only accepts configured source IDs; default receipts never include source/request/payload or paths", async (context) => {
   const fixture = await pluginFixture(context);
   const list = fixture.runtime.list();
@@ -40,6 +47,8 @@ test("machine preparation only accepts configured source IDs; default receipts n
     await assert.rejects(() => fixture.runtime.call("context_prepare", input, signal()));
   }
   const receipt = await fixture.prepare();
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   const encoded = JSON.stringify(receipt);
   assert.equal(receipt.status, "pending");
   assert.equal(receipt.readiness, "ready");
@@ -62,19 +71,28 @@ test("machine preparation only accepts configured source IDs; default receipts n
 test("configured-source freshness uses exact hashes and always returns the sufficiency-scored receipt", async (context) => {
   const fixture = await pluginFixture(context);
   const receipt = await fixture.prepare();
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
   const current = FreshnessSchema.parse(await fixture.runtime.call("context_freshness", bound, signal()));
   assert.equal(current.kind, "context-overflow-freshness");
   assert.equal(current.status, "match");
   assert.deepEqual(current.comparison.captured, current.comparison.current);
   assert.deepEqual(current.comparison.differences, []);
-  assert.equal((current.receipt as typeof receipt).gate.sufficiency.percent, receipt.gate.sufficiency.percent);
+  const currentReceipt = current.receipt as typeof receipt;
+  assert.equal(currentReceipt.schemaVersion, 2);
+  if (currentReceipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
+  assert.equal(currentReceipt.evidenceCoverage.coverage, receipt.evidenceCoverage.coverage);
   assert.deepEqual(current.sources, [{ id: "selected", status: "match", capturedHash: receipt.sources[0]?.hash, currentHash: receipt.sources[0]?.hash }]);
 
   await writeFile(join(fixture.workspace, "synthetic.log"), `${syntheticSource}ERROR changed after capture\n`);
   const stale = FreshnessSchema.parse(await fixture.runtime.call("context_freshness", bound, signal()));
   assert.equal(stale.status, "mismatch");
-  assert.equal((stale.receipt as typeof receipt).gate.sufficiency.percent, receipt.gate.sufficiency.percent);
+  const staleReceipt = stale.receipt as typeof receipt;
+  assert.equal(staleReceipt.schemaVersion, 2);
+  if (staleReceipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
+  assert.ok((staleReceipt.evidenceCoverage.coverage ?? 0)
+    < (receipt.evidenceCoverage.coverage ?? 0));
   assert.equal((stale.sources as { status: string }[])[0]?.status, "mismatch");
   assert.equal(stale.comparison.differences[0]?.field, "source-content-hash");
   const encoded = JSON.stringify(stale);
@@ -90,13 +108,72 @@ test("scoped preparation uses configured ranges and returns the canonical suffic
     ranges: [{ sourceId: "selected", start: 0, end: selectedEnd, role: "selected" }],
     options: { neighborLines: 0 },
   }, signal()));
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   assert.equal(receipt.status, "pending");
-  assert.equal(typeof receipt.gate.sufficiency.percent, "number");
+  assert.equal(typeof receipt.evidenceCoverage.coverage, "number");
   const store = await FileSystemStore.open(fixture.config.value.store, { create: false });
   const loaded = await loadPreparedContext(store, receipt.binding.anchorCaseHandle);
   assert.equal(loaded.root.schemaVersion, 3);
   assert.ok(loaded.document.context.transformations.some((record) => record.operation === "scope-omission"));
   assert.ok(!JSON.stringify(receipt).includes(fixture.workspace));
+});
+
+test("configured prepare flows resolve bug-fix sources only inside the authorized workspace", async (context) => {
+  const fixture = await pluginFixture(context);
+  await mkdir(join(fixture.workspace, "src"));
+  await writeFile(join(fixture.workspace, "src", "app.ts"), "export const value = 1;\n");
+  const diagnostic = "src/app.ts(12,3): error TS2322: Type 'string' is not assignable to type 'number'.\n";
+  await writeFile(join(fixture.workspace, "synthetic.log"), diagnostic);
+
+  const prepared = ReceiptSchema.parse(await fixture.runtime.call("context_prepare", {
+    sourceIds: ["selected"],
+    request: "Fix this build failure.",
+    intent: "implement",
+    options: { neighborLines: 0 },
+  }, signal()));
+  assert.equal(primaryFailurePointStatus(prepared), "satisfied");
+
+  const scoped = ReceiptSchema.parse(await fixture.runtime.call("context_prepare_scoped", {
+    sourceIds: ["selected"],
+    request: "Fix this build failure.",
+    intent: "implement",
+    ranges: [{ sourceId: "selected", start: 0, end: diagnostic.length, role: "selected" }],
+    options: { neighborLines: 0 },
+  }, signal()));
+  assert.equal(primaryFailurePointStatus(scoped), "satisfied");
+});
+
+test("configured source resolution refuses ambiguous and missing bug-fix targets", async (context) => {
+  const ambiguous = await pluginFixture(context);
+  await mkdir(join(ambiguous.workspace, "first"));
+  await mkdir(join(ambiguous.workspace, "second"));
+  await writeFile(join(ambiguous.workspace, "first", "app.ts"), "export const first = 1;\n");
+  await writeFile(join(ambiguous.workspace, "second", "app.ts"), "export const second = 2;\n");
+  await writeFile(
+    join(ambiguous.workspace, "synthetic.log"),
+    "app.ts(12,3): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+  );
+  const ambiguousReceipt = ReceiptSchema.parse(await ambiguous.runtime.call("context_prepare", {
+    sourceIds: ["selected"],
+    request: "Fix this build failure.",
+    intent: "implement",
+    options: { neighborLines: 0 },
+  }, signal()));
+  assert.equal(primaryFailurePointStatus(ambiguousReceipt), "absent");
+
+  const missing = await pluginFixture(context);
+  await writeFile(
+    join(missing.workspace, "synthetic.log"),
+    "missing.ts(12,3): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+  );
+  const missingReceipt = ReceiptSchema.parse(await missing.runtime.call("context_prepare", {
+    sourceIds: ["selected"],
+    request: "Fix this build failure.",
+    intent: "implement",
+    options: { neighborLines: 0 },
+  }, signal()));
+  assert.equal(primaryFailurePointStatus(missingReceipt), "absent");
 });
 
 test("configured-source mismatch invalidates approved handoff before the provider starts", async (context) => {

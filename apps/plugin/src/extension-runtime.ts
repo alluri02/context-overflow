@@ -90,14 +90,28 @@ export async function openCanvasReview(anchor: string, session?: JoinedModelSess
     addEvidence: (binding, evidence) => addEvidenceReview(store, anchor, binding, evidence),
     ...(modelReview === undefined ? {} : { modelReview }),
   });
+  const score = receipt.schemaVersion === 1
+    ? {
+        percent: receipt.gate.sufficiency.percent,
+        verdict: receipt.gate.sufficiency.verdict,
+      }
+    : {
+        percent: receipt.evidenceCoverage.coverage ?? 0,
+        verdict: receipt.evidenceCoverage.verdict === "invalid"
+          ? "insufficient" as const
+          : receipt.evidenceCoverage.verdict,
+      };
   // The canvas host renders this beside the panel title, so the score the panel explains
   // in full is legible before the panel is opened.
   return {
     ...preview,
     sufficiency: {
-      percent: receipt.gate.sufficiency.percent,
-      verdict: receipt.gate.sufficiency.verdict,
+      percent: score.percent,
+      verdict: score.verdict,
       decision: receipt.gate.decision,
+      scoreKind: receipt.schemaVersion === 1
+        ? "legacy-sufficiency-v1" as const
+        : "evidence-coverage-v2" as const,
     },
   };
 }

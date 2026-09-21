@@ -90,6 +90,8 @@ test("human-only evidence upload prepares a fresh case and returns the sufficien
   const state: { csrfToken: string; evidenceUploadEnabled: boolean } = JSON.parse(bootstrap.bytes.toString());
   assert.equal(state.evidenceUploadEnabled, true);
   const before = await inspectReceipt(store, preparation.caseHandle);
+  assert.equal(before.schemaVersion, 1);
+  if (before.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   const response = await http(preview.url, "/api/evidence", "POST", Buffer.from(DEMO_SCENARIO.missing.text), {
     Origin: preview.url,
     "Content-Type": "application/octet-stream",
@@ -102,6 +104,8 @@ test("human-only evidence upload prepares a fresh case and returns the sufficien
   const result: { receipt: ReceiptSummary; delta: { before: number; after: number; delta: number; suppliedReferences: string[] } }
     = JSON.parse(response.bytes.toString());
   assert.equal(result.receipt.status, "pending");
+  assert.equal(result.receipt.schemaVersion, 1);
+  if (result.receipt.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   assert.equal(result.receipt.counts.sources, before.counts.sources + 1);
   assert.equal(result.delta.before, before.gate.sufficiency.percent);
   assert.equal(result.delta.after, result.receipt.gate.sufficiency.percent);

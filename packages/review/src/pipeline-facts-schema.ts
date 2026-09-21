@@ -1,9 +1,10 @@
 import { z } from "zod";
 import {
   CqEvaluationSchema, CompressionMetadataSchema, FindingSchema, MissingFactsReportSchema,
-  HashSchema, IdentifierSchema, PipelinePolicyIdentitySchema, RepetitionCandidatesSchema,
-  SourceMatchesReportSchema, SufficiencyReportSchema,
+  EvidenceCoverageGateV2Schema, HashSchema, IdentifierSchema, PipelinePolicyIdentitySchema,
+  RepetitionCandidatesSchema, SourceMatchesReportSchema,
 } from "@context-overflow/core";
+import { EvidenceCoverageReceiptSchema } from "./evidence-coverage-v2/receipt.js";
 
 // Browser-facing schema module: do not import receipt/workflow implementations.
 export const PipelineFactsSummarySchema = z.strictObject({
@@ -29,7 +30,13 @@ export const PipelineFactsSummarySchema = z.strictObject({
     reason: z.string().min(1),
   }),
   policy: PipelinePolicyIdentitySchema,
-  legacySufficiency: z.strictObject({ source: z.literal("legacy-sufficiency-v1"), report: SufficiencyReportSchema }),
+  evidenceCoverage: EvidenceCoverageReceiptSchema,
+  gate: EvidenceCoverageGateV2Schema,
+  delivery: z.strictObject({
+    digest: HashSchema,
+    status: z.enum(["sendable", "blocked"]),
+    textHash: HashSchema.nullable(),
+  }),
   verification: z.strictObject({
     source: z.literal("verification-placeholder-v1"), implementation: z.literal("passthrough-v1"),
     status: z.literal("not-implemented"), decision: z.literal("not-evaluated"), verificationScore: z.null(),
