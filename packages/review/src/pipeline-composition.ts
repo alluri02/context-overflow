@@ -96,6 +96,9 @@ export function createReviewPipelineDependencies(
         }
         const classification = classifyWorkflow({
           request: input.task,
+          ...(input.intake.intent.status === "explicit" && input.intake.intent.intent !== null
+            ? { explicitIntent: input.intake.intent.intent }
+            : {}),
           sources: input.intake.sources.map(({ artifact }) => ({
             id: artifact.id,
             name: artifact.name,
@@ -168,6 +171,9 @@ export async function runReviewPipeline(
   };
   const binary = BinaryWorkflowClassificationSchema.parse(classifyWorkflow({
     request: input.intake.request,
+    ...(input.intake.intent.status === "explicit" && input.intake.intent.intent !== null
+      ? { explicitIntent: input.intake.intent.intent }
+      : {}),
     sources: input.intake.sources.map(({ artifact }) => ({
       id: artifact.id,
       name: artifact.name,

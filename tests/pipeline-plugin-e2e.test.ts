@@ -198,7 +198,10 @@ for await (const line of input) {
     if (command.kind === "prompt") {
       const current = host();
       const opened = current.state.opened.length;
-      const result = await current.config.hooks.onUserPromptSubmitted({ prompt: command.prompt });
+      const result = await current.config.hooks.onUserPromptSubmitted({
+        prompt: command.prompt,
+        workingDirectory: process.env.CONTEXT_OVERFLOW_PROJECT_WORKSPACE || process.cwd(),
+      });
       await waitFor(() => current.state.opened.length > opened);
       respond({ ok: true, result, opened: current.state.opened.at(-1) });
     } else if (command.kind === "cancel") {
@@ -264,6 +267,7 @@ async function startPackagedExtension(
       CONTEXT_OVERFLOW_TEST_BUNDLE: bundle,
       CONTEXT_OVERFLOW_EXTENSION: join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"),
       CONTEXT_OVERFLOW_HOST_WORKSPACE: join(directory, "host workspace"),
+      CONTEXT_OVERFLOW_PROJECT_WORKSPACE: directory,
       CONTEXT_OVERFLOW_TEST_SESSION_ID: sessionId,
       ...extraEnvironment,
     },
@@ -318,8 +322,15 @@ test("packaged extension registration drives all three fixtures through a fake h
 
   for (const scenario of manifest.scenarios) {
     const { directory, bundle } = await copyBundle(context, `packaged extension ${scenario.id}`);
+    const projectWorkspace = join(directory, "project workspace");
+    await mkdir(projectWorkspace, { recursive: true });
+    for (const source of initialSources(scenario)) {
+      await writeFile(join(projectWorkspace, source.displayName), await readSource(source), "utf8");
+    }
     let prompt: string;
-    const extraEnvironment: Record<string, string> = {};
+    const extraEnvironment: Record<string, string> = {
+      CONTEXT_OVERFLOW_PROJECT_WORKSPACE: projectWorkspace,
+    };
     if (scenario.id === "runtime-gap-conflict") {
       const copilotHome = join(directory, "copilot home");
       const attachmentDirectory = join(copilotHome, "workspaces", "host-session", "attachments");

@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   DescriptionSchema, HashSchema, IdentifierSchema, SourceRangeSchema, TextSchema, hashText,
 } from "./source.js";
-import { ArtifactTypeSchema } from "./contracts.js";
+import { ArtifactTypeSchema, IntentSchema } from "./contracts.js";
 import { IntakeOutputSchema } from "./intake.js";
 
 const BoundedReasonSchema = IdentifierSchema.max(96);
@@ -261,7 +261,11 @@ export function adaptBinaryWorkflowClassification(
 }
 
 export interface WorkflowSourceInput { readonly id: string; readonly name: string; readonly content: string; readonly hash?: string; }
-export interface WorkflowClassificationInput { readonly request: string | null; readonly sources: readonly WorkflowSourceInput[]; }
+export interface WorkflowClassificationInput {
+  readonly request: string | null;
+  readonly sources: readonly WorkflowSourceInput[];
+  readonly explicitIntent?: z.infer<typeof IntentSchema>;
+}
 export function workflowInputBinding(input: WorkflowClassificationInput): WorkflowInputBinding {
   return WorkflowInputBindingSchema.parse({
     taskHash: input.request === null ? null : hashText(TextSchema.parse(input.request)),

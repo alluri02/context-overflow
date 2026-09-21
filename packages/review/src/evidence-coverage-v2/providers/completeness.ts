@@ -31,9 +31,10 @@ export const evidenceCompletenessFactProvider = Object.freeze({
         && finding.failure !== null
         && context.failureSet.failures.some(({ failure }) =>
           failure.failureId === finding.failure?.failureId
-          && (failure.nestedCauses.length > 0
-            || failure.messages.some((message) =>
-              /\berror\s+[A-Z]{1,8}\d+\b/.test(message))));
+          && failure.causalSignals.some(({ kind }) =>
+            kind === "nested-cause"
+            || kind === "compiler-diagnostic"
+            || kind === "infrastructure-cause"));
       if (selfContainedCause) continue;
       const criticalRequirement = finding.requirementId === "failure-signal"
         || finding.requirementId === "causal-chain"

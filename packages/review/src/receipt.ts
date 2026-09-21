@@ -578,6 +578,9 @@ function createReceiptSummaryInternal(review: ValidatedReview, assessment?: Pipe
   const workflow = assessment === undefined
     ? classifyWorkflow({
         request: root.intake.request,
+        ...(root.intake.intent.status === "explicit" && root.intake.intent.intent !== null
+          ? { explicitIntent: root.intake.intent.intent }
+          : {}),
         sources: root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content, hash: artifact.hash })),
       })
     : pipelineClassification(assessment);

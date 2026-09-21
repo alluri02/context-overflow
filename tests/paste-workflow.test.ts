@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -11,7 +11,8 @@ import {
   selectActedSignal,
 } from "../apps/plugin/dist/paste-workflow.js";
 import { countTokens, utf8EstimateTokenizer } from "@context-overflow/core";
-import type { ReceiptSummary } from "@context-overflow/review";
+import { FileSystemStore } from "@context-overflow/retrieval";
+import { inspectReceipt, type ReceiptSummary } from "@context-overflow/review";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
 test("automatic paste detection requires developer evidence plus forty lines or enough estimated tokens", () => {
@@ -69,6 +70,38 @@ test("a large paste is withheld until Continue and only the reduced context is r
   const continued = await workflow.continueWithPreparedContext({
     binding: pending.binding,
     projectionDigest: pending.pipeline.projectionDigest,
+  });
+
+  test("automatic paste can receive the authorized source root after startup", async (context) => {
+    const directory = await temporaryDirectory(context);
+    const stateRoot = join(directory, "automatic-paste");
+    const workspace = join(directory, "workspace");
+    await mkdir(join(workspace, "src"), { recursive: true });
+    await writeFile(join(workspace, "src", "app.ts"), "export const value = 1;\n", "utf8");
+    const workflow = createAutomaticPasteWorkflow(stateRoot);
+    assert.equal(await workflow.current(), null);
+    workflow.setSourceRoot(workspace);
+    const log = [
+      "Fix this build failure",
+      "",
+      "src/app.ts(12,3): error TS2322: Type 'string' is not assignable to type 'number'.",
+      ...Array.from({ length: 45 }, (_, index) => `PASS unrelated test ${index}`),
+    ].join("\n");
+    const result = await workflow.handlePrompt(log);
+    assert.equal(result.kind, "review");
+    const state = await workflow.current();
+    assert.ok(state);
+    const receipt = await inspectReceipt(
+      await FileSystemStore.open(join(stateRoot, "store"), { create: false }),
+      state.anchor,
+    );
+    assert.equal(
+      receipt.schemaVersion === 2
+        ? receipt.evidenceCoverage.parameters.find(({ id }) =>
+          id === "primary_failure_point_resolution")?.status
+        : undefined,
+      "satisfied",
+    );
   });
   assert.equal(continued.prompt, result.summary.suggestedPrompt);
   assert.match(continued.prompt, /not ok 421/);
