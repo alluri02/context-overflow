@@ -1,4 +1,4 @@
-import { hashText } from "@context-overflow/core";
+import { gateFor, hashText } from "@context-overflow/core";
 import { extractEvidence } from "@context-overflow/evidence";
 import type { ReviewStore } from "@context-overflow/retrieval";
 import { createReceiptSummary, loadReview, projectPipelineCaseFile } from "@context-overflow/review";
@@ -110,33 +110,40 @@ export async function exportCaseFile(store: ReviewStore, expectedAnchor: string,
         omissions: omissionRecords.map(({ content: _content, ...omission }) => omission),
       }))
     : review.pipeline !== undefined && review.evidenceCoverage !== undefined
-      && summary.schemaVersion === 2 ? withReplayPrompt(sealEvidence({
-        ...common,
-        schemaVersion: 3 as const,
-        method: "case-file-v3" as const,
-        evidenceCoverage: review.evidenceCoverage.body.result,
-        gate: review.evidenceCoverage.body.gate,
-        delivery: {
-          sidecarDigest: review.evidenceCoverage.digest,
-          deliveryDigest: review.evidenceCoverage.body.deliveryDigest,
-          status: review.evidenceCoverage.body.deliveryProjection.status,
-          textHash: review.evidenceCoverage.body.deliveryProjection.textHash,
-        },
-        omissions: omissionRecords,
-        portable: {
-          omissions: omissionPortability({ schemaVersion: 3, omissions: omissionRecords }),
-        },
-        pipeline: projectPipelineCaseFile(
-          review.pipeline,
-          "pipeline" in review.binding ? review.binding.pipeline.assessment.handle : review.pipeline.digest,
-          review.evidenceCoverage,
-        ),
-      })) : (() => {
-        throw new CaseFileError(
-          "invalid-case-file",
-          "Pipeline case-file export requires a current Evidence Coverage sidecar.",
-        );
-      })();
+      && summary.schemaVersion === 2
+      ? (() => {
+          const legacyGate = gateFor(review.pipeline.body.legacyScore, {
+            integrity: review.preparation.integrity,
+            readiness: document.context.readiness,
+            sourceTypes: root.intake.sources.map(({ artifact }) => artifact.type),
+            evidence: document.context.evidenceManifest,
+            estimatedContextTokens: document.tokenChange.after.count,
+            intent: root.intake.intent.intent,
+          });
+          return withReplayPrompt(sealEvidence({
+            ...common,
+            schemaVersion: 2 as const,
+            method: "case-file-v2" as const,
+            sufficiency: legacyGate.sufficiency,
+            gate: legacyGate,
+            omissions: omissionRecords,
+            portable: {
+              omissions: omissionPortability({ schemaVersion: 2, omissions: omissionRecords }),
+            },
+            evidenceCoverageV2: review.evidenceCoverage.body.result,
+            pipeline: projectPipelineCaseFile(
+              review.pipeline,
+              "pipeline" in review.binding ? review.binding.pipeline.assessment.handle : review.pipeline.digest,
+              review.evidenceCoverage,
+            ),
+          }));
+        })()
+      : (() => {
+          throw new CaseFileError(
+            "invalid-case-file",
+            "Pipeline case-file export requires a current Evidence Coverage sidecar.",
+          );
+        })();
   const file = sealCaseFile(body);
   const encoded = Buffer.byteLength(JSON.stringify(file), "utf8");
   if (encoded > CASEFILE_LIMITS.maxBytes) {

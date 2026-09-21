@@ -64,7 +64,7 @@ function output(summary: ReceiptSummary, json: boolean): void {
 
 async function ensurePipelineReview(store: ReviewStore, anchor: string) {
   const active = await readStoredReview(store);
-  if ((active?.state.schemaVersion === 2 || active?.state.schemaVersion === 3)
+  if (active?.state.schemaVersion === 2
     && active.state.pipeline !== null
     && active.state.anchorCaseHandle === anchor) {
     return startReview(store, anchor);
@@ -97,7 +97,7 @@ export async function approveInteractively(store: ReviewStore, anchor: string, s
   if (!prompt.interactive) {
     throw new ReviewError("invalid-request", "Approval requires an interactive terminal (stdin and stderr), or an explicit local preview click. Piped answers, --yes and unattended approval are not supported.");
   }
-  if (summary.schemaVersion === 1 && summary.readiness.status !== "ready") {
+  if (summary.readiness.status !== "ready") {
     throw new ReviewError("unsafe-readiness", "This case is not ready. Inspect the warnings, supply missing evidence and prepare a new case before approval.");
   }
   prompt.write(formatReceipt(summary));

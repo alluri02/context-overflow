@@ -11,12 +11,6 @@ import { InputError } from "./input.js";
 const ACTIONS = ["export", "verify", "diff", "issue", "replay"] as const;
 type Action = (typeof ACTIONS)[number];
 
-function score(file: CaseFile): { percent: number | null; verdict: string } {
-  return file.schemaVersion === 3
-    ? { percent: file.evidenceCoverage.coverage, verdict: file.evidenceCoverage.verdict }
-    : { percent: file.sufficiency.percent, verdict: file.sufficiency.verdict };
-}
-
 function parse(args: string[], names: readonly string[]) {
   const options: Record<string, { type: "boolean" } | { type: "string" }> = {};
   for (const name of names) {
@@ -60,7 +54,7 @@ export async function caseFileCommand(args: string[]): Promise<void> {
       process.stdout.write(`${JSON.stringify({
         kind: "case-file-exported", path: out, caseHandle: file.binding.caseHandle,
         bodyDigest: file.bodyDigest, replayPromptHash: file.replayPromptHash,
-        evidenceCoveragePercent: score(file).percent, verdict: score(file).verdict,
+        sufficiencyPercent: file.sufficiency.percent, verdict: file.sufficiency.verdict,
         gate: file.gate.decision, evidence: file.evidence.length, omissions: file.omissions.length,
         utf8Bytes: Buffer.byteLength(encoded, "utf8"),
       }, null, 2)}\n`);
@@ -82,7 +76,7 @@ export async function caseFileCommand(args: string[]): Promise<void> {
       `Case file verified: ${verified.file.binding.caseHandle}`,
       ...verified.checks.map((check) => `  + ${check.name}`),
       ...recheck.map((entry) => `  ${entry.agrees ? "+" : "!"} recomputed ${entry.id}: recorded ${entry.recorded}, recomputed ${entry.recomputed}`),
-      `Evidence Coverage: ${score(verified.file).percent}% (${score(verified.file).verdict}); gate ${verified.file.gate.decision}.`,
+      `Evidence sufficiency: ${verified.file.sufficiency.percent}% (${verified.file.sufficiency.verdict}); gate ${verified.file.gate.decision}.`,
       "Causal-chain and implicated-source coverage depend on complete source text, which a case file deliberately does not carry.",
       "",
     ].join("\n"));

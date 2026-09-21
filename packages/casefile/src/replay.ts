@@ -1,11 +1,6 @@
 import { hashText } from "@context-overflow/core";
 import { CaseFileBodySchema, omissionPortability } from "./contracts.js";
-import type {
-  CaseFileBody,
-  LegacyCaseFileBody,
-  PipelineCaseFileBody,
-  PipelineCaseFileBodyV3,
-} from "./contracts.js";
+import type { CaseFileBody, LegacyCaseFileBody, PipelineCaseFileBody } from "./contracts.js";
 
 const RULES = [
   "Answer only from the evidence recorded below. Do not infer an unobserved cause.",
@@ -22,8 +17,7 @@ export const REPLAY_ENUMERATED_OCCURRENCES = 60;
 
 export type ReplayInput =
   | Omit<LegacyCaseFileBody, "replayPromptHash">
-  | Omit<PipelineCaseFileBody, "replayPromptHash">
-  | Omit<PipelineCaseFileBodyV3, "replayPromptHash">;
+  | Omit<PipelineCaseFileBody, "replayPromptHash">;
 function decisive(evidence: ReplayInput["evidence"]): { quoted: ReplayInput["evidence"]; listed: ReplayInput["evidence"] } {
   const ordered = evidence.map((entry, order) => ({ entry, order }))
     .sort((left, right) => right.entry.priority - left.entry.priority || left.order - right.order);
@@ -58,23 +52,15 @@ function summarizeListed(listed: ReplayInput["evidence"]): string[] {
 // The portable artifact: what any agent, any model, can run later without the original files.
 export function replayPrompt(input: ReplayInput): string {
   const { quoted, listed } = decisive(input.evidence);
-  const scoreLines = input.schemaVersion === 3 ? [
-    `## Evidence Coverage v2: ${input.evidenceCoverage.coverage}% (${input.evidenceCoverage.verdict})`,
-    `Gate: ${input.gate.decision}; enforcement ${input.gate.enforcement}; exit ${input.gate.exitCode}.`,
-    ...input.evidenceCoverage.parameters.map((parameter) =>
-      `- ${parameter.status === "satisfied" ? "[x]" : parameter.status === "partial" ? "[~]" : "[ ]"} ${parameter.label} (${parameter.baseWeight} pts): ${parameter.finding}`),
-  ] : [
+  const lines: string[] = [
+    `# Context Overflow case file ${input.binding.caseHandle}`,
+    `Produced by ${input.producer.name} ${input.producer.version} using ${input.method}.`,
+    "",
     `## Evidence sufficiency: ${input.sufficiency.percent}% (${input.sufficiency.verdict})`,
     input.sufficiency.statement,
     "",
     ...input.sufficiency.requirements.map((requirement) =>
       `- ${requirement.status === "present" ? "[x]" : requirement.status === "partial" ? "[~]" : "[ ]"} ${requirement.label} (${requirement.weight} pts): ${requirement.finding}`),
-  ];
-  const lines: string[] = [
-    `# Context Overflow case file ${input.binding.caseHandle}`,
-    `Produced by ${input.producer.name} ${input.producer.version} using ${input.method}.`,
-    "",
-    ...scoreLines,
     "",
     "## Task",
     input.task.request ?? "(no separate task request was supplied)",
@@ -114,12 +100,13 @@ export function replayPrompt(input: ReplayInput): string {
       `Classification: ${binary.label} · ${binary.classifierVersion} · ${pipeline.classificationEnvelope.routing.kind} (${pipeline.classificationEnvelope.routing.policyVersion}) · confidence ${binary.confidence} · ${binary.ambiguous ? "ambiguous" : "unambiguous"}.`,
       `Classification reason: ${binary.reason}`,
       `Projection: ${pipeline.projection.kind} · ${pipeline.projection.policyVersion} · ${pipeline.projection.textHash}.`,
+      `Legacy score: ${pipeline.legacyScore.percent}% (${pipeline.legacyScore.verdict}), source ${pipeline.legacyScore.method}.`,
       `Protect: ${pipeline.protection.implementation} (${pipeline.protection.status}).`,
       `Verify: ${pipeline.verification.implementation} (${pipeline.verification.status}, ${pipeline.verification.decision}).`,
       `CQ evaluations: ${pipeline.cq.evaluations.map((evaluation) => `${evaluation.detectorId}=${evaluation.outcome}`).join(", ")}.`,
       `CQ findings: ${pipeline.cq.findings.map((finding) => `${finding.findingId}=${finding.category}`).join(", ") || "none"}.`);
   }
-  if (input.schemaVersion !== 3 && input.sufficiency.namedButAbsent.length > 0) {
+  if (input.sufficiency.namedButAbsent.length > 0) {
     lines.push("",
       "## Named in this evidence but absent from this case",
       ...input.sufficiency.namedButAbsent.map((entry) => `- ${entry.reference} (${entry.occurrences} reference(s), cited by ${entry.citedBy.join(", ")})`),

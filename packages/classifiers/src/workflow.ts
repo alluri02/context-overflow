@@ -1,6 +1,5 @@
 import {
   IdentifierSchema,
-  IntentSchema,
   TextSchema,
   BinaryWorkflowClassificationSchema,
   WorkflowFeatureSchema,
@@ -85,22 +84,7 @@ function explicitTaskLabel(matches: readonly Match[]): "ci_failure" | "bug_fix" 
   return explicit.some((match) => match.rule.label === "ci_failure") ? "ci_failure" : null;
 }
 
-function explicitIntentLabel(intent: ReturnType<typeof IntentSchema.parse> | undefined):
-"ci_failure" | "bug_fix" | null {
-  if (intent === undefined) return null;
-  return intent === "implement" ? "bug_fix" : "ci_failure";
-}
-
-function reasonFor(
-  label: "ci_failure" | "bug_fix",
-  decisionType: BinaryWorkflowClassification["decisionType"],
-  ambiguous: boolean,
-  matches: readonly Match[],
-  explicitIntent: ReturnType<typeof IntentSchema.parse> | undefined,
-): string {
-  if (explicitIntent !== undefined) {
-    return `The caller explicitly selected the ${explicitIntent} intent.`;
-  }
+function reasonFor(label: "ci_failure" | "bug_fix", decisionType: BinaryWorkflowClassification["decisionType"], ambiguous: boolean, matches: readonly Match[]): string {
   const names = matches.filter((match) => match.rule.label === label).map((match) => match.rule.id).slice(0, 3);
   if (decisionType === "explicit-rule") return `The task explicitly requests ${label === "ci_failure" ? "failure diagnosis" : "a durable change"} (${names.join(", ")}).`;
   if (ambiguous) return "The requested outcome is inconclusive; using the conservative bug-fix fallback.";
@@ -110,14 +94,11 @@ function reasonFor(
 export function classifyWorkflow(input: WorkflowClassificationInput): BinaryWorkflowClassification {
   if (input.sources.length > WORKFLOW_LIMITS.maxSources) throw new Error("Workflow classification supports at most 32 sources.");
   const request = input.request === null ? null : TextSchema.parse(input.request);
-  const explicitIntent = input.explicitIntent === undefined
-    ? undefined : IntentSchema.parse(input.explicitIntent);
   const sources = input.sources.map((source) => ({ ...source, id: IdentifierSchema.parse(source.id), content: TextSchema.parse(source.content) }));
   const matches = uniqueMatches([...taskMatches(request), ...sourceMatches(sources)]);
-  const intentLabel = explicitIntentLabel(explicitIntent);
-  const ciScore = score(matches, "ci_failure") + (intentLabel === "ci_failure" ? 8 : 0);
-  const bugFixScore = score(matches, "bug_fix") + (intentLabel === "bug_fix" ? 8 : 0);
-  const explicit = intentLabel ?? explicitTaskLabel(matches);
+  const ciScore = score(matches, "ci_failure");
+  const bugFixScore = score(matches, "bug_fix");
+  const explicit = explicitTaskLabel(matches);
   const scoreLabel = ciScore >= 7 && ciScore > bugFixScore + 2
     ? "ci_failure"
     : bugFixScore >= 6 && bugFixScore > ciScore + 1 ? "bug_fix" : null;
@@ -128,12 +109,6 @@ export function classifyWorkflow(input: WorkflowClassificationInput): BinaryWork
     ? WORKFLOW_LIMITS.explicitConfidence
     : decisionType === "fallback" ? WORKFLOW_LIMITS.fallbackConfidence
       : Math.min(0.89, Math.max(WORKFLOW_LIMITS.scoreConfidenceFloor, 0.6 + Math.min(0.29, Math.abs(ciScore - bugFixScore) / 100)));
-  const intentFeature = explicitIntent === undefined ? [] : [WorkflowFeatureSchema.parse({
-    id: `explicit_intent_${explicitIntent}`,
-    source: "task",
-    contribution: 8,
-    citation: { kind: "task", sourceId: null, range: null },
-  })];
   return BinaryWorkflowClassificationSchema.parse({
     schemaVersion: 1,
     classifierVersion: "binary-workflow-rules-v2",
@@ -142,9 +117,9 @@ export function classifyWorkflow(input: WorkflowClassificationInput): BinaryWork
     decisionType,
     ciScore,
     bugFixScore,
-    matchedFeatures: [...intentFeature, ...matches.map(featureFor)],
+    matchedFeatures: matches.map(featureFor),
     ambiguous,
-    reason: reasonFor(label, decisionType, ambiguous, matches, explicitIntent),
+    reason: reasonFor(label, decisionType, ambiguous, matches),
     inputBinding: workflowInputBinding({ request, sources }),
   });
 }

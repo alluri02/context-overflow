@@ -74,6 +74,54 @@ Get-Process -Name github -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Process "$env:LOCALAPPDATA\Programs\GitHub Copilot\github.exe"
 ```
 
+## Model review in the final canvas
+
+The joined extension now shows **Model fit after 7 context checks** in the automatic
+paste canvas and configured review canvas. It runs after CQ-01–CQ-07 on the exact
+suggested prompt (or the exact edited draft when refreshed). It is not an eighth
+context signal and does not change evidence scores or approval gates.
+
+- **Current host model** comes from the customer's joined Copilot session, never
+  from the isolated evaluation worker. Unknown metadata is shown as unavailable.
+- **Suggested model** and the **reasons for the change** are evaluated purely from
+  the resultant/suggested prompt itself. Model advice has no dependency on the
+  evidence-sufficiency gate: a missing-evidence or blocked context state never
+  suppresses, forces, or changes the recommendation.
+- **Estimated AI inference cost (AIC)** shows the approximate cost reduced by using
+  the resultant prompt instead of the original, at the current model's editorial
+  rate (USD per 1,000,000 tokens). This is an estimate from a versioned local
+  table, not a live, measured, or vendor-quoted/billed price.
+- The full host model catalog (including provider-qualified and disabled entries)
+  is still read and validated for acceptance, but is no longer shown in the card
+  itself; the visible card only shows current model, suggested model, reasons,
+  and the AIC line to keep it focused.
+- **Accept model suggestion** rechecks the bound review and host metadata, then
+  requests that stored suggestion through the joined host. Acceptance is reported
+  only when the RPC and a subsequent current-model read confirm it. It does **not**
+  approve a receipt, send a prompt, or invoke an agent.
+- **Reject suggestion** records rejection in that canvas and leaves the model
+  unchanged. Prompt continuation/approval remains a separate existing action.
+- Editing invalidates advice immediately. Use **Refresh model advice/review**
+  for the current draft; refresh does not rescore evidence. Rescoring/evidence
+  changes require fresh advice. Host changes are checked on refresh/accept, not
+  continuously monitored.
+
+No switching is automatic. If the host queues a switch, requests compaction
+confirmation, fails, or times out, the canvas reports **unconfirmed** and does not
+retry. Check the host's own selector before proceeding. Model metadata and switch
+APIs are experimental; unsupported hosts degrade without substituting another
+session. Virtual current IDs such as `auto` are not claimed to identify the actual
+backend model.
+
+Task fit and capacities are versioned editorial policy, not vendor guarantees.
+Tokens are estimates for the selected prompt, not measured usage or total session
+capacity; history, system instructions, tools, and output are excluded. Local
+synthetic validation does not prove live-host compatibility. See the
+[validation record](validation/MODEL-SELECTION-M2-M5.md) for release limits.
+
+Rebuild and reinstall using the instructions above to update an installed copy.
+The development checks do not reinstall or restart a customer's running session.
+
 ## Optional configured-file workflow
 
 Automatic paste review uses session-local storage and does not require a config
@@ -118,11 +166,6 @@ The config allowlist grants access only to the selected local files. Keep the
 workspace and state directory private: original snapshots and approval journals
 are local but are not encrypted or redacted.
 
-For bug-fix readiness, configured-source resolution is revision-aware and
-conservative: a filename mention alone earns no source credit. Stored-only
-evidence is counted as model-accessible only when `allowContentTools` explicitly
-enables the bounded retrieval capability.
-
 ## Use automatic paste review
 
 1. Open a new GitHub Copilot conversation.
@@ -130,20 +173,20 @@ enables the bounded retrieval capability.
    log, source, diff, or issue evidence with your task.
 3. Context Overflow withholds the large paste before model processing and opens
    the **Context Overflow paste review** canvas.
-4. Review the authoritative Evidence Coverage score, selected context action,
-   token estimate, missing evidence, and bound delivery preview.
-5. Choose **Go ahead with bound prompt** or edit and **Rescore edited prompt**.
+4. Review the sufficiency score, selected context action, token estimate, missing
+   evidence, and editable **Suggested reduced prompt**.
+5. Choose **Go ahead with original prompt**, **Use edited prompt and rescore**, or
+   **Go ahead with edited prompt**.
 
 Type `@` or choose **Add evidence** to insert a local file or terminal capture
-into the edited prompt. Rescoring opens a fresh local evidence review and creates
-a new sidecar/delivery digest. Continue actions ignore caller-supplied or stale
-editor text and send only that sidecar-bound delivery.
+into the edited prompt. Rescoring opens a fresh local evidence review; going
+ahead with the edited prompt sends exactly the text currently shown in the
+editor. The local canonical receipt still retains source provenance and
+reversible omissions.
 The reduced prompt stays focused on the supplied evidence; missing evidence is
-shown in the canvas and enforced by the local gate. `partial` delivery includes
-the warning in the exact model-facing prompt. `insufficient` and `invalid`
-reviews cannot continue and expose no sendable prompt. Durable tools remain
-denied while the canvas awaits a decision; closing a pending canvas cancels the
-paste without sending it.
+shown in the canvas and enforced by the local gate. Durable tools remain denied
+while the canvas awaits a decision; closing a pending canvas cancels the paste
+without sending it.
 
 Ordinary prose and unrecognized text continue normally. If a large paste is
 converted by Copilot into a `pasted-text-<uuid>.txt` attachment, Context Overflow
@@ -159,10 +202,8 @@ With `CONTEXT_OVERFLOW_CONFIG` set, invoke the skill in Copilot:
 
 The configured flow prepares a provenance-rich local case and opens the review
 canvas. Inspect the receipt and omissions, add evidence or restore content when
-needed, then approve the exact current payload. Approval is separate from Evidence
-Coverage and is invalidated when evidence or preparation changes. The approval
-path rejects insufficient, invalid, or historical pipeline reviews without a
-current sidecar.
+needed, then approve the exact current payload. Approval is separate from
+readiness and is invalidated when evidence or preparation changes.
 
 Useful MCP operations include `context_sources`, `context_prepare`,
 `context_prepare_scoped`, `context_receipt`, `context_freshness`,

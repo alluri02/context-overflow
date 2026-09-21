@@ -40,36 +40,16 @@ test("pipeline add-evidence publishes one new assessment and rejects the old bin
     content: "ERROR unrelated exception\n",
   }, { projectionFactory });
 
-  assert.equal(updated.state.schemaVersion, 3);
+  assert.equal(updated.state.schemaVersion, 2);
   assert.equal(updated.state.status, "pending");
   if (!("pipeline" in oldBinding) || !("pipeline" in updated.binding)) {
     throw new Error("Expected pipeline bindings.");
   }
-  if (oldBinding.schemaVersion !== 3 || updated.binding.schemaVersion !== 3) {
-    throw new Error("Expected v3 pipeline bindings.");
-  }
   assert.notEqual(updated.binding.generation, oldBinding.generation);
   assert.notEqual(updated.binding.pipeline.assessment.digest, oldBinding.pipeline.assessment.digest);
-  assert.notEqual(
-    updated.binding.pipeline.evidenceCoverage.digest,
-    oldBinding.pipeline.evidenceCoverage.digest,
-  );
   assert.equal(updated.pipeline?.body.preparation.caseHandle, updated.preparation.caseHandle);
   assert.equal(updated.pipeline?.body.optimization.noise.canonicalPreparationBinding.caseHandle, updated.preparation.caseHandle);
   assert.equal(updated.pipeline?.body.optimization.noise.canonicalPreparationBinding.preparedTextHash, updated.binding.payloadDigest);
-  assert.equal(updated.pipeline?.body.scoreSource, "legacy-sufficiency-v1");
-  assert.ok(updated.evidenceCoverage);
-  assert.equal(updated.evidenceCoverage.body.result.identity.caseHandle, updated.binding.caseHandle);
-  assert.equal(updated.evidenceCoverage.body.result.identity.packageDigest, updated.binding.packageDigest);
-  assert.equal(updated.evidenceCoverage.body.result.identity.payloadDigest, updated.binding.payloadDigest);
-  assert.equal(
-    updated.evidenceCoverage.body.result.identity.preparationRevision,
-    updated.binding.casePreparation.revision,
-  );
-  assert.equal(
-    updated.evidenceCoverage.body.result.identity.preparationDigest,
-    updated.binding.casePreparation.digest,
-  );
   assert.deepEqual(
     await getPipelineAssessment(store, updated.binding.pipeline.assessment.handle),
     updated.pipeline,
@@ -125,36 +105,18 @@ test("restore-then-add preserves the restored range and recomputes the new gener
       && mapping.source.artifactId === restoredSource
       && mapping.source.range.utf16.start <= restoredRange.utf16.start
       && mapping.source.range.utf16.end >= restoredRange.utf16.end));
-  if (!("pipeline" in current.binding) || current.binding.schemaVersion !== 3) {
-    throw new Error("Expected a v3 pipeline binding.");
-  }
-  if (!("pipeline" in restoredBinding) || restoredBinding.schemaVersion !== 3) {
-    throw new Error("Expected a v3 pipeline binding.");
-  }
+  if (!("pipeline" in current.binding)) throw new Error("Expected a pipeline binding.");
   assert.equal(current.pipeline?.body.projection.textHash, current.binding.pipeline.projection.digest);
   const receipt = createPipelineReceiptSummary(current);
   assert.equal(receipt.schemaVersion, 2);
-  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
-  assert.equal(current.evidenceCoverage?.body.result.reportDigest, receipt.gate.reportDigest);
-  assert.notEqual(
-    current.binding.pipeline.evidenceCoverage.digest,
-    restoredBinding.pipeline.evidenceCoverage.digest,
-  );
+  if (receipt.schemaVersion !== 2) throw new Error("Expected an Evidence Coverage receipt.");
+  assert.equal(receipt.evidenceCoverage.reportDigest, current.evidenceCoverage?.body.result.reportDigest);
   assert.notEqual(current.binding.generation, restoredBinding.generation);
 
   const beforeReprepare = current;
   current = await reprepareReview(store, current.binding.anchorCaseHandle, current.binding, { projectionFactory });
-  if (!("pipeline" in current.binding) || current.binding.schemaVersion !== 3
-    || !("pipeline" in beforeReprepare.binding)
-    || beforeReprepare.binding.schemaVersion !== 3) {
-    throw new Error("Expected v3 pipeline bindings.");
-  }
   assert.equal(current.binding.caseHandle, beforeReprepare.binding.caseHandle);
   assert.notEqual(current.binding.generation, beforeReprepare.binding.generation);
-  assert.notEqual(
-    current.binding.pipeline.evidenceCoverage.digest,
-    beforeReprepare.binding.pipeline.evidenceCoverage.digest,
-  );
   assert.equal(current.preparation.root.schemaVersion, 4);
   if (current.preparation.root.schemaVersion !== 4) throw new Error("Expected a pipeline root.");
   assert.equal(current.preparation.root.restorations?.length, 1);

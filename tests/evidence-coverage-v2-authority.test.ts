@@ -1,33 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hashText } from "@context-overflow/core";
+import { createEvidenceCoverageGateV2, hashText } from "@context-overflow/core";
 import {
   EvidenceCoverageRecordSchema,
   PARTIAL_EVIDENCE_WARNING,
   assertStoredEvidenceCoveragePermits,
-  consumeApprovedReview,
   createEvidenceCoverageRecord,
+  evidenceCoverageGateFor,
   getEvidenceCoverageRecord,
   startPipelineReview,
 } from "@context-overflow/review";
-import { recordUserDecision } from "@context-overflow/review/interactive";
-import {
-  prepareGoldenPipeline,
-} from "./evidence-coverage-v2-golden-helpers.ts";
+import { prepareGoldenPipeline } from "./evidence-coverage-v2-golden-helpers.ts";
 
-test("pipeline assessment stays unchanged while review state binds an immutable v2 sidecar", async (context) => {
+test("pipeline assessment remains main-compatible while review state binds a v2 sidecar", async (context) => {
   const prepared = await prepareGoldenPipeline(context, "ci-noise-gap");
   assert.equal(Object.hasOwn(prepared.assessment.body, "evidenceCoverageV2"), false);
   assert.equal(prepared.assessment.body.scoreSource, "legacy-sufficiency-v1");
-  assert.equal(prepared.assessment.body.protection.implementation, "passthrough-v1");
-  assert.equal(prepared.assessment.body.verification.implementation, "passthrough-v1");
+  assert.equal(prepared.assessment.body.contextAssessment?.signals.every(({ outcome }) =>
+    outcome !== undefined), true);
 
-  const review = await startPipelineReview(
-    prepared.store,
-    prepared.assessment,
-  );
-  assert.equal(review.state.schemaVersion, 3);
-  assert.ok(review.state.schemaVersion === 3 && review.state.pipeline !== null);
+  const review = await startPipelineReview(prepared.store, prepared.assessment);
+  assert.equal(review.state.schemaVersion, 2);
+  assert.ok(review.state.pipeline?.evidenceCoverage);
   assert.ok(review.evidenceCoverage);
   const stored = await getEvidenceCoverageRecord(
     prepared.store,
@@ -35,36 +29,41 @@ test("pipeline assessment stays unchanged while review state binds an immutable 
   );
   assert.deepEqual(stored, review.evidenceCoverage);
   assert.equal(stored.body.assessmentDigest, prepared.assessment.digest);
-  assert.equal(stored.body.caseHandle, prepared.preparation.caseHandle);
-  assert.equal(
-    stored.body.preparedTextHash,
-    hashText(prepared.preparation.document.context.preparedText),
-  );
-  assert.equal(stored.body.deliveryDigest, review.state.pipeline.evidenceCoverage.deliveryDigest);
+  assert.equal(stored.body.preparedTextHash, hashText(prepared.assessment.body.projection.text));
+  assert.equal(stored.body.result.reportDigest, review.state.pipeline.evidenceCoverage.reportDigest);
 
   const forged = structuredClone(stored);
   forged.body.deliveryProjection.textHash = `sha256:${"9".repeat(64)}`;
   assert.equal(EvidenceCoverageRecordSchema.safeParse(forged).success, false);
 });
 
-test("insufficient Evidence Coverage cannot be approved or consumed", async (context) => {
+test("action-specific gates preserve main read/write semantics", async (context) => {
   const prepared = await prepareGoldenPipeline(context, "unit-test-noise");
   const review = await startPipelineReview(prepared.store, prepared.assessment);
-  assert.equal(review.evidenceCoverage?.body.result.coverage, 60);
-  assert.equal(review.evidenceCoverage?.body.gate.decision, "gather-more-evidence");
-  assert.equal(review.evidenceCoverage?.body.deliveryProjection.status, "blocked");
+  assert.ok(review.evidenceCoverage);
+  const report = review.evidenceCoverage.body.result;
+  assert.equal(report.verdict, "insufficient");
+
+  const readGate = evidenceCoverageGateFor(review, "read");
+  assert.deepEqual(readGate && {
+    decision: readGate.decision,
+    enforcement: readGate.enforcement,
+    exitCode: readGate.exitCode,
+  }, { decision: "proceed", enforcement: "advisory", exitCode: 0 });
+
+  const writeGate = createEvidenceCoverageGateV2(report, "write");
+  assert.deepEqual({
+    decision: writeGate.decision,
+    enforcement: writeGate.enforcement,
+    exitCode: writeGate.exitCode,
+  }, { decision: "gather-more-evidence", enforcement: "blocking", exitCode: 2 });
   await assert.rejects(
-    () => recordUserDecision(
-      prepared.store,
-      review.binding.anchorCaseHandle,
-      review.binding,
-      "approve",
-    ),
-    /Evidence Coverage is insufficient/,
+    () => assertStoredEvidenceCoveragePermits(prepared.store, review.state, "not-approved"),
+    /insufficient/,
   );
 });
 
-test("partial Evidence Coverage binds its warning into the exact delivered prompt", async (context) => {
+test("partial delivery keeps the exact main projection and records warning separately", async (context) => {
   const prepared = await prepareGoldenPipeline(context, "unit-test-noise");
   const source = prepared.preparation.root.intake.sources
     .find(({ artifact }) => artifact.id === "unit-implementation")?.artifact;
@@ -92,55 +91,23 @@ test("partial Evidence Coverage binds its warning into the exact delivered promp
       },
     },
   });
-  assert.equal(record.body.result.coverage, 90);
   assert.equal(record.body.result.verdict, "partial");
-  assert.equal(record.body.gate.enforcement, "caution");
-  assert.equal(record.body.deliveryProjection.status, "sendable");
-  assert.ok(record.body.deliveryProjection.text?.startsWith(PARTIAL_EVIDENCE_WARNING));
-  assert.match(record.body.deliveryProjection.text ?? "", /Do not infer unsupported facts/);
-  assert.match(record.body.deliveryProjection.text ?? "", /Do not modify unrelated files/);
-  assert.equal(
-    record.body.deliveryProjection.textHash,
-    hashText(record.body.deliveryProjection.text ?? ""),
-  );
+  assert.equal(record.body.gate.requestedAction, "read");
+  assert.equal(record.body.gate.enforcement, "advisory");
+  assert.equal(record.body.deliveryProjection.text, prepared.assessment.body.projection.text);
+  assert.equal(record.body.deliveryProjection.textHash, prepared.assessment.body.projection.textHash);
+  assert.ok(record.body.deliveryProjection.warning?.startsWith(PARTIAL_EVIDENCE_WARNING));
+
+  const writeGate = createEvidenceCoverageGateV2(record.body.result, "write");
+  assert.equal(writeGate.decision, "proceed");
+  assert.equal(writeGate.enforcement, "caution");
 });
 
-test("v2 pipeline review bindings cannot authorize current work without a sidecar", async (context) => {
+test("sufficient read delivery remains the exact main prepared projection", async (context) => {
   const prepared = await prepareGoldenPipeline(context, "ci-noise-gap");
   const review = await startPipelineReview(prepared.store, prepared.assessment);
-  assert.ok(review.state.schemaVersion === 3 && review.state.pipeline !== null);
-  const { evidenceCoverage: _evidenceCoverage, ...legacyPipeline } = review.state.pipeline;
-  const legacyState = {
-    ...review.state,
-    schemaVersion: 2 as const,
-    pipeline: legacyPipeline,
-  };
-  await assert.rejects(
-    () => assertStoredEvidenceCoveragePermits(
-      prepared.store,
-      legacyState,
-      "not-approved",
-    ),
-    /Re-prepare through the current pipeline/,
-  );
-});
-
-test("sufficient coverage approval consumes the sidecar-bound delivery", async (context) => {
-  const prepared = await prepareGoldenPipeline(context, "ci-noise-gap");
-  const pending = await startPipelineReview(prepared.store, prepared.assessment);
-  const approved = await recordUserDecision(
-    prepared.store,
-    pending.binding.anchorCaseHandle,
-    pending.binding,
-    "approve",
-  );
-  assert.ok(approved.state.decision);
-  const consumed = await consumeApprovedReview(
-    prepared.store,
-    approved.binding.anchorCaseHandle,
-    approved.binding,
-    approved.state.decision.id,
-  );
-  assert.equal(consumed.preparedText, approved.evidenceCoverage?.body.deliveryProjection.text);
-  assert.equal(consumed.deliveryDigest, approved.evidenceCoverage?.body.deliveryDigest);
+  assert.ok(review.evidenceCoverage);
+  assert.equal(review.evidenceCoverage.body.result.verdict, "sufficient");
+  assert.equal(review.evidenceCoverage.body.deliveryProjection.text, prepared.assessment.body.projection.text);
+  assert.equal(review.evidenceCoverage.body.deliveryProjection.text, prepared.preparation.document.context.preparedText);
 });

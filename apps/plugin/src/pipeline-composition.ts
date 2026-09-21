@@ -15,12 +15,12 @@ import type {
   ContextPipelineDependencies,
   ContextPipelineProjectionFactory,
   EvidenceCoverageV2Ports,
+  EvidenceRetrievalCapability,
   ValidatedReview,
 } from "@context-overflow/review";
 import type { LocalFileScope } from "@context-overflow/intake";
 import { createConfiguredSourceResolver } from "./evidence-coverage/configured-source-resolver.js";
 import { pluginRunIdentityProviders } from "./evidence-coverage/run-identity.js";
-import type { EvidenceRetrievalCapability } from "@context-overflow/review";
 
 export const BINARY_PIPELINE_POLICY = SHARED_BINARY_PIPELINE_POLICY;
 

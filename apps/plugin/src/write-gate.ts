@@ -1,4 +1,4 @@
-import { inspectReceipt, loadReview, readStoredReview } from "@context-overflow/review";
+import { inspectReceipt, readStoredReview } from "@context-overflow/review";
 import { loadConfig } from "./config.js";
 import { publicError } from "./errors.js";
 import { openConfiguredStore } from "./store.js";
@@ -151,10 +151,9 @@ export type WriteGateStatus =
     status: "ready";
     verdict: "sufficient" | "partial" | "insufficient" | "invalid";
     decision: "proceed" | "gather-more-evidence";
-    percent: number | null;
+    percent: number;
     reviewStatus: "pending" | "approved" | "rejected";
     readiness: "unvalidated" | "ready" | "needs-evidence" | "blocked";
-    integrity: "validated" | "failed" | "unverified";
   }
   | { status: "unavailable"; code: string };
 
@@ -170,34 +169,27 @@ export async function readWriteGate(configPath = process.env.CONTEXT_OVERFLOW_CO
     if (stored === null || stored.state.status === "invalidated") {
       return { status: "unavailable", code: "missing-review" };
     }
-    const review = await loadReview(store, stored.state.anchorCaseHandle);
-    if (review.pipeline !== undefined) {
-      const sidecar = review.evidenceCoverage;
-      if (review.state.schemaVersion !== 3 || sidecar === undefined) {
-        return { status: "unavailable", code: "reprepare-required" };
-      }
-      return {
-        status: "ready",
-        verdict: sidecar.body.result.verdict,
-        decision: sidecar.body.gate.decision,
-        percent: sidecar.body.result.coverage,
-        reviewStatus: review.state.status === "invalidated" ? "pending" : review.state.status,
-        readiness: review.preparation.document.context.readiness.status,
-        integrity: review.preparation.integrity,
-      };
-    }
     const receipt = await inspectReceipt(store, stored.state.anchorCaseHandle);
-    if (receipt.schemaVersion !== 1) {
-      return { status: "unavailable", code: "reprepare-required" };
-    }
+    const score = receipt.schemaVersion === 1
+      ? {
+          verdict: receipt.gate.sufficiency.verdict,
+          percent: receipt.gate.sufficiency.percent,
+        }
+      : {
+          verdict: receipt.evidenceCoverage.verdict,
+          percent: receipt.evidenceCoverage.coverage ?? 0,
+        };
     return {
       status: "ready",
-      verdict: receipt.gate.sufficiency.verdict,
-      decision: receipt.gate.decision,
-      percent: receipt.gate.sufficiency.percent,
+      verdict: score.verdict,
+      decision: receipt.schemaVersion === 1
+        ? receipt.gate.decision
+        : score.verdict === "sufficient" || score.verdict === "partial"
+          ? "proceed"
+          : "gather-more-evidence",
+      percent: score.percent,
       reviewStatus: receipt.status,
       readiness: receipt.readiness.status,
-      integrity: "validated",
     };
   } catch (error) {
     const code = publicError(error).code;
@@ -217,26 +209,16 @@ export function enforceWriteGate(status: WriteGateStatus): WriteGateEnforcement 
       message: `Context Overflow could not validate the active evidence gate (${status.code}). Prepare and inspect a current receipt before a durable write.`,
     };
   }
-  if (status.integrity !== "validated") {
+  if (status.verdict === "insufficient" || status.verdict === "invalid") {
     return {
       decision: "deny",
-      message: status.integrity === "failed"
-        ? "Context Overflow blocked this durable write because protected evidence integrity verification failed. Reprepare from trusted source evidence."
-        : "Context Overflow blocked this durable write because this pipeline assessment has not completed real evidence integrity verification. Reprepare it first.",
-    };
-  }
-  if (status.verdict === "invalid" || status.verdict === "insufficient") {
-    return {
-      decision: "deny",
-      message: status.verdict === "invalid"
-        ? "Context Overflow blocked this durable write because Evidence Coverage v2 is invalid."
-        : `Context Overflow blocked this durable write: Evidence Coverage v2 is ${status.percent}% and insufficient. Add the required evidence and prepare again.`,
+      message: `Context Overflow blocked this durable write: evidence sufficiency is ${status.percent}% and the causal evidence is insufficient. Add the named evidence and prepare again.`,
     };
   }
   if (status.verdict === "partial") {
     return {
       decision: "caution",
-      message: `Context Overflow Evidence Coverage v2 is partial (${status.percent}%). The durable action may proceed, but the recorded evidence gaps must remain explicit.`,
+      message: `Context Overflow evidence is partial (${status.percent}%). The durable action may proceed, but the recorded evidence gaps must remain explicit.`,
     };
   }
   return { decision: "allow" };

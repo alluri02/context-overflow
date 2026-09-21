@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "packages/core" },
+    { "path": "packages/model-selection" },
     { "path": "packages/classifiers" },
     { "path": "packages/intake" },
     { "path": "packages/evidence" },
@@ -10,7 +11,9 @@
     { "path": "packages/review" },
     { "path": "packages/casefile" },
     { "path": "packages/eval" },
+    { "path": "packages/observability" },
     { "path": "apps/preview" },
+    { "path": "apps/dashboard" },
     { "path": "apps/cli" },
     { "path": "apps/plugin" },
     { "path": "apps/plugin/tsconfig.worker.json" }

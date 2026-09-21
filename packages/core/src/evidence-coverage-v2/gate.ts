@@ -34,17 +34,18 @@ export function createEvidenceCoverageGateV2(
   report: EvidenceCoverageV2Report,
   requestedAction: "read" | "write",
 ): EvidenceCoverageGateV2 {
-  const decision = report.verdict === "sufficient" || report.verdict === "partial"
-    ? "proceed" as const : "gather-more-evidence" as const;
+  const blocking = requestedAction === "write"
+    && (report.verdict === "insufficient" || report.verdict === "invalid");
+  const decision = blocking ? "gather-more-evidence" as const : "proceed" as const;
   return EvidenceCoverageGateV2Schema.parse({
     method: "evidence-coverage-gate-v2",
     workflow: report.workflow,
     requestedAction,
     decision,
-    enforcement: report.verdict === "sufficient"
+    enforcement: requestedAction === "read" || report.verdict === "sufficient"
       ? "advisory"
       : report.verdict === "partial" ? "caution" : "blocking",
-    exitCode: report.proposedExitCode,
+    exitCode: blocking ? report.proposedExitCode : 0,
     reportDigest: report.reportDigest,
     reasons: report.verdict === "sufficient"
       ? []

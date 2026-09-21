@@ -1,5 +1,5 @@
 import type { EvidenceCoverageFactProvider } from "../provider-registry.js";
-import { provenanceForRecords, record } from "./support.js";
+import { matchingFailureEvidence, provenanceForRecords, record } from "./support.js";
 
 export const eventSequenceFactProvider = Object.freeze({
   id: "event_sequence",
@@ -16,19 +16,23 @@ export const eventSequenceFactProvider = Object.freeze({
       const evidenceIds = records.map(({ occurrence }) => occurrence.evidenceId);
       orderedEventCount += records.length;
       const categories = new Set(records.map(({ occurrence }) => occurrence.category));
-      const causalEvidenceIds = new Set(
-        material.failure.causalSignals.flatMap((signal) => signal.evidenceIds),
-      );
+      const hasCausalFacts = material.failure.nestedCauses.length > 0
+        || material.failure.messages.some((message) =>
+          /\b(?:caused by|root cause|inner exception|because)\b/i.test(message)
+          || /\berror\s+[A-Z]{1,8}\d+\b/.test(message));
       const hasObserved = records.some(({ occurrence }) =>
         occurrence.category === "error-message"
         || occurrence.category === "exception-type"
         || occurrence.category === "failing-test");
       const hasLocation = categories.has("stack-frame");
-      const hasCausal = records.some(({ occurrence }) =>
-        causalEvidenceIds.has(occurrence.evidenceId));
-      const selfContainedCause = material.failure.causalSignals.some((signal) =>
-        signal.kind === "compiler-diagnostic" || signal.kind === "infrastructure-cause")
-        && hasCausal;
+      const selfContainedCause = material.failure.messages.some((message) =>
+        /\berror\s+[A-Z]{1,8}\d+\b/.test(message));
+      const causalTexts = material.failure.nestedCauses
+        .flatMap(({ type, message }) => [type, message]);
+      const matchedCausal = selfContainedCause
+        ? material.accessibleEvidenceIds
+        : matchingFailureEvidence(context, material.failure, causalTexts).accessible;
+      const hasCausal = hasCausalFacts && matchedCausal.length > 0;
       const status = hasObserved
         && ((records.length >= 2 && (hasLocation || hasCausal)) || selfContainedCause)
         ? "satisfied" : hasObserved ? "partial" : "absent";

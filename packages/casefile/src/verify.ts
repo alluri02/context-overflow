@@ -25,7 +25,6 @@ const CHECKS = [
   "replay-digest",
 ] as const;
 const PIPELINE_CHECKS = ["pipeline-binding", "portable-omissions"] as const;
-const V3_CHECKS = ["evidence-coverage", "delivery-binding"] as const;
 
 function fail(code: CaseFileError["code"], check: string, detail: string): never {
   throw new CaseFileError(code, `Case file check "${check}" failed: ${detail} The case file is rejected; no partial content is returned.`);
@@ -34,7 +33,7 @@ function fail(code: CaseFileError["code"], check: string, detail: string): never
 export function parseCaseFile(input: unknown): CaseFile {
   if (typeof input === "object" && input !== null && !Array.isArray(input)) {
     const version = (input as { readonly schemaVersion?: unknown }).schemaVersion;
-    if (typeof version === "number" && version !== 1 && version !== 2 && version !== 3) {
+    if (typeof version === "number" && version !== 1 && version !== 2) {
       throw new CaseFileError("unsupported-version", `unsupported-version: context-overflow case-file schema version ${version} is not supported.`);
     }
   }
@@ -108,45 +107,26 @@ export function verifyCaseFile(input: unknown): VerifiedCaseFile {
       fail("evidence-mismatch", "omission-membership", `Omission ${omission.transformationId} has a range that contradicts its recorded byte length.`);
     }
   }
-  if (file.schemaVersion !== 3) {
-    const credit = file.sufficiency.requirements.reduce((sum, requirement) => sum + requirement.credit, 0);
-    if (Math.round(credit) !== file.sufficiency.percent) {
-      fail("evidence-mismatch", "sufficiency-arithmetic", "The recorded score is not the exact sum of its requirement credit.");
+  const credit = file.sufficiency.requirements.reduce((sum, requirement) => sum + requirement.credit, 0);
+  if (Math.round(credit) !== file.sufficiency.percent) {
+    fail("evidence-mismatch", "sufficiency-arithmetic", "The recorded score is not the exact sum of its requirement credit.");
+  }
+  for (const requirement of file.sufficiency.requirements) {
+    if (requirement.satisfiedBy.some((id) => !seen.has(id))) {
+      fail("evidence-mismatch", "sufficiency-derivation", `Requirement ${requirement.id} cites an occurrence that this case file does not carry.`);
     }
-    for (const requirement of file.sufficiency.requirements) {
-      if (requirement.satisfiedBy.some((id) => !seen.has(id))) {
-        fail("evidence-mismatch", "sufficiency-derivation", `Requirement ${requirement.id} cites an occurrence that this case file does not carry.`);
-      }
-    }
-    if (file.gate.statement !== file.sufficiency.statement
-      || JSON.stringify(file.gate.sufficiency) !== JSON.stringify(file.sufficiency)) {
-      fail("evidence-mismatch", "gate-consistency", "The recorded gate does not carry the same sufficiency report shown beside it.");
-    }
-    if (file.gate.inputs.evidenceCount !== file.evidence.length
-      || file.gate.inputs.sourceCount !== file.sources.length) {
-      fail("evidence-mismatch", "gate-consistency", "The recorded gate inputs contradict the bundled sources or evidence.");
-    }
-  } else {
-    if (file.gate.reportDigest !== file.evidenceCoverage.reportDigest) {
-      fail("evidence-mismatch", "evidence-coverage", "The v2 gate does not bind the recorded Evidence Coverage report.");
-    }
-    const cited = new Set(file.evidenceCoverage.parameters.flatMap(
-      ({ supportingEvidenceIds }) => supportingEvidenceIds,
-    ));
-    const unknown = [...cited].find((id) => !seen.has(id));
-    if (unknown !== undefined) {
-      fail("evidence-mismatch", "evidence-coverage", `Evidence Coverage cites missing occurrence ${unknown}.`);
-    }
-    if (!("schemaVersion" in file.binding) || file.binding.schemaVersion !== 3
-      || file.delivery.sidecarDigest !== file.binding.pipeline.evidenceCoverage.digest
-      || file.delivery.deliveryDigest !== file.binding.pipeline.evidenceCoverage.deliveryDigest) {
-      fail("evidence-mismatch", "delivery-binding", "The case-file delivery identity does not match the v3 review binding.");
-    }
+  }
+  if (file.gate.statement !== file.sufficiency.statement
+    || JSON.stringify(file.gate.sufficiency) !== JSON.stringify(file.sufficiency)) {
+    fail("evidence-mismatch", "gate-consistency", "The recorded gate does not carry the same sufficiency report shown beside it.");
+  }
+  if (file.gate.inputs.evidenceCount !== file.evidence.length || file.gate.inputs.sourceCount !== file.sources.length) {
+    fail("evidence-mismatch", "gate-consistency", "The recorded gate inputs contradict the bundled sources or evidence.");
   }
   if (digestEvidence(file) !== file.evidenceDigest) {
     fail("digest-mismatch", "evidence-digest", "The recorded evidence digest does not match the exact bundled sources, occurrences and score.");
   }
-  if (file.schemaVersion === 2 || file.schemaVersion === 3) {
+  if (file.schemaVersion === 2) {
     const binary = file.pipeline.classificationEnvelope.binary;
     if (file.pipeline.classification.label !== binary.label
       || file.pipeline.classification.classifierVersion !== binary.classifierVersion
@@ -171,11 +151,7 @@ export function verifyCaseFile(input: unknown): VerifiedCaseFile {
   if (hashText(replayPrompt(replayInput)) !== file.replayPromptHash) {
     fail("digest-mismatch", "replay-digest", "The replay prompt this case file produces does not match its recorded digest.");
   }
-  const checkNames = file.schemaVersion === 3
-    ? [...CHECKS.filter((name) =>
-      name !== "sufficiency-arithmetic" && name !== "sufficiency-derivation"),
-    ...PIPELINE_CHECKS, ...V3_CHECKS]
-    : file.schemaVersion === 2 ? [...CHECKS, ...PIPELINE_CHECKS] : CHECKS;
+  const checkNames = file.schemaVersion === 2 ? [...CHECKS, ...PIPELINE_CHECKS] : CHECKS;
   return { file, checks: checkNames.map((name) => ({ name, passed: true })) };
 }
 
@@ -183,7 +159,6 @@ export function verifyCaseFile(input: unknown): VerifiedCaseFile {
 // requirements that depend only on them. Causal-chain and implicated-source additionally
 // depend on the full source text, which a case file deliberately does not carry.
 export function recheckEvidenceClasses(file: CaseFile): readonly { readonly id: string; readonly recorded: string; readonly recomputed: string; readonly agrees: boolean }[] {
-  if (file.schemaVersion === 3) return [];
   const count = (...categories: string[]): number => file.evidence.filter((entry) => categories.includes(entry.category)).length;
   const expected: Record<string, string> = {
     "failure-signal": count("error-message", "failing-test") > 0 ? "present" : "absent",
@@ -201,9 +176,9 @@ export function recheckEvidenceClasses(file: CaseFile): readonly { readonly id: 
 }
 
 export const CaseFileDiffSchema = z.strictObject({
-  from: z.strictObject({ caseHandle: z.string(), percent: z.number(), verdict: z.string(), producedAt: z.string() }),
-  to: z.strictObject({ caseHandle: z.string(), percent: z.number(), verdict: z.string(), producedAt: z.string() }),
-  sufficiencyDelta: z.number(),
+  from: z.strictObject({ caseHandle: z.string(), percent: z.number().int(), verdict: z.string(), producedAt: z.string() }),
+  to: z.strictObject({ caseHandle: z.string(), percent: z.number().int(), verdict: z.string(), producedAt: z.string() }),
+  sufficiencyDelta: z.number().int(),
   resolvedRequirements: z.array(z.string()),
   regressedRequirements: z.array(z.string()),
   addedSources: z.array(z.string()),
@@ -220,41 +195,6 @@ export const CaseFileDiffSchema = z.strictObject({
 export type CaseFileDiff = z.infer<typeof CaseFileDiffSchema>;
 
 export function diffCaseFiles(from: CaseFile, to: CaseFile): CaseFileDiff {
-  if (from.schemaVersion === 3 || to.schemaVersion === 3) {
-    const fromCoverage = from.schemaVersion === 3
-      ? from.evidenceCoverage
-      : { coverage: from.sufficiency.percent, verdict: from.sufficiency.verdict, parameters: [] };
-    const toCoverage = to.schemaVersion === 3
-      ? to.evidenceCoverage
-      : { coverage: to.sufficiency.percent, verdict: to.sufficiency.verdict, parameters: [] };
-    const fromPercent = fromCoverage.coverage ?? 0;
-    const toPercent = toCoverage.coverage ?? 0;
-    const fromSources = new Set(from.sources.map((source) => source.id));
-    const toSources = new Set(to.sources.map((source) => source.id));
-    const fromEvidence = new Set(from.evidence.map((entry) => entry.id));
-    const toEvidence = new Set(to.evidence.map((entry) => entry.id));
-    const before = new Map(fromCoverage.parameters.map(({ id, status }) => [id, status]));
-    const rankV2 = { "not-applicable": 0, absent: 1, conflicting: 1, partial: 2, satisfied: 3 } as const;
-    return CaseFileDiffSchema.parse({
-      from: { caseHandle: from.binding.caseHandle, percent: fromPercent, verdict: fromCoverage.verdict, producedAt: from.producedAt },
-      to: { caseHandle: to.binding.caseHandle, percent: toPercent, verdict: toCoverage.verdict, producedAt: to.producedAt },
-      sufficiencyDelta: toPercent - fromPercent,
-      resolvedRequirements: toCoverage.parameters.filter(({ id, status }) =>
-        rankV2[status] > rankV2[before.get(id) ?? "absent"]).map(({ id }) => id),
-      regressedRequirements: toCoverage.parameters.filter(({ id, status }) =>
-        rankV2[status] < rankV2[before.get(id) ?? "absent"]).map(({ id }) => id),
-      addedSources: [...toSources].filter((id) => !fromSources.has(id)),
-      removedSources: [...fromSources].filter((id) => !toSources.has(id)),
-      addedEvidence: [...toEvidence].filter((id) => !fromEvidence.has(id)).length,
-      removedEvidence: [...fromEvidence].filter((id) => !toEvidence.has(id)).length,
-      suppliedNamedFiles: [],
-      stillNamedButAbsent: [],
-      gateChanged: from.gate.decision !== to.gate.decision,
-      evidenceChanged: from.evidenceDigest !== to.evidenceDigest,
-      pipelineChanged: JSON.stringify(from.schemaVersion === 1 ? null : from.pipeline)
-        !== JSON.stringify(to.schemaVersion === 1 ? null : to.pipeline),
-    });
-  }
   const rank = { absent: 0, partial: 1, present: 2 } as const;
   const before = new Map(from.sufficiency.requirements.map((requirement) => [requirement.id, requirement.status]));
   const fromSources = new Set(from.sources.map((source) => source.id));

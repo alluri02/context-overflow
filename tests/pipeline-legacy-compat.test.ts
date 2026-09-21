@@ -76,7 +76,7 @@ test("outcome declaration preservation is opt-in for legacy extraction and enabl
   assert.deepEqual(legacyAgain, legacyEvidence);
 });
 
-test("legacy and v2 review envelopes remain readable while current pipeline metadata is v3", () => {
+test("legacy review envelopes remain readable and v2 pipeline metadata is explicit", () => {
   const handle = "blob:sha256:" + "1".repeat(64);
   const subject = {
     packageDigest: "sha256:" + "2".repeat(64),
@@ -89,7 +89,7 @@ test("legacy and v2 review envelopes remain readable while current pipeline meta
     generation: "00000000-0000-4000-8000-000000000001", revision: 1, ...subject,
   };
   assert.equal(ReviewBindingSchema.parse(legacy).revision, 1);
-  const historicalPipeline = ReviewBindingSchema.parse({
+  const pipeline = PipelineReviewBindingSchema.parse({
     schemaVersion: 2, ...legacy,
     pipeline: {
       assessment: { handle, digest: "sha256:" + "6".repeat(64), schemaVersion: 1 },
@@ -98,23 +98,7 @@ test("legacy and v2 review envelopes remain readable while current pipeline meta
       policy: { classifierVersion: "workflow-rules-v1", analysisVersion: "analysis-v1", reductionPolicyVersion: "v1" },
     },
   });
-  assert.ok("schemaVersion" in historicalPipeline);
-  assert.equal(historicalPipeline.schemaVersion, 2);
-  assert.equal(PipelineReviewBindingSchema.safeParse(historicalPipeline).success, false);
-  const currentPipeline = PipelineReviewBindingSchema.parse({
-    schemaVersion: 3,
-    ...legacy,
-    pipeline: {
-      ...historicalPipeline.pipeline,
-      evidenceCoverage: {
-        handle,
-        digest: "sha256:" + "8".repeat(64),
-        schemaVersion: 2,
-        deliveryDigest: "sha256:" + "9".repeat(64),
-      },
-    },
-  });
-  assert.equal(currentPipeline.schemaVersion, 3);
+  assert.equal(pipeline.schemaVersion, 2);
   assert.equal(ReviewStateSchema.safeParse({
     schemaVersion: 1, anchorCaseHandle: handle, caseHandle: handle, revision: 1,
     generation: legacy.generation, status: "pending", reason: "opened", subject, decision: null,

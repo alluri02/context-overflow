@@ -1,14 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import type {
-  LegacyReceiptSummary,
-  PipelineReceiptSummary,
-  PipelineReceiptSummaryV2,
-  ReceiptSummary,
-  ReviewSection,
-} from "@context-overflow/review";
+import type { ReceiptSummary, ReviewSection } from "@context-overflow/review";
 import { bindingKey } from "./api";
 import { display, Hash, humanize, Metadata, number, SectionHeading } from "./components";
 import { Ledger } from "./Ledger";
+import { ModelAdvicePanel } from "./ModelAdvicePanel";
 import { SourceWorkspace } from "./TextPanel";
 import type { SourceView } from "./TextPanel";
 import { useReceipt } from "./useReceipt";
@@ -79,7 +74,7 @@ function EvidenceUploadPanel({ summary, session }: { summary: ReceiptSummary; se
     {file && <p className="evidence-file">Selected: <strong>{display(file.name)}</strong> · {number(file.size)} bytes. No filesystem path is available to this page.</p>}
     {validation && <p className="evidence-validation" role="alert">{validation}</p>}
     {session.evidenceDelta && <div className="evidence-delta" role="status">
-      <strong>Evidence Coverage: {number(session.evidenceDelta.before)}% → {number(session.evidenceDelta.after)}%
+      <strong>Evidence Coverage score: {number(session.evidenceDelta.before)}% → {number(session.evidenceDelta.after)}%
         {" "}({session.evidenceDelta.delta >= 0 ? "+" : ""}{number(session.evidenceDelta.delta)})</strong>
       {session.evidenceDelta.resolved.length > 0 && <span>Improved: {session.evidenceDelta.resolved.map(humanize).join(", ")}.</span>}
       {session.evidenceDelta.suppliedReferences.length > 0 && <span>Now supplied: {session.evidenceDelta.suppliedReferences.map(display).join(", ")}.</span>}
@@ -88,97 +83,69 @@ function EvidenceUploadPanel({ summary, session }: { summary: ReceiptSummary; se
   </section>;
 }
 
-function SufficiencyPanel({ summary, session }: { summary: LegacyReceiptSummary; session: ReceiptSession }) {
-  const { sufficiency, decision, reasons } = summary.gate;
-  const tone = sufficiency.verdict === "sufficient" ? "success" : sufficiency.verdict === "partial" ? "warning" : "danger";
-  return <section className={`sufficiency-card is-${sufficiency.verdict}`} aria-labelledby="sufficiency-title">
+function SufficiencyPanel({ summary, session }: { summary: ReceiptSummary; session: ReceiptSession }) {
+  const legacy = summary.schemaVersion === 1;
+  const score = legacy ? summary.gate.sufficiency.percent : summary.evidenceCoverage.coverage;
+  const verdict = legacy ? summary.gate.sufficiency.verdict : summary.evidenceCoverage.verdict;
+  const tone = verdict === "sufficient" ? "success" : verdict === "partial" ? "warning" : "danger";
+  const statement = legacy
+    ? summary.gate.sufficiency.statement
+    : `Evidence Coverage is ${score === null ? "not scored" : `${number(score)}%`} (${verdict}).`;
+  return <section className={`sufficiency-card is-${verdict}`} aria-labelledby="sufficiency-title">
     <div className="card-title-row">
-      <h3 id="sufficiency-title">Evidence sufficiency</h3>
-      <span className={`badge ${tone}`}>{decision === "proceed" ? "Proceed" : "Gather more evidence"}</span>
+      <h3 id="sufficiency-title">Evidence Coverage score</h3>
+      <span className={`badge ${tone}`}>{summary.gate.decision === "proceed" ? "Proceed" : "Gather more evidence"}</span>
     </div>
     <div className="sufficiency-gauge">
-      <strong className="sufficiency-percent">{number(sufficiency.percent)}%</strong>
+      <strong className="sufficiency-percent">{score === null ? "N/A" : `${number(score)}%`}</strong>
       <div className="sufficiency-track" role="img"
-        aria-label={`Evidence sufficiency ${sufficiency.percent} percent, ${sufficiency.verdict}`}>
-        <span className={`sufficiency-fill is-${sufficiency.verdict}`} style={{ width: `${sufficiency.percent}%` }} />
+        aria-label={`Evidence Coverage ${score === null ? "not scored" : `${score} percent`}, ${verdict}`}>
+        <span className={`sufficiency-fill is-${verdict}`} style={{ width: `${score ?? 0}%` }} />
       </div>
     </div>
-    <p className="sufficiency-statement">{display(sufficiency.statement)}</p>
+    <p className="sufficiency-statement">{display(statement)}</p>
     <ul className="sufficiency-requirements">
-      {sufficiency.requirements.map((requirement) => <li key={requirement.id} className={`is-${requirement.status}`}>
-        <span className="requirement-mark" aria-hidden="true">{requirement.status === "present" ? "✓" : requirement.status === "partial" ? "~" : "✕"}</span>
-        <span className="requirement-label">{display(requirement.label)}</span>
-        <span className="requirement-weight">{number(requirement.weight)} pts · {humanize(requirement.status)}</span>
-        <span className="requirement-finding">{display(requirement.finding)}</span>
-        {requirement.nextAction && <span className="requirement-action">{display(requirement.nextAction)}</span>}
-      </li>)}
+      {legacy
+        ? summary.gate.sufficiency.requirements.map((requirement) => <li key={requirement.id} className={`is-${requirement.status}`}>
+            <span className="requirement-mark" aria-hidden="true">{requirement.status === "present" ? "✓" : requirement.status === "partial" ? "~" : "✕"}</span>
+            <span className="requirement-label">{display(requirement.label)}</span>
+            <span className="requirement-weight">{number(requirement.weight)} pts · {humanize(requirement.status)}</span>
+            <span className="requirement-finding">{display(requirement.finding)}</span>
+            {requirement.nextAction && <span className="requirement-action">{display(requirement.nextAction)}</span>}
+          </li>)
+        : summary.evidenceCoverage.parameters.map((parameter) => <li key={parameter.id} className={`is-${parameter.status}`}>
+            <span className="requirement-mark" aria-hidden="true">{parameter.status === "satisfied" ? "✓" : parameter.status === "partial" ? "~" : "✕"}</span>
+            <span className="requirement-label">{display(parameter.label)}</span>
+            <span className="requirement-weight">{number(Math.round(parameter.normalizedWeight * 100) / 100)} pts · {humanize(parameter.status)}</span>
+            <span className="requirement-finding">{display(parameter.finding)}</span>
+            {parameter.nextAction && <span className="requirement-action">{display(parameter.nextAction)}</span>}
+          </li>)}
     </ul>
-    {sufficiency.namedButAbsent.length > 0 && <div className="named-absent">
+    {legacy && summary.gate.sufficiency.namedButAbsent.length > 0 && <div className="named-absent">
       <strong>Named in the evidence, absent from this context:</strong>
-      <ul>{sufficiency.namedButAbsent.map((entry) => <li key={entry.reference}>
+      <ul>{summary.gate.sufficiency.namedButAbsent.map((entry) => <li key={entry.reference}>
         <code>{display(entry.reference)}</code> · {number(entry.occurrences)} reference{entry.occurrences === 1 ? "" : "s"}
       </li>)}</ul>
+    </div>}
+    {!legacy && <div className="token-note">
+      <span className="badge neutral">Authoritative score</span>
+      <p>The score and gate above come from <strong>evidence-coverage-v2</strong>. Pipeline verification remains separate and is not implemented, so no verification score or passed result is claimed.</p>
     </div>}
     <EvidenceUploadPanel summary={summary} session={session} />
     <details className="token-limitations">
       <summary>How this score is computed</summary>
-      <ul>{reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>
-      <p>{summary.gate.uncertainty}</p>
-      <Metadata value={summary.gate.inputs} label="Deterministic gate inputs" />
-    </details>
-  </section>;
-}
-
-function EvidenceCoveragePanel({
-  summary,
-  session,
-}: {
-  summary: PipelineReceiptSummaryV2;
-  session: ReceiptSession;
-}) {
-  const coverage = summary.evidenceCoverage;
-  const tone = coverage.verdict === "sufficient" ? "success"
-    : coverage.verdict === "partial" ? "warning" : "danger";
-  return <section className={`sufficiency-card is-${coverage.verdict}`} aria-labelledby="coverage-title">
-    <div className="card-title-row">
-      <div><span className="eyebrow">Authoritative gate</span><h3 id="coverage-title">Evidence Coverage v2</h3></div>
-      <span className={`badge ${tone}`}>{summary.gate.decision === "proceed" ? "Proceed" : "Gather more evidence"}</span>
-    </div>
-    <div className="sufficiency-gauge">
-      <strong className="sufficiency-percent">
-        {coverage.coverage === null ? "Not scored" : `${number(coverage.coverage)}%`}
-      </strong>
-      <div className="sufficiency-track" role="img"
-        aria-label={coverage.coverage === null
-          ? `Evidence Coverage invalid, ${coverage.verdict}`
-          : `Evidence Coverage ${coverage.coverage} percent, ${coverage.verdict}`}>
-        <span className={`sufficiency-fill is-${coverage.verdict}`} style={{ width: `${coverage.coverage ?? 0}%` }} />
-      </div>
-    </div>
-    <p>Verdict: <strong>{humanize(coverage.verdict)}</strong>. Enforcement: {humanize(summary.gate.enforcement)}.</p>
-    <ul className="sufficiency-requirements">
-      {coverage.parameters.map((parameter) => <li key={parameter.id} className={`is-${parameter.status}`}>
-        <span className="requirement-mark" aria-hidden="true">
-          {parameter.status === "satisfied" ? "✓" : parameter.status === "partial" ? "~" : "✕"}
-        </span>
-        <span className="requirement-label">{display(parameter.label)}</span>
-        <span className="requirement-weight">
-          {number(parameter.baseWeight)} base · {number(parameter.normalizedWeight)} normalized · {number(parameter.earnedPoints)} earned
-        </span>
-        <span className="requirement-finding">{display(parameter.finding)}</span>
-        {parameter.nextAction && <span className="requirement-action">{display(parameter.nextAction)}</span>}
-      </li>)}
-    </ul>
-    <EvidenceUploadPanel summary={summary} session={session} />
-    <details className="token-limitations">
-      <summary>Gate reasons and delivery identity</summary>
       <ul>{summary.gate.reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>
-      <Metadata value={summary.pipeline.delivery} label="Bound delivery projection" />
+      <p>{legacy ? summary.gate.uncertainty : summary.evidenceCoverage.uncertainty}</p>
+      <Metadata value={legacy ? summary.gate.inputs : {
+        reportDigest: summary.evidenceCoverage.reportDigest,
+        assessmentDigest: summary.evidenceCoverage.assessmentDigest,
+        gate: summary.gate,
+      }} label="Deterministic gate inputs" />
     </details>
   </section>;
 }
 
-type PipelineSummary = PipelineReceiptSummary;
+type PipelineSummary = NonNullable<ReceiptSummary["pipeline"]>;
 type PipelineFinding = PipelineSummary["cq"]["findings"][number];
 type PipelineEvaluation = PipelineSummary["cq"]["evaluations"][number];
 
@@ -217,8 +184,9 @@ function FindingRow({ finding }: { finding: PipelineFinding }) {
   </div>;
 }
 
-function PipelineOverview({ summary }: { summary: PipelineReceiptSummaryV2 }) {
+function PipelineOverview({ summary }: { summary: ReceiptSummary }) {
   const pipeline = summary.pipeline;
+  if (pipeline === undefined) return null;
   const canonical = pipeline.cq.evaluations.filter(({ detectorId }) => detectorId !== "legacy-conflict");
   const additional = pipeline.cq.evaluations.filter(({ detectorId }) => detectorId === "legacy-conflict");
   const gaps = pipeline.cq.findings.filter(({ category }) => category === "gap");
@@ -243,8 +211,7 @@ function PipelineOverview({ summary }: { summary: PipelineReceiptSummaryV2 }) {
       </div>
     </div>
     <p>{display(pipeline.classification.reason)}</p>
-    <p><span className="badge neutral">Rohit pipeline facts</span>{" "}
-      Protect and verify remain upstream placeholders; validated preparation integrity and the Evidence Coverage sidecar authorize delivery.</p>
+    <p><span className="badge warning">Verification pending</span>{" "}Verification is not implemented; its decision is not evaluated and no verification score is available.</p>
     <h4>Canonical CQ evaluations</h4>
     <div className="warning-counts">
       {canonical.map((evaluation) => <EvaluationRow key={evaluation.detectorId} evaluation={evaluation} />)}
@@ -271,16 +238,8 @@ function PipelineOverview({ summary }: { summary: PipelineReceiptSummaryV2 }) {
 function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSummary; session: ReceiptSession; onWarnings: () => void }) {
   const tokenizer = summary.tokenChange.after.tokenizer;
   const delta = summary.tokenChange.delta;
-  const canProceed = summary.schemaVersion === 2
-    ? summary.gate.decision === "proceed"
-    : summary.readiness.status === "ready";
-  const readinessReasons = summary.readiness.status === "ready"
-    ? []
-    : summary.readiness.reasons;
   return <>
-    {summary.schemaVersion === 2
-      ? <EvidenceCoveragePanel summary={summary} session={session} />
-      : <SufficiencyPanel summary={summary} session={session} />}
+    <SufficiencyPanel summary={summary} session={session} />
     <section className="warning-card" aria-labelledby="signals-title">
       <div className="card-title-row"><h3 id="signals-title">Developer signals</h3><span className="badge neutral">Deterministic</span></div>
       <div className="warning-counts">
@@ -290,7 +249,8 @@ function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSum
         </div>)}
       </div>
     </section>
-    {summary.schemaVersion === 2 && <PipelineOverview summary={summary} />}
+    <PipelineOverview summary={summary} />
+    <ModelAdvicePanel binding={summary.binding} originalTokens={summary.tokenChange.before.count} />
     <div className="metrics-grid">
       <div className="metric"><span className="field-label">Original rendered tokens</span><strong>{number(summary.tokenChange.before.count)}</strong>
         <span>{number(summary.original.utf8Bytes)} original source bytes</span><small>UTF-8 · source content only</small></div>
@@ -313,15 +273,13 @@ function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSum
       <Metadata value={summary.tokenChange} label="Exact token-count metadata" />
     </details>}
     <div className="readiness-grid">
-      <section className={`readiness-card ${canProceed ? "is-ready" : "is-blocked"}`} aria-labelledby="readiness-title">
-        <div className="card-title-row"><h3 id="readiness-title">Integrity & readiness</h3><span className={`badge ${canProceed ? "success" : "danger"}`}>{humanize(summary.readiness.status)}</span></div>
-        <p>The local server validated this receipt’s identity and preparation. {summary.schemaVersion === 2
-          ? "Evidence Coverage is the approval authority; Rohit's readiness facts remain supporting detail."
-          : "Readiness is a separate gate—not your approval."}</p>
-        {canProceed
-          ? <p className="readiness-conclusion">Eligible for an explicit human decision. Warnings may still need your attention.</p>
-          : <><strong className="readiness-conclusion">Approval is blocked. Recorded reasons:</strong><ul className="readiness-reasons">
-            {readinessReasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}
+      <section className={`readiness-card ${summary.readiness.status === "ready" ? "is-ready" : "is-blocked"}`} aria-labelledby="readiness-title">
+        <div className="card-title-row"><h3 id="readiness-title">Integrity & readiness</h3><span className={`badge ${summary.readiness.status === "ready" ? "success" : "danger"}`}>{humanize(summary.readiness.status)}</span></div>
+        <p>The local server validated this receipt’s identity and integrity. Readiness is a separate gate—not your approval.</p>
+        {summary.readiness.status === "ready"
+          ? <p className="readiness-conclusion">Ready for an explicit human decision. Warnings may still need your attention.</p>
+          : <><strong className="readiness-conclusion">Approval is blocked. Readiness reasons:</strong><ul className="readiness-reasons">
+            {summary.readiness.reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}
           </ul></>}
       </section>
       <section className="warning-card" aria-labelledby="warnings-title">
@@ -356,10 +314,7 @@ function ReceiptOverview({ summary, session, onWarnings }: { summary: ReceiptSum
 function DecisionPanel({ summary, session }: { summary: ReceiptSummary; session: ReceiptSession }) {
   const acknowledgeId = useId();
   const digestsId = useId();
-  const coverageBlocked = summary.schemaVersion === 2
-    && summary.gate.decision !== "proceed";
-  const disabled = session.busy || summary.status !== "pending" || coverageBlocked
-    || (summary.schemaVersion === 1 && summary.readiness.status !== "ready");
+  const disabled = session.busy || summary.readiness.status !== "ready" || summary.status !== "pending";
   return <section className="decision-section" id="local-decision" aria-labelledby="decision-title">
     <div className="decision-header">
       <div><span className="eyebrow">03 / Your decision</span><h2 id="decision-title">
@@ -468,7 +423,7 @@ export function App() {
       </section>
       <aside className="privacy-note" aria-label="Local review privacy boundary">
         <span className="privacy-icon" aria-hidden="true">⌂</span>
-        <div><strong>Preparation, inspection, evidence addition and approval stay local.</strong><p>This page talks only to its same-origin <code>127.0.0.1</code> server and makes no model, analytics, telemetry, font or remote-service requests. Approval records a local decision and sends nothing. Only a later explicit <code>context_handoff</code> sends the frozen approved payload to the owner-configured Copilot runtime.</p></div>
+        <div><strong>Preparation, inspection, evidence addition and approval stay local.</strong><p>This page talks only to its same-origin <code>127.0.0.1</code> server and makes no direct inference, analytics, telemetry, font or remote-service requests. When model review is enabled, that server reads the joined host session's model metadata; only explicit model acceptance requests a host model change. Approval records a local decision and sends nothing. Only a later explicit <code>context_handoff</code> sends the frozen approved payload to the owner-configured Copilot runtime.</p></div>
       </aside>
       <p className="store-note"><strong>One active review per trusted store.</strong> Other tabs and processes can supersede it. Opening or refreshing this page is read-only; it never starts or reopens a review.</p>
       <div className="review-toolbar">

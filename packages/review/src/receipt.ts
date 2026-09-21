@@ -3,14 +3,12 @@ import {
   compareSufficiency, createSourceIndex, hashText, evaluateEvidenceGate, formatSufficiency, deriveDeveloperSignals, deriveMissingFacts,
   deriveModelFitFacts, deriveReductionFacts, deriveRepetitionCandidates, deriveRepetitionFacts, deriveSourceMatches,
   gateFor, SourceMatchesReportSchema, withExactContentMatches,
-  CqEvaluationSchema, CompressionMetadataSchema, FindingSchema, MissingFactsReportSchema,
-  EvidenceCoverageGateV2Schema, EvidenceCoverageV2IdentitySchema,
-  HashSchema, IdentifierSchema, PipelineClassificationEnvelopeSchema, PipelinePolicyIdentitySchema, ProjectionBindingSchema,
-  RepetitionCandidatesSchema,
+  EvidenceCoverageGateV2Schema, HashSchema, IdentifierSchema, PipelineClassificationEnvelopeSchema, PipelinePolicyIdentitySchema, ProjectionBindingSchema,
+  ProtectionResultSchema, SufficiencyReportSchema,
 } from "@context-overflow/core";
 import type {
   ArtifactType, ContextWarning, EvidenceCoverage, EvidencePriority, EvidenceSpan,
-  EvidenceCoverageGateV2, EvidenceCoverageV2Report, EvidenceGate, Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord, DeveloperSignalMatrix,
+  EvidenceCoverageGateV2, EvidenceGate, Readiness, RestorationChoice, SourceMapping, SourceRange, TokenChange, TransformationRecord, DeveloperSignalMatrix,
   BinaryWorkflowClassification, MissingFactsReport,
   PipelineAssessment, ProjectionBinding, ReductionFacts, RepetitionCandidates,
   RepetitionFacts, SourceMatchesReport,
@@ -27,8 +25,16 @@ import { assertCurrent, loadReview } from "./workflow.js";
 import type { ValidatedReview } from "./workflow.js";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { classifyWorkflow } from "@context-overflow/classifiers";
+import { PipelineFactsSummarySchema } from "./pipeline-facts-schema.js";
+export { PipelineFactsSummarySchema } from "./pipeline-facts-schema.js";
 import {
-  EvidenceCoverageDeliveryProjectionSchema,
+  EvidenceCoverageDeltaSchema,
+  EvidenceCoverageReceiptSchema,
+  evidenceCoverageMissing,
+  evidenceCoverageStatement,
+  projectEvidenceCoverage,
+  type EvidenceCoverageDelta,
+  type EvidenceCoverageReceipt,
   type EvidenceCoverageRecord,
 } from "./evidence-coverage-v2/index.js";
 
@@ -51,142 +57,12 @@ export type CompletenessReceipt = Pick<CompletenessReport, "method" | "status"> 
 export type RepetitionReceipt = { method: "cq04-repetition-v1"; groupCount: number; foldableCount: number; nonFoldableCount: number };
 export type WorkflowReceipt = Pick<ReturnType<typeof classifyWorkflow>, "label" | "confidence" | "ambiguous" | "reason">;
 
-export const EvidenceCoverageReceiptSchema = z.strictObject({
-  method: z.literal("evidence-coverage-v2"),
-  schemaVersion: z.literal(2),
-  status: z.enum(["available", "invalid"]),
-  workflow: z.enum(["ci-failure", "bug-fix"]),
-  identity: EvidenceCoverageV2IdentitySchema,
-  coverage: z.number().min(0).max(100).nullable(),
-  verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
-  action: z.enum(["block", "caution", "proceed"]),
-  proposedExitCode: z.union([z.literal(0), z.literal(2), z.literal(3)]),
-  parameters: z.array(z.strictObject({
-    id: IdentifierSchema,
-    label: z.string().min(1),
-    status: z.enum(["satisfied", "partial", "absent", "conflicting", "not-applicable"]),
-    baseWeight: z.number().int().positive().max(100),
-    normalizedWeight: z.number().min(0).max(100),
-    earnedPoints: z.number().min(0).max(100),
-    conflict: z.boolean(),
-    finding: z.string().min(1),
-    nextAction: z.string().min(1).nullable(),
-  })).max(10),
-  failedGates: z.array(z.strictObject({
-    id: IdentifierSchema,
-    label: z.string().min(1),
-    finding: z.string().min(1),
-    nextAction: z.string().min(1),
-  })).max(32),
-  hasConflicts: z.boolean(),
-  reportDigest: HashSchema,
-}).superRefine((report, context) => {
-  const invalid = report.status === "invalid";
-  if (invalid !== (report.coverage === null && report.verdict === "invalid"
-    && report.action === "block" && report.proposedExitCode === 3
-    && report.parameters.length === 0 && report.failedGates.length === 0)) {
-    context.addIssue({
-      code: "custom",
-      message: "Invalid Evidence Coverage receipts must have null coverage and no scored parameters.",
-    });
-  }
-  if (!invalid && (report.coverage === null || report.verdict === "invalid"
-    || report.proposedExitCode === 3)) {
-    context.addIssue({
-      code: "custom",
-      message: "Available Evidence Coverage receipts must carry a numeric scored verdict.",
-    });
-  }
-});
-export type EvidenceCoverageReceipt = z.infer<typeof EvidenceCoverageReceiptSchema>;
-
-export function projectEvidenceCoverage(
-  report: EvidenceCoverageV2Report,
-): EvidenceCoverageReceipt {
-  return EvidenceCoverageReceiptSchema.parse({
-    method: report.method,
-    schemaVersion: report.schemaVersion,
-    status: report.status,
-    workflow: report.workflow,
-    identity: report.identity,
-    coverage: report.coverage,
-    verdict: report.verdict,
-    action: report.action,
-    proposedExitCode: report.proposedExitCode,
-    parameters: report.parameters.map((parameter) => ({
-      id: parameter.id,
-      label: parameter.label,
-      status: parameter.status,
-      baseWeight: parameter.baseWeight,
-      normalizedWeight: parameter.normalizedWeight,
-      earnedPoints: parameter.earnedPoints,
-      conflict: parameter.conflict,
-      finding: parameter.finding,
-      nextAction: parameter.nextAction,
-    })),
-    failedGates: report.failedGates.map(({ id, label, finding, nextAction }) => ({
-      id,
-      label,
-      finding,
-      nextAction,
-    })),
-    hasConflicts: report.hasConflicts,
-    reportDigest: report.reportDigest,
-  });
-}
-
-export const PipelineFactsSummarySchema = z.strictObject({
-  assessment: z.strictObject({ handle: z.string(), digest: HashSchema, schemaVersion: z.literal(1) }),
-  projection: z.strictObject({
-    digest: HashSchema, schemaVersion: z.literal(1),
-    kind: z.enum(["automatic-conversation", "configured-handoff", "manual"]),
-    policyVersion: z.string().min(1),
-  }),
-  classification: z.strictObject({
-    label: z.enum(["ci_failure", "bug_fix"]),
-    routing: z.enum(["ci-failure", "bug-fix"]),
-    classifierVersion: z.literal("binary-workflow-rules-v2"),
-    confidence: z.number().min(0).max(1),
-    decisionType: z.enum(["explicit-rule", "score", "fallback"]),
-    ciScore: z.number().int().min(0).max(1000),
-    bugFixScore: z.number().int().min(0).max(1000),
-    matchedFeatures: z.array(z.strictObject({
-      id: IdentifierSchema,
-      contribution: z.number().int().min(-100).max(100),
-    })).max(64),
-    ambiguous: z.boolean(),
-    reason: z.string().min(1),
-  }),
-  policy: PipelinePolicyIdentitySchema,
-  evidenceCoverage: EvidenceCoverageReceiptSchema,
-  gate: EvidenceCoverageGateV2Schema,
-  delivery: z.strictObject({
-    digest: HashSchema,
-    status: EvidenceCoverageDeliveryProjectionSchema.shape.status,
-    textHash: HashSchema.nullable(),
-  }),
-  verification: z.strictObject({
-    source: z.literal("verification-placeholder-v1"),
-    implementation: z.literal("passthrough-v1"),
-    status: z.literal("not-implemented"),
-    decision: z.literal("not-evaluated"),
-    verificationScore: z.null(),
-  }),
-  cq: z.strictObject({
-    evaluations: z.array(CqEvaluationSchema).length(8),
-    findings: z.array(FindingSchema).max(256),
-    compression: CompressionMetadataSchema,
-    sourceMatches: SourceMatchesReportSchema,
-    repetitionCandidates: RepetitionCandidatesSchema,
-    missingFacts: MissingFactsReportSchema,
-  }),
-});
 export type PipelineFactsSummary = z.infer<typeof PipelineFactsSummarySchema>;
 export const PipelineProjectionSummarySchema = PipelineFactsSummarySchema;
 export type PipelineProjectionSummary = PipelineFactsSummary;
 
 export const PipelineCaseFileProjectionSchema = z.strictObject({
-  schemaVersion: z.literal(2),
+  schemaVersion: z.literal(1),
   assessment: PipelineFactsSummarySchema.shape.assessment,
   projection: ProjectionBindingSchema,
   projectionIdentity: z.strictObject({
@@ -198,10 +74,8 @@ export const PipelineCaseFileProjectionSchema = z.strictObject({
   classification: PipelineFactsSummarySchema.shape.classification,
   classificationEnvelope: PipelineClassificationEnvelopeSchema,
   policy: PipelinePolicyIdentitySchema,
-  protection: z.strictObject({
-    implementation: z.literal("passthrough-v1"),
-    status: z.literal("not-implemented"),
-  }),
+  legacyScore: SufficiencyReportSchema,
+  protection: ProtectionResultSchema.pick({ implementation: true, status: true }),
   verification: PipelineFactsSummarySchema.shape.verification,
   cq: PipelineFactsSummarySchema.shape.cq,
 }).superRefine((pipeline, context) => {
@@ -263,8 +137,20 @@ export const PipelineReceiptProjectionSchema = z.strictObject({
     analysisVersion: z.string(),
     reductionPolicyVersion: z.string(),
   }),
-  delivery: PipelineFactsSummarySchema.shape.delivery,
-  verification: PipelineFactsSummarySchema.shape.verification,
+  evidenceCoverage: EvidenceCoverageReceiptSchema,
+  gate: EvidenceCoverageGateV2Schema,
+  delivery: z.strictObject({
+    digest: HashSchema,
+    status: z.enum(["sendable", "blocked"]),
+    textHash: HashSchema.nullable(),
+  }),
+  verification: z.strictObject({
+    source: z.literal("verification-placeholder-v1"),
+    implementation: z.literal("passthrough-v1"),
+    status: z.literal("not-implemented"),
+    decision: z.literal("not-evaluated"),
+    verificationScore: z.null(),
+  }),
   cq: z.strictObject({
     evaluations: z.array(z.strictObject({
       detectorId: z.string(), category: z.string(), outcome: z.string(),
@@ -299,7 +185,7 @@ export interface PipelineReceiptSummary extends Omit<PipelineFactsSummary, "proj
   classification: PipelineClassificationReceipt;
 }
 
-interface ReceiptSummaryBase {
+interface ReceiptSummaryCommon {
   kind: "local-context-receipt";
   binding: ReviewBinding;
   status: "pending" | "approved" | "rejected";
@@ -320,14 +206,14 @@ interface ReceiptSummaryBase {
   sources: SourceSummary[];
 }
 
-export interface LegacyReceiptSummary extends ReceiptSummaryBase {
+export interface LegacyReceiptSummary extends ReceiptSummaryCommon {
   schemaVersion: 1;
   gate: EvidenceGate;
-  pipeline?: undefined;
   evidenceCoverage?: undefined;
+  pipeline?: undefined;
 }
 
-export interface PipelineReceiptSummaryV2 extends ReceiptSummaryBase {
+export interface PipelineReceiptSummaryV2 extends ReceiptSummaryCommon {
   schemaVersion: 2;
   gate: EvidenceCoverageGateV2;
   evidenceCoverage: EvidenceCoverageReceipt;
@@ -336,39 +222,21 @@ export interface PipelineReceiptSummaryV2 extends ReceiptSummaryBase {
 
 export type ReceiptSummary = LegacyReceiptSummary | PipelineReceiptSummaryV2;
 
-export interface EvidenceCoverageDelta {
-  before: number;
-  after: number;
-  delta: number;
-  resolved: string[];
-  regressed: string[];
-  suppliedReferences: string[];
-}
-
-function roundCoverage(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
-}
-
 export function compareReceiptEvidenceCoverage(
   before: ReceiptSummary,
   after: ReceiptSummary,
 ): EvidenceCoverageDelta {
-  if (before.schemaVersion !== 2 || after.schemaVersion !== 2) {
-    if (before.schemaVersion !== 1 || after.schemaVersion !== 1) {
-      throw new ReviewError(
-        "invalid-review",
-        "Historical and current pipeline receipts cannot be compared without re-preparation.",
-      );
-    }
-    const legacy = compareSufficiency(before.gate.sufficiency, after.gate.sufficiency);
-    return legacy;
+  if (before.schemaVersion === 1 && after.schemaVersion === 1) {
+    return EvidenceCoverageDeltaSchema.parse(
+      compareSufficiency(before.gate.sufficiency, after.gate.sufficiency),
+    );
   }
-  const previous = before.evidenceCoverage;
-  const current = after.evidenceCoverage;
-  if (previous.coverage === null || current.coverage === null) {
+  if (before.schemaVersion !== 2 || after.schemaVersion !== 2
+    || before.evidenceCoverage.coverage === null
+    || after.evidenceCoverage.coverage === null) {
     throw new ReviewError(
       "invalid-review",
-      "Invalid Evidence Coverage reports do not have a numeric score to compare.",
+      "Historical and current evidence scores cannot be compared without a valid current pipeline review.",
     );
   }
   const rank = {
@@ -378,23 +246,22 @@ export function compareReceiptEvidenceCoverage(
     partial: 2,
     satisfied: 3,
   } as const;
-  const previousStatuses = new Map(
-    previous.parameters.map(({ id, status }) => [id, status]),
+  const previous = new Map(
+    before.evidenceCoverage.parameters.map(({ id, status }) => [id, status]),
   );
-  return {
-    before: previous.coverage,
-    after: current.coverage,
-    delta: roundCoverage(current.coverage - previous.coverage),
-    resolved: current.parameters
-      .filter(({ id, status }) =>
-        rank[status] > rank[previousStatuses.get(id) ?? "absent"])
+  const delta = after.evidenceCoverage.coverage - before.evidenceCoverage.coverage;
+  return EvidenceCoverageDeltaSchema.parse({
+    before: before.evidenceCoverage.coverage,
+    after: after.evidenceCoverage.coverage,
+    delta: Math.round((delta + Number.EPSILON) * 100) / 100,
+    resolved: after.evidenceCoverage.parameters
+      .filter(({ id, status }) => rank[status] > rank[previous.get(id) ?? "absent"])
       .map(({ id }) => id),
-    regressed: current.parameters
-      .filter(({ id, status }) =>
-        rank[status] < rank[previousStatuses.get(id) ?? "absent"])
+    regressed: after.evidenceCoverage.parameters
+      .filter(({ id, status }) => rank[status] < rank[previous.get(id) ?? "absent"])
       .map(({ id }) => id),
     suppliedReferences: [],
-  };
+  });
 }
 
 export interface FactsSummary {
@@ -551,13 +418,6 @@ function pipelineProjectionSummary(
   }
   const classification = pipelineClassification(assessment);
   const evaluations = canonicalEvaluations(assessment.body.optimization);
-  const verification = {
-    source: "verification-placeholder-v1" as const,
-    implementation: assessment.body.verification.implementation,
-    status: assessment.body.verification.status,
-    decision: assessment.body.verification.decision,
-    verificationScore: assessment.body.verification.verificationScore,
-  };
   return {
     assessment: {
       handle: assessmentHandle,
@@ -585,7 +445,13 @@ function pipelineProjectionSummary(
       status: evidenceCoverage.body.deliveryProjection.status,
       textHash: evidenceCoverage.body.deliveryProjection.textHash,
     },
-    verification,
+    verification: {
+      source: "verification-placeholder-v1",
+      implementation: assessment.body.verification.implementation,
+      status: assessment.body.verification.status,
+      decision: assessment.body.verification.decision,
+      verificationScore: assessment.body.verification.verificationScore,
+    },
     cq: {
       evaluations: [...evaluations],
       findings: [...assessment.body.optimization.gapFindings, ...assessment.body.optimization.conflictFindings],
@@ -608,7 +474,7 @@ export function projectPipelineCaseFile(
     throw new ReviewError("invalid-review", "The persisted pipeline assessment has no binary classification envelope.");
   }
   return PipelineCaseFileProjectionSchema.parse({
-    schemaVersion: 2,
+    schemaVersion: 1,
     assessment: summary.assessment,
     projection: summary.projection,
     projectionIdentity: {
@@ -620,6 +486,7 @@ export function projectPipelineCaseFile(
     classification: summary.classification,
     classificationEnvelope,
     policy: summary.policy,
+    legacyScore: assessment.body.legacyScore,
     protection: {
       implementation: assessment.body.protection.implementation,
       status: assessment.body.protection.status,
@@ -639,6 +506,8 @@ export function projectPipelineSummary(summary: PipelineReceiptSummary): Pipelin
       analysisVersion: summary.policy.analysisVersion,
       reductionPolicyVersion: summary.policy.reductionPolicy.version,
     },
+    evidenceCoverage: summary.evidenceCoverage,
+    gate: summary.gate,
     delivery: summary.delivery,
     verification: summary.verification,
     projection: {
@@ -677,9 +546,7 @@ function projectPipelineFactsSummary(summary: PipelineReceiptSummary): PipelineF
 
 export function createPipelineReceiptSummary(review: ValidatedReview): ReceiptSummary {
   const pipelineBinding = "pipeline" in review.binding ? review.binding : null;
-  if (review.pipeline === undefined || pipelineBinding === null
-    || !("schemaVersion" in review.binding)
-    || review.binding.schemaVersion !== 3 || review.evidenceCoverage === undefined) {
+  if (review.pipeline === undefined || pipelineBinding === null || review.evidenceCoverage === undefined) {
     throw new ReviewError(
       "invalid-review",
       "This pipeline review has no current Evidence Coverage sidecar. Re-prepare through the current pipeline.",
@@ -711,20 +578,9 @@ function createReceiptSummaryInternal(review: ValidatedReview, assessment?: Pipe
   const workflow = assessment === undefined
     ? classifyWorkflow({
         request: root.intake.request,
-        ...(root.intake.intent.status === "explicit" && root.intake.intent.intent !== null
-          ? { explicitIntent: root.intake.intent.intent }
-          : {}),
         sources: root.intake.sources.map(({ artifact }) => ({ id: artifact.id, name: artifact.name, content: artifact.content, hash: artifact.hash })),
       })
     : pipelineClassification(assessment);
-  const evidenceCoverage = assessment === undefined
-    ? undefined : review.evidenceCoverage;
-  if (assessment !== undefined && evidenceCoverage === undefined) {
-    throw new ReviewError(
-      "invalid-review",
-      "This pipeline review has no current Evidence Coverage sidecar. Re-prepare through the current pipeline.",
-    );
-  }
   const legacyGate = assessment === undefined
     ? evaluateEvidenceGate({
         integrity: review.preparation.integrity, readiness: document.context.readiness,
@@ -743,6 +599,13 @@ function createReceiptSummaryInternal(review: ValidatedReview, assessment?: Pipe
         estimatedContextTokens: document.tokenChange.after.count,
         intent: root.intake.intent.intent,
       });
+  const evidenceCoverage = assessment === undefined ? undefined : review.evidenceCoverage;
+  if (assessment !== undefined && evidenceCoverage === undefined) {
+    throw new ReviewError(
+      "invalid-review",
+      "This pipeline review has no current Evidence Coverage sidecar. Re-prepare through the current pipeline.",
+    );
+  }
   const diagnostics = assessment === undefined
     ? (() => {
         const diagnosticFacts = parseDiagnosticFacts(extractEvidence(root.intake));
@@ -806,7 +669,7 @@ function createReceiptSummaryInternal(review: ValidatedReview, assessment?: Pipe
     : pipelineProjectionSummary(
         assessment,
         "pipeline" in review.binding ? review.binding.pipeline.assessment.handle : assessment.digest,
-          evidenceCoverage!,
+        evidenceCoverage!,
       );
   const common = {
     kind: "local-context-receipt" as const,
@@ -885,7 +748,7 @@ export function createFactsSummary(review: ValidatedReview): FactsSummary {
     };
   }
   if (receipt.schemaVersion !== 1) {
-    throw new ReviewError("invalid-review", "Pipeline facts require a current v2 receipt.");
+    throw new ReviewError("invalid-review", "Pipeline facts require a current Evidence Coverage receipt.");
   }
 
   const sources = root.intake.sources.map(({ artifact }) => ({
@@ -1133,25 +996,22 @@ export async function reviewText(store: ReviewStore, expectedAnchor: string, bin
 
 export function formatReceipt(summary: ReceiptSummary): string {
   const count = summary.tokenChange;
-  const coverageLines = summary.schemaVersion === 1 ? [] : [
-    `Evidence Coverage v2: ${summary.evidenceCoverage.coverage === null ? "not scored" : `${summary.evidenceCoverage.coverage}%`} (${summary.evidenceCoverage.verdict}); action ${summary.evidenceCoverage.action}.`,
-    ...summary.evidenceCoverage.parameters.map((parameter) =>
-      `${parameter.label}: ${parameter.status}; normalized weight ${parameter.normalizedWeight}, earned ${parameter.earnedPoints}. ${parameter.finding}${parameter.nextAction === null ? "" : ` Next: ${parameter.nextAction}`}`),
-    ...summary.evidenceCoverage.failedGates.map((gate) =>
-      `Mandatory gate - ${gate.label}: ${gate.finding} Next: ${gate.nextAction}`),
-  ];
+  const scoreLines = summary.schemaVersion === 1
+    ? [
+        summary.gate.sufficiency.statement,
+        ...formatSufficiency(summary.gate.sufficiency).split("\n").slice(1),
+        `Gate: ${summary.gate.decision}. ${summary.gate.reasons.join(" ")}`,
+      ]
+    : [
+        evidenceCoverageStatement(summary.evidenceCoverage),
+        ...evidenceCoverageMissing(summary.evidenceCoverage).map((item) => `- ${item}`),
+        `Gate: ${summary.gate.decision}; enforcement ${summary.gate.enforcement}. ${summary.gate.reasons.join(" ")}`,
+      ];
   return safeDisplay([
     "Context Overflow - local context receipt",
     summary.summary,
     "",
-    ...coverageLines,
-    ...(summary.schemaVersion === 1 ? [
-      summary.gate.sufficiency.statement,
-      ...formatSufficiency(summary.gate.sufficiency).split("\n").slice(1),
-      `Gate: ${summary.gate.decision}. ${summary.gate.reasons.join(" ")}`,
-    ] : [
-      `Gate: ${summary.gate.decision}; enforcement ${summary.gate.enforcement}; exit ${summary.gate.exitCode}.`,
-    ]),
+    ...scoreLines,
     "",
     `Review: ${summary.status}; readiness: ${summary.readiness.status}`,
     `Anchor: ${summary.binding.anchorCaseHandle}`,

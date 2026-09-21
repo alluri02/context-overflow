@@ -15,6 +15,7 @@ import { ReviewError } from "@context-overflow/review";
 import { PluginError, publicError } from "@context-overflow/plugin/errors";
 import { EvaluationError } from "@context-overflow/eval";
 import { CaseFileError } from "@context-overflow/casefile";
+import { AuditError } from "@context-overflow/observability";
 import { ingest, parseIngestArguments } from "./ingest.js";
 import { InputError, readSource } from "./input.js";
 import { prepare, retrieve } from "./preparation.js";
@@ -25,6 +26,15 @@ const HELP = `Context Overflow - the evidence layer for coding agents
 Know whether the answer is even in the context before you trust it.
 
 Usage:
+  context-overflow telemetry setup [--audit-root <absolute directory>]
+    [--host copilot|agency-copilot] [--json]
+  context-overflow telemetry status [--json]
+  context-overflow telemetry disable [--json]
+  context-overflow dashboard [--port <0-65535>]
+    [--mode interactive|simulated-test|offline-eval|live-eval] [--json]
+  context-overflow dashboard --demo [--port <0-65535>] [--json]
+  context-overflow dashboard --audit-root <absolute directory> [--port <0-65535>]
+    [--mode interactive|simulated-test|offline-eval|live-eval] [--json]
   context-overflow ask "<your question>" [--log <file|->] [--autopilot] [--json]
   context-overflow demo [--out <local-directory>] [--json] [--keep-workspace]
   context-overflow attack [--store <directory>] --case <saved-case-handle>
@@ -65,24 +75,34 @@ is absent it sends nothing and exits 2, naming what to supply. --autopilot sends
 with an explicit incomplete-evidence banner prepended, telling the model to name what is
 missing rather than infer it.
 
-Evidence Coverage v2 is the sole public score and gate for pipeline prep, review,
-plugin delivery and new case files. It evaluates eight CI-diagnosis parameters or
-ten bug-fix-readiness parameters over the complete combined failure set. It is not
-a probability, confidence score, correctness guarantee, or approval.
-Sufficient proceeds, partial proceeds with a warning bound into the delivered
-prompt, insufficient exits 2 with no sendable prompt, and invalid exits 3 without
-a numeric score.
+dashboard reads versioned session audit files and combines canonical ContextAssessment
+classification, confidence, token reduction, CQ signals and evidence gaps with observed
+offer, decision, gate and submission events. With no source flag it reads the enabled
+user-local telemetry configuration. --demo selects explicitly manufactured fixtures;
+--audit-root selects another directory. Neither real-data path falls back to demo data.
+The local dashboard is read-only, has no approval endpoints, and makes no model or
+remote analytics calls.
+
+telemetry setup creates a private user-local configuration and audit directory for
+automatic-paste production capture. The extension loads it on startup. status reads
+the current configuration; disable stops future capture after the host restarts.
+
+Evidence sufficiency is the headline result of prep, review and the plugin. It is adeterministic percentage of the evidence classes a task requires, with an explicit list of
+files the failure names but the context does not contain. It is not a probability, a
+confidence score, a correctness guarantee, or approval to send anything.
+The evidence gate has exactly two outcomes: proceed, or gather more evidence. There is no
+model tier, no router and no automatic model switch anywhere in this tool.
 
 demo runs the bundled red-herring scenario end to end, offline and deterministically. Model
 answers in the demo are authored recorded transcripts, clearly labeled, never live calls.
 attack copies a case into a private workspace, tampers it, and proves the pipeline refuses.
 It never modifies the case you point it at, and exits nonzero if any tampered case is accepted.
 
-casefile export produces a portable, hash-verified bundle. New pipeline exports
-use case-file v3 with Evidence Coverage, its gate, sidecar/delivery identity,
-Rohit pipeline facts, exact evidence provenance, omissions, and replay digest.
-Historical v1/v2 files remain verifiable. diff compares exports, issue renders a
-GitHub-ready body, and replay prints the bounded evidence prompt.
+casefile export produces a portable, hash-verified evidence bundle: the sufficiency report,
+every protected occurrence with exact provenance and SHA-256, every omission handle, the
+prepared payload digest and a replay prompt digest. verify recomputes all of it and fails
+closed on any mismatch. diff compares two exports. issue renders a GitHub-ready body. replay
+prints the exact prompt any agent or model can rerun later without the original files.
 
 ingest and extract read sources in argument order; each input needs a preceding --source-id.
 Use - once for raw UTF-8 stdin, --text for pasted text, or a regular local file.
@@ -172,6 +192,16 @@ async function main(args: string[]): Promise<void> {
     await handoffCommand(args.slice(1));
     return;
   }
+  if (args[0] === "dashboard") {
+    const { dashboardCommand } = await import("./dashboard.js");
+    await dashboardCommand(args.slice(1));
+    return;
+  }
+  if (args[0] === "telemetry") {
+    const { telemetryCommand } = await import("./telemetry.js");
+    await telemetryCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "eval") {
     const { evaluationCommand } = await import("./evaluation.js");
     await evaluationCommand(args.slice(1));
@@ -211,7 +241,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== "artifact") {
-    throw new CliError("Expected the artifact command, ask, ingest, extract, prep, retrieve, review, preview, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
+    throw new CliError("Expected the artifact command, ask, ingest, extract, prep, retrieve, review, preview, telemetry, dashboard, casefile, gate, attack, demo, handoff, or eval. Run context-overflow --help for usage.");
   }
   const { values, positionals, tokens } = parseArgs({
     args: args.slice(1),
@@ -251,7 +281,7 @@ try {
   if (process.argv[2] === "handoff") {
     const details = publicError(error);
     message = `[${details.code}] ${details.message}`;
-  } else if (error instanceof PluginError || error instanceof EvaluationError || error instanceof CaseFileError) {
+  } else if (error instanceof PluginError || error instanceof EvaluationError || error instanceof CaseFileError || error instanceof AuditError) {
     message = `[${error.code}] ${error.message}`;
   } else if (error instanceof ContractError) {
     message = error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ");

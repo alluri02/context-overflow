@@ -53,24 +53,21 @@ test("write gate blocks unavailable and insufficient evidence, cautions on parti
   assert.equal(isMissingReviewGate({ status: "unavailable", code: "invalid-config" }), false);
   assert.equal(enforceWriteGate(unavailable).decision, "deny");
   const receipt = await fixture.prepare();
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   const current = await readWriteGate(fixture.configPath);
   assert.equal(current.status, "ready");
   assert.equal(isMissingReviewGate(current), false);
-  assert.equal(receipt.schemaVersion, 2);
-  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
-  const coverage = receipt.evidenceCoverage;
-  assert.equal(current.status === "ready" && current.percent, coverage.coverage);
-  assert.equal(enforceWriteGate(current).decision,
-    coverage.verdict === "invalid" || coverage.verdict === "insufficient" ? "deny"
-      : coverage.verdict === "partial" ? "caution" : "allow");
+  assert.equal(current.status === "ready" && current.percent, receipt.evidenceCoverage.coverage);
+  assert.equal(enforceWriteGate(current).decision, receipt.evidenceCoverage.verdict === "insufficient" ? "deny"
+    : receipt.evidenceCoverage.verdict === "partial" ? "caution" : "allow");
   assert.equal(enforceWriteGate({
     status: "ready",
     verdict: "partial",
-    decision: "proceed",
+    decision: "gather-more-evidence",
     percent: 76,
     reviewStatus: "pending",
     readiness: "ready",
-    integrity: "validated",
   }).decision, "caution");
   assert.deepEqual(enforceWriteGate({
     status: "ready",
@@ -79,6 +76,5 @@ test("write gate blocks unavailable and insufficient evidence, cautions on parti
     percent: 100,
     reviewStatus: "pending",
     readiness: "ready",
-    integrity: "validated",
   }), { decision: "allow" });
 });

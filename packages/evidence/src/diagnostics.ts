@@ -16,15 +16,6 @@ export const DiagnosticFailureSchema = z.strictObject({
   assertions: z.array(z.strictObject({ expected: z.string().min(1), actual: z.string().min(1) })),
   frames: z.array(z.string().min(1)),
   nestedCauses: z.array(z.strictObject({ type: z.string().min(1), message: z.string() })),
-  causalSignals: z.array(z.strictObject({
-    kind: z.enum([
-      "nested-cause",
-      "compiler-diagnostic",
-      "infrastructure-cause",
-      "assertion-symptom",
-    ]),
-    evidenceIds: z.array(z.string().min(1)).min(1),
-  })).default([]),
 });
 
 export const DiagnosticFactsSchema = z.strictObject({
@@ -108,38 +99,6 @@ function nestedCauses(spans: readonly EvidenceSpan[]): { type: string; message: 
   });
 }
 
-function causalSignals(spans: readonly EvidenceSpan[]): DiagnosticFailure["causalSignals"] {
-  const signals: DiagnosticFailure["causalSignals"] = [];
-  for (const span of spans) {
-    if (span.category !== "error-message") continue;
-    const content = span.content.trim();
-    const kind =
-      /^Caused by:\s+[\w.$]+(?:Exception|Error)\b/i.test(content)
-        ? "nested-cause" as const
-        : /\berror\s+[A-Z]{1,8}\d+\b/.test(content)
-          && /(?:[A-Za-z0-9_.-]+\.[A-Za-z0-9]+)\(\d+,\d+\)/.test(content)
-          ? "compiler-diagnostic" as const
-          : /\b(?:connection refused|timed out|permission denied|rate limit|disk full|out of memory)\b/i
-            .test(content)
-            ? "infrastructure-cause" as const
-            : null;
-    if (kind !== null) {
-      signals.push({ kind, evidenceIds: [span.id] });
-    }
-  }
-  if (assertionValues(spans).length > 0) {
-    const evidenceIds = spans
-      .filter((span) => span.category === "error-message"
-        && (isAssertionDetail(span.content)
-          || /\b(?:AssertionError|assertion failed|values? differ|mismatch)\b/i.test(span.content)))
-      .map((span) => span.id);
-    if (evidenceIds.length > 0) {
-      signals.push({ kind: "assertion-symptom", evidenceIds: [...new Set(evidenceIds)] });
-    }
-  }
-  return signals;
-}
-
 function parseSourceFacts(
   sourceId: string,
   text: string,
@@ -176,7 +135,6 @@ function parseSourceFacts(
       assertions: assertionValues(failureSpans),
       frames: failureSpans.filter((span) => span.category === "stack-frame").map((span) => span.content),
       nestedCauses: nestedCauses(failureSpans),
-      causalSignals: causalSignals(failureSpans),
     };
   });
   const reported = countFromText(text);

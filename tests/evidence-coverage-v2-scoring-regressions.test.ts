@@ -85,10 +85,14 @@ test("causal and chronological credit requires model-available supporting eviden
   const modified = structuredClone(assessment);
   const failure = modified.body.originalAnalysis.projection?.diagnostics.sources[0]?.failures[0];
   assert.ok(failure);
+  const causalText = failure.nestedCauses.flatMap(({ type, message }) => [type, message])
+    .filter((value) => value.length > 0);
+  const selfContainedDiagnostic = failure.messages.some((message) =>
+    /\berror\s+[A-Z]{1,8}\d+\b/.test(message));
   const retained = new Set(
     failure.evidenceIds.filter((id) =>
-      !failure.causalSignals.some((signal) => signal.evidenceIds.includes(id))
-      && !failure.frames.some((frame) => {
+      !selfContainedDiagnostic
+      && ![...causalText, ...failure.frames].some((text) => {
         const evidence = modified.body.originalAnalysis.projection?.evidence
           .find((item) => item.id === id);
         if (evidence === undefined) return false;
@@ -97,7 +101,7 @@ test("causal and chronological credit requires model-available supporting eviden
         return artifact?.content.slice(
           evidence.range.utf16.start,
           evidence.range.utf16.end,
-        ) === frame;
+        ).includes(text);
       })),
   );
   for (const entry of modified.body.optimization.noise.preparedContext.evidenceCoverage) {

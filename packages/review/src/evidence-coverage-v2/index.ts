@@ -49,3 +49,12 @@ export {
   putEvidenceCoverageRecord,
 } from "./store.js";
 export type { EvidenceCoverageRecord } from "./store.js";
+export {
+  EvidenceCoverageDeltaSchema,
+  EvidenceCoverageReceiptSchema,
+  evidenceCoverageMissing,
+  evidenceCoverageNextActions,
+  evidenceCoverageStatement,
+  projectEvidenceCoverage,
+} from "./receipt.js";
+export type { EvidenceCoverageDelta, EvidenceCoverageReceipt } from "./receipt.js";

@@ -160,10 +160,7 @@ export async function createEvidenceCoverageRecord(input: {
     preparationDigest: identity.preparationDigest,
     providerPolicyVersions: providerPolicyVersions(input.ports),
     result,
-    gate: createEvidenceCoverageGateV2(
-      result,
-      result.workflow === "bug-fix" ? "write" : "read",
-    ),
+    gate: createEvidenceCoverageGateV2(result, "read"),
     deliveryProjection,
     deliveryDigest: hashText(JSON.stringify(deliveryProjection)),
   });

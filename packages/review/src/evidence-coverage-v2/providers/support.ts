@@ -37,6 +37,28 @@ export function accessibleEvidence(
   });
 }
 
+export function matchingFailureEvidence(
+  context: PipelineEvidenceCoverageAdapterContext,
+  failure: OriginalDiagnosticFailure,
+  texts: readonly string[],
+): { all: string[]; accessible: string[] } {
+  const candidates = texts.filter((text) => text.length > 0);
+  const all = failure.evidenceIds.filter((id) => {
+    const occurrence = context.evidenceAccess.byEvidenceId.get(id)?.occurrence;
+    if (occurrence === undefined) return false;
+    const source = context.input.intake.sources.find(({ artifact }) =>
+      artifact.id === occurrence.sourceId)?.artifact;
+    if (source === undefined) return false;
+    const content = source.content.slice(
+      occurrence.range.utf16.start,
+      occurrence.range.utf16.end,
+    );
+    return candidates.some((text) => content.includes(text));
+  });
+  const accessible = new Set(accessibleEvidence(context, failure));
+  return { all, accessible: all.filter((id) => accessible.has(id)) };
+}
+
 export function provenanceForRecords(
   context: PipelineEvidenceCoverageAdapterContext,
   records: readonly EvidenceCoverageV2FailureCoverageRecord[],

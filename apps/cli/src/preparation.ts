@@ -6,6 +6,7 @@ import { FileSystemStore } from "@context-overflow/retrieval";
 import {
   createEvidenceCoverageRecord,
   createPipelinePreparationSummary,
+  evidenceCoverageStatement,
   pipelineReductionFacts,
   putPipelineAssessment,
   runReviewPipeline,
@@ -61,11 +62,7 @@ export async function prepare(args: string[]): Promise<void> {
     },
   });
   const assessmentHandle = await putPipelineAssessment(store, assessment);
-  const evidenceCoverage = await createEvidenceCoverageRecord({
-    store,
-    assessment,
-    preparation,
-  });
+  const evidenceCoverage = await createEvidenceCoverageRecord({ store, assessment, preparation });
   const result = preparation;
   const summary = createPipelinePreparationSummary(
     assessment,
@@ -81,7 +78,6 @@ export async function prepare(args: string[]): Promise<void> {
   if (values.json === true) {
     process.stdout.write(`${JSON.stringify({
       kind: "local-preparation-diagnostic",
-      schemaVersion: 2,
       evidenceCoverage: summary.evidenceCoverage,
       gate: summary.gate,
       signals: summary.signals,
@@ -97,10 +93,7 @@ export async function prepare(args: string[]): Promise<void> {
       ...result,
     }, null, 2)}\n`);
   } else {
-    const coverage = summary.evidenceCoverage;
-    process.stdout.write(
-      `Evidence Coverage v2: ${coverage.coverage === null ? "not scored" : `${coverage.coverage}%`} (${coverage.verdict}); validated preparation; signals ${summary.signals.signals.map((item) => `${item.id}=${item.status}`).join(", ")}.\n`,
-    );
+    process.stdout.write(`${evidenceCoverageStatement(summary.evidenceCoverage)} Signals ${summary.signals.signals.map((item) => `${item.id}=${item.status}`).join(", ")}.\n`);
     process.stdout.write(result.document.context.preparedText);
   }
 }

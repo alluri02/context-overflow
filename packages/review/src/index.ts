@@ -7,9 +7,8 @@ export type {
 } from "./contracts.js";
 export {
   startReview, restoreReview, reprepareReview, addEvidenceReview, revokeReview, consumeApprovedReview, loadReview,
+  assertStoredEvidenceCoveragePermits, evidenceCoverageGateFor,
   readStoredReview, publishPipelineReview, startPipelineReview, intakeWithEvidence,
-  assertEvidenceCoveragePermits, assertPipelineIntegrity,
-  assertStoredEvidenceCoveragePermits, assertStoredPipelineIntegrity,
 } from "./workflow.js";
 export type { PipelineMutationOptions, ValidatedReview } from "./workflow.js";
 export {
@@ -19,14 +18,11 @@ export {
 } from "./receipt.js";
 export { safeDisplay } from "./display.js";
 export type {
-  SourceSummary, ReceiptSummary, LegacyReceiptSummary, PipelineReceiptSummaryV2,
-  EvidenceCoverageReceipt,
-  PipelineReceiptSummary, PipelineClassificationReceipt, PipelineFactsSummary, PipelineProjectionSummary, PipelineReceiptProjection,
-  PipelineCaseFileProjection, FactsSummary, PipelinePreparationSummary, DiagnosticReceipt, CompletenessReceipt, RepetitionReceipt, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage, EvidenceCoverageDelta,
+  SourceSummary, ReceiptSummary, LegacyReceiptSummary, PipelineReceiptSummaryV2, PipelineReceiptSummary, PipelineClassificationReceipt, PipelineFactsSummary, PipelineProjectionSummary, PipelineReceiptProjection,
+  PipelineCaseFileProjection, FactsSummary, PipelinePreparationSummary, DiagnosticReceipt, CompletenessReceipt, RepetitionReceipt, ReceiptPage, EvidenceRow, RetrievalRow, LedgerRow, TextPage,
 } from "./receipt.js";
 export {
   PipelineFactsSummarySchema, PipelineProjectionSummarySchema, PipelineReceiptProjectionSchema, PipelineCaseFileProjectionSchema,
-  EvidenceCoverageReceiptSchema, projectEvidenceCoverage,
 } from "./receipt.js";
 export type {
   CancellationToken, WorkflowClassifierPort, OptimizerPort, ProtectorPort, VerifierPort, LegacyScorePort,
@@ -45,7 +41,6 @@ export type { ProtectStageResult } from "./stages/protect.js";
 export type { VerifyStageResult } from "./stages/verify.js";
 export { passThroughProtect } from "./stages/protect.js";
 export { passThroughVerify } from "./stages/verify.js";
-export * from "./evidence-coverage-v2/index.js";
 export { scoreWithLegacySufficiency } from "./legacy-score.js";
 export {
   BINARY_PIPELINE_POLICY,
@@ -59,3 +54,4 @@ export type {
   ReviewPipelinePreparationInput,
   ReviewPipelinePreparationOptions,
 } from "./pipeline-composition.js";
+export * from "./evidence-coverage-v2/index.js";

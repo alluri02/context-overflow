@@ -222,32 +222,6 @@ function assertCommonPipelineOracles(fixture: PreparedFixture): PipelineAssessme
   assert.equal(body.verification.decision, "not-evaluated");
   assert.equal(body.verification.verificationScore, null);
   assert.equal(body.scoreSource, "legacy-sufficiency-v1");
-  assert.ok(review.evidenceCoverage);
-  assert.deepEqual(
-    review.evidenceCoverage.body.result.parameters.map(({ id }) => id),
-    review.evidenceCoverage.body.result.workflow === "ci-failure"
-      ? [
-        "task_intent",
-        "observed_failure",
-        "failure_locus",
-        "causal_chain",
-        "evidence_completeness",
-        "evidence_consistency",
-        "run_relevance",
-        "event_sequence",
-      ]
-      : [
-        "task_intent",
-        "observed_failure",
-        "failure_locus",
-        "causal_chain",
-        "evidence_completeness",
-        "evidence_consistency",
-        "run_relevance",
-        "event_sequence",
-        "primary_failure_point_resolution",
-      ],
-  );
   assert.equal(body.task.hash, hashText(scenario.task.text));
   assert.equal(body.originalAnalysis.task.hash, hashText(scenario.task.text));
   assert.deepEqual(
@@ -277,8 +251,7 @@ function assertCommonPipelineOracles(fixture: PreparedFixture): PipelineAssessme
   assert.equal(review.binding.pipeline.assessment.digest, assessment.digest);
 
   const receipt = createPipelineReceiptSummary(review);
-  assert.equal(receipt.schemaVersion, 2);
-  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
+  assert.ok(receipt.pipeline);
   assert.deepEqual(receipt.pipeline.projection, body.projection);
   const projected = projectPipelineSummary(receipt.pipeline);
   assert.equal(projected.assessment.digest, assessment.digest);
@@ -671,17 +644,11 @@ test("automatic-paste transport sends only the current displayed projection", as
     assert.equal(staleSends, 0);
 
     const prompts: string[] = [];
-    const continuation = workflow.continueWithPreparedContext({
+    await workflow.continueWithPreparedContext({
       binding: current.binding,
       projectionDigest: current.pipeline.projectionDigest,
     }, async (prompt) => { prompts.push(prompt); });
-    if (current.summary.decision === "proceed") {
-      await continuation;
-      assert.deepEqual(prompts, [current.summary.suggestedPrompt]);
-    } else {
-      await assert.rejects(() => continuation, /Evidence Coverage is insufficient|invalid/);
-      assert.deepEqual(prompts, []);
-    }
+    assert.deepEqual(prompts, [current.summary.suggestedPrompt]);
 
     const cancelled = createAutomaticPasteWorkflow(join(directory, `${scenario.id}-cancelled`));
     await cancelled.handlePrompt(paste, capture);

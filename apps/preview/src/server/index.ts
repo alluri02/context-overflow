@@ -13,8 +13,7 @@ import { StoreError } from "@context-overflow/retrieval";
 import type { ReviewStore } from "@context-overflow/retrieval";
 import {
   AddedEvidenceSchema, PageRequestSchema, REVIEW_LIMITS, ReviewBindingSchema, ReviewError,
-  ReviewRetrievalTargetSchema, TextRequestSchema, compareReceiptEvidenceCoverage,
-  createReceiptSummary, inspectReceipt, receiptPage,
+  ReviewRetrievalTargetSchema, TextRequestSchema, compareReceiptEvidenceCoverage, createReceiptSummary, inspectReceipt, receiptPage,
   reprepareReview, restoreReview, retrieveReviewContent, reviewText, startReview,
 } from "@context-overflow/review";
 import type { AddedEvidence, ReviewBinding, ValidatedReview } from "@context-overflow/review";
@@ -37,6 +36,11 @@ const TextSchema = z.strictObject({ binding: ReviewBindingSchema, request: TextR
 const RestoreSchema = z.strictObject({ binding: ReviewBindingSchema, transformationId: IdentifierSchema });
 const RetrieveSchema = z.strictObject({ binding: ReviewBindingSchema, target: ReviewRetrievalTargetSchema });
 const DecisionRequestSchema = z.strictObject({ binding: ReviewBindingSchema, choice: z.enum(["approve", "reject"]) });
+const ModelDecisionRequestSchema = z.strictObject({
+  binding: ReviewBindingSchema,
+  adviceId: z.uuid(),
+  choice: z.enum(["accept", "reject"]),
+});
 
 const BASE_HEADERS = Object.freeze({
   "Cache-Control": "no-store",
@@ -105,9 +109,9 @@ function send(
   response.end(body);
 }
 
-function json(response: ServerResponse, value: unknown, embedded: boolean): void {
+function json(response: ServerResponse, value: unknown, embedded: boolean, maxBytes = REVIEW_LIMITS.maxResponseBytes): void {
   const bytes = Buffer.from(JSON.stringify(value));
-  if (bytes.byteLength > REVIEW_LIMITS.maxResponseBytes) {
+  if (bytes.byteLength > maxBytes) {
     throw new HttpError(413, "response-limit", "This page exceeds the bounded response limit. Request a smaller page or use the CLI for exact retrieval.");
   }
   send(response, 200, bytes, "application/json; charset=utf-8", embedded);
@@ -282,6 +286,11 @@ export interface PreviewOptions {
   openReview?: boolean;
   embedded?: boolean;
   addEvidence?: (binding: ReviewBinding, evidence: AddedEvidence) => Promise<ValidatedReview>;
+  modelReview?: {
+    refresh(input: unknown): Promise<unknown>;
+    decide(input: unknown, selection: unknown): Promise<unknown>;
+    close(): void;
+  };
 }
 
 export async function startPreview(options: PreviewOptions): Promise<{ url: string; close: () => Promise<void> }> {
@@ -297,12 +306,24 @@ export async function startPreview(options: PreviewOptions): Promise<{ url: stri
   const canvasCapability = embedded ? randomBytes(32).toString("base64url") : null;
   let origin = "";
   let active = 0;
+  let modelMutation = false;
+  let modelReviewClosed = false;
+  function closeModelReview(): void {
+    if (modelReviewClosed) return;
+    modelReviewClosed = true;
+    try { options.modelReview?.close(); }
+    catch { options.onError?.("model-review-close-failed"); }
+  }
   const server = createServer({ maxHeaderSize: 8_192, requestTimeout: 10_000, headersTimeout: 5_000, keepAliveTimeout: 1_000 }, (request, response) => {
     async function handle(): Promise<void> {
       const route = authorize(request, origin, csrf, embedded, canvasCapability);
       if (request.method === "GET") {
         if (route === "/api/bootstrap") {
-          json(response, { csrfToken: csrf, evidenceUploadEnabled: options.addEvidence !== undefined }, embedded);
+          json(response, {
+            csrfToken: csrf,
+            evidenceUploadEnabled: options.addEvidence !== undefined,
+            ...(options.modelReview === undefined ? {} : { modelReviewEnabled: true }),
+          }, embedded);
           return;
         }
         const asset = staticAssets.get(route);
@@ -315,11 +336,43 @@ export async function startPreview(options: PreviewOptions): Promise<{ url: stri
       if (request.method !== "POST") {
         throw new HttpError(405, "method-not-allowed", "Use GET only for static assets/bootstrap and POST for the local review API.");
       }
+      if (modelMutation || (route === "/api/model-decision" && active > 0)) {
+        throw new HttpError(409, "busy", "A review operation is in progress. Wait before another decision.");
+      }
+      const ownsModelMutation = route === "/api/model-decision";
       if (active >= 4) {
         throw new HttpError(429, "busy", "The local validator is busy. Wait for the current action, then retry.");
       }
       active += 1;
+      if (ownsModelMutation) modelMutation = true;
       try {
+        if (route === "/api/model-review" || route === "/api/model-decision") {
+          const controller = options.modelReview;
+          if (controller === undefined) {
+            throw new HttpError(404, "not-found", "Model review is not configured for this preview.");
+          }
+          const input = await jsonBody(request);
+          // Strict envelopes never accept a prompt, model ID, or caller-supplied advice.
+          const parsed = (route === "/api/model-review" ? BindingRequestSchema : ModelDecisionRequestSchema).safeParse(input);
+          if (!parsed.success) {
+            throw new HttpError(400, "invalid-request", "Invalid model review request. Refresh the current review before retrying.");
+          }
+          let result: unknown;
+          try {
+            if (route === "/api/model-decision") {
+              const { binding, adviceId, choice } = ModelDecisionRequestSchema.parse(input);
+              result = await controller.decide({ binding }, { adviceId, choice });
+            } else {
+              result = await controller.refresh(parsed.data);
+            }
+          } catch (error) {
+            throw new HttpError(failure(error).status, "model-review-failed", "Model review could not complete. Refresh before retrying; no successful model change is confirmed.");
+          }
+          // The complete bounded host roster (10,000 IDs + labels) is not a
+          // receipt page. Do not silently drop models at the receipt page limit.
+          json(response, result, embedded, 48 * 1024 * 1024);
+          return;
+        }
         if (route === "/api/evidence") {
           if (options.addEvidence === undefined) {
             throw new HttpError(404, "not-found", "This preview was not opened with local evidence addition enabled.");
@@ -364,6 +417,7 @@ export async function startPreview(options: PreviewOptions): Promise<{ url: stri
         }
       } finally {
         active -= 1;
+        if (ownsModelMutation) modelMutation = false;
       }
     }
     void handle().catch((error: unknown) => {
@@ -375,6 +429,7 @@ export async function startPreview(options: PreviewOptions): Promise<{ url: stri
       }
     });
   });
+  server.once("close", closeModelReview);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
@@ -391,6 +446,8 @@ export async function startPreview(options: PreviewOptions): Promise<{ url: stri
   return {
     url: canvasCapability === null ? origin : `${origin}/?canvas=${canvasCapability}`,
     close: () => new Promise<void>((resolve, reject) => {
+      // Abort pending model metadata before waiting for HTTP connections to drain.
+      closeModelReview();
       server.close((error) => error === undefined ? resolve() : reject(error));
       server.closeIdleConnections();
     }),

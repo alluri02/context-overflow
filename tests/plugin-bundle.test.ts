@@ -8,7 +8,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import { recordUserDecision } from "@context-overflow/review/interactive";
-import { inspectReceipt, loadReview } from "@context-overflow/review";
+import { inspectReceipt } from "@context-overflow/review";
+import { loadPreparedContext } from "@context-overflow/reducer";
 import { HandoffResultSchema, OpenReviewSchema, PageSchema, ReceiptSchema, RetrievalPageSchema } from "../apps/plugin/dist/contracts.js";
 import { pluginFixture, syntheticSource } from "./plugin-helpers.ts";
 
@@ -83,15 +84,12 @@ test("portable bundle initializes/calls/restarts over real stdio outside the che
     name: "context_open_review", arguments: { anchor },
   })).structuredContent);
   assert.equal(opened.receipt.status, "pending");
-  // The human clicks this link, so its text must carry the same score the panel explains.
   assert.equal(opened.receipt.schemaVersion, 2);
-  if (opened.receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
-  const coverage = opened.receipt.evidenceCoverage;
-  assert.notEqual(coverage.coverage, null);
-  if (coverage.coverage === null) throw new Error("Expected numeric coverage.");
+  if (opened.receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
+  // The human clicks this link, so its text must carry the same score the panel explains.
   assert.equal(
     opened.label,
-    `Evidence Coverage ${coverage.coverage}% · ${coverage.verdict}`,
+    `Sufficiency ${opened.receipt.evidenceCoverage.coverage}% · ${opened.receipt.evidenceCoverage.verdict}`,
   );
   const html = await (await fetch(opened.url)).text();
   assert.match(html, /<div id="root"><\/div>/);
@@ -154,6 +152,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   assert.match(extension, /context-overflow-review/);
   assert.match(extension, /context-overflow-paste-review/);
   assert.match(extension, /expandCopilotPastedTextPrompt/);
+  assert.match(extension, /resolveAutomaticPasteTelemetryConfig/);
   assert.match(extension, /void joinSession\(/);
   assert.doesNotMatch(extension, /await joinSession\(/);
   assert.doesNotMatch(extension, /\bgateActive\b/);
@@ -163,7 +162,7 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
   const { sufficiencyStatus } = (await import(pathToFileURL(canvasStatus).href)) as {
     sufficiencyStatus(percent: unknown, detail: unknown, fallback: string): string;
   };
-  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Evidence Coverage 43% · insufficient");
+  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Sufficiency 43% · insufficient");
   assert.equal(sufficiencyStatus(undefined, "insufficient", "Current receipt"), "Current receipt");
   const locator = join(bundle, "com.github.copilot", "extensions", "context-overflow", "runtime-locator.mjs");
   assert.match(await readFile(locator, "utf8"), /extension-runtime\.mjs/);
@@ -172,8 +171,9 @@ test("bundled CLI fallback, SDK worker import, manifests and licenses work witho
       .runtimeCandidates(join(bundle, "com.github.copilot", "extensions", "context-overflow"))[0],
     join(bundle, "runtime", "extension-runtime.mjs"),
   );
-  assert.match(await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "paste-canvas.mjs"), "utf8"),
-    /Go ahead with bound prompt/);
+  const pasteCanvas = await readFile(join(bundle, "com.github.copilot", "extensions", "context-overflow", "paste-canvas.mjs"), "utf8");
+  assert.match(pasteCanvas, /Go ahead with original prompt/);
+  assert.match(pasteCanvas, /\/api\/presented/);
   await import(pathToFileURL(join(bundle, "runtime", "extension-runtime.mjs")).href);
   assert.ok(!(await readdir(bundle)).includes(".claude-plugin"));
   assert.ok(!(await readdir(bundle)).includes(".mcp.json"));
@@ -221,8 +221,7 @@ test("complete packaged MCP-to-approved-handoff uses the real bundled SDK with a
     const capture = (await readFile(join(fixture.directory, "capture.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     const sends = capture.filter((row) => row.method === "session.send");
     assert.equal(sends.length, 1);
-    const review = await loadReview(store, anchor, approved.binding);
-    assert.equal(sends[0].params.prompt, review.evidenceCoverage?.body.deliveryProjection.text);
+    assert.equal(sends[0].params.prompt, (await loadPreparedContext(store, anchor)).document.context.preparedText);
     assert.deepEqual(Object.keys(sends[0].params).sort(), ["prompt", "sessionId"]);
     assert.deepEqual((await inspectReceipt(store, anchor)).binding, approved.binding);
     assert.equal(diagnostics.join(""), "");

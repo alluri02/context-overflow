@@ -281,6 +281,7 @@ export const ContextAssessmentSchema = z.strictObject({
   signals: z.array(z.strictObject({
     id: ContextSignalIdSchema,
     hit: z.boolean(),
+    outcome: EvaluationOutcomeSchema.optional(),
   })).length(7),
   missingOrIncompleteEvidence: z.array(z.strictObject({
     findingId: IdentifierSchema,
@@ -294,6 +295,15 @@ export const ContextAssessmentSchema = z.strictObject({
   const signalIds = assessment.signals.map(({ id }) => id);
   if (new Set(signalIds).size !== signalIds.length) {
     context.addIssue({ code: "custom", path: ["signals"], message: "Context assessment signal IDs must be unique." });
+  }
+  for (const [index, signal] of assessment.signals.entries()) {
+    if (signal.outcome !== undefined && signal.hit !== (signal.outcome === "detected")) {
+      context.addIssue({
+        code: "custom",
+        path: ["signals", index],
+        message: "A context assessment hit must agree with its evaluation outcome.",
+      });
+    }
   }
   if (assessment.tokens.reduced !== Math.max(0, assessment.tokens.original - assessment.tokens.final)) {
     context.addIssue({ code: "custom", path: ["tokens", "reduced"], message: "Reduced tokens must equal the nonnegative original-to-final difference." });
@@ -327,10 +337,10 @@ export function createContextAssessment(optimization: OptimizationResult): Conte
       reduced,
       reducedPercent: original === 0 ? 0 : Math.round((reduced / original) * 100),
     },
-    signals: CONTEXT_SIGNAL_IDS.map((id) => ({
-      id,
-      hit: evaluations.get(id)?.outcome === "detected",
-    })),
+    signals: CONTEXT_SIGNAL_IDS.map((id) => {
+      const outcome = evaluations.get(id)?.outcome ?? "not-evaluated";
+      return { id, outcome, hit: outcome === "detected" };
+    }),
     missingOrIncompleteEvidence: parsed.gapFindings.flatMap((finding) => {
       if (finding.evidenceCoverage !== "absent" && finding.evidenceCoverage !== "partial") return [];
       const requirement = finding.requirementId ?? finding.factKind;

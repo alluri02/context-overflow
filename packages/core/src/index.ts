@@ -6,6 +6,7 @@ export * from "./intake.js";
 export * from "./evidence.js";
 export * from "./preparation.js";
 export * from "./sufficiency.js";
+export * from "./grounding.js";
 export * from "./signals.js";
 export * from "./repetition.js";
 export * from "./missing-facts.js";

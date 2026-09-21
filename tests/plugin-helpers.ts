@@ -7,15 +7,7 @@ import { createToolRuntime } from "../apps/plugin/dist/tools.js";
 import type { FreshContextAdapter } from "../apps/plugin/dist/handoff.js";
 import { temporaryDirectory } from "./cli-helpers.ts";
 
-export const syntheticSource = [
-  "CI run 42, job build, step compile",
-  "Run: npm run build",
-  "AssertionError: synthetic result differs",
-  "Expected: 1",
-  "Received: 0",
-  ...Array.from({ length: 80 }, () => "ERROR synthetic PRIVATE_SOURCE_SENTINEL"),
-  "Process completed with exit code 1.",
-].join("\n") + "\n";
+export const syntheticSource = "ERROR synthetic PRIVATE_SOURCE_SENTINEL\n".repeat(80);
 
 export async function pluginFixture(context: TestContext, allowContentTools = false, adapter?: FreshContextAdapter) {
   const directory = await temporaryDirectory(context);
@@ -34,10 +26,7 @@ export async function pluginFixture(context: TestContext, allowContentTools = fa
   await writeFile(configPath, JSON.stringify(value));
   async function prepare() {
     return ReceiptSchema.parse(await runtime.call("context_prepare", {
-      sourceIds: ["selected"],
-      request: "Identify the CI build failure.",
-      intent: "diagnose",
-      options: { neighborLines: 0 },
+      sourceIds: ["selected"], intent: "diagnose", options: { neighborLines: 0 },
     }, new AbortController().signal));
   }
   return { directory, workspace, config, configPath, errors, runtime, prepare };

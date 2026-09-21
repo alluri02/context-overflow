@@ -135,7 +135,6 @@ export function analyzeOriginalSources(input: OriginalAnalysisInput): PipelineAn
         assertions: failure.assertions,
         frames: failure.frames,
         nestedCauses: failure.nestedCauses,
-        causalSignals: failure.causalSignals,
       })),
       reportedFailureCount: { ...facts.reportedFailureCount, unit: countUnit(artifact.content) },
       parsedFailureCount: facts.parsedFailureCount,

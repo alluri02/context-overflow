@@ -281,12 +281,7 @@ function satisfied(
     return { status: complete ? "present" : partial ? "partial" : "absent", referenceIds };
   }
   if (kind === "cause") {
-    const present = candidates.some((candidate) =>
-      candidate.nestedCauses.length > 0
-      || candidate.causalSignals.some(({ kind }) =>
-        kind === "nested-cause"
-        || kind === "compiler-diagnostic"
-        || kind === "infrastructure-cause"));
+    const present = candidates.some((candidate) => candidate.nestedCauses.length > 0);
     const declared = candidates.some((candidate) => candidate.messages.some((message) => /caused by|inner|nested|root cause/i.test(message)));
     return { status: present ? "present" : declared ? "partial" : "absent", referenceIds };
   }

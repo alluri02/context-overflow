@@ -57,6 +57,8 @@ await cp(
   { recursive: true, errorOnExist: true, force: false },
 );
 await cp(join(root, "apps", "preview", "dist", "client"), join(destination, "client"), { recursive: true });
+await cp(join(root, "apps", "dashboard", "dist", "client"), join(destination, "dashboard-client"), { recursive: true });
+await cp(join(root, "fixtures", "audit"), join(destination, "demo-audit"), { recursive: true });
 await writeFile(join(destination, "package.json"), `${JSON.stringify({
   name: "context-overflow-local-plugin", version: "0.3.0", private: true,
   type: "module", license: "Apache-2.0", engines: { node: ">=24.13.1 <25" },

@@ -60,12 +60,11 @@ export function createEvidenceCoverageDeliveryProjection(
     });
   }
   const warning = report.verdict === "partial" ? partialWarning(report) : null;
-  const text = warning === null ? baseText : `${warning}\n\n${baseText}`;
   return EvidenceCoverageDeliveryProjectionSchema.parse({
     schemaVersion: 1,
     status: "sendable",
-    text,
-    textHash: hashText(text),
+    text: baseText,
+    textHash: hashText(baseText),
     warning,
   });
 }

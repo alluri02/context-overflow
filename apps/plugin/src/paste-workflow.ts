@@ -17,36 +17,33 @@ import {
   sourceLines,
   utf8EstimateTokenizer,
 } from "@context-overflow/core";
-import { ingest, LocalFileScope } from "@context-overflow/intake";
+import { ingest } from "@context-overflow/intake";
+import { assessModelSelection, ModelSelectionResultSchema } from "@context-overflow/model-selection";
+import type { ModelReviewView, ModelSelectionRequest, ModelSelectionStageOptions } from "@context-overflow/model-selection";
 import type { ValidatedPreparation } from "@context-overflow/reducer";
 import { FileSystemStore } from "@context-overflow/retrieval";
 import {
   AddedEvidenceSchema,
   ReviewBindingSchema,
   addEvidenceReview,
-  assertEvidenceCoveragePermits,
   createReceiptSummary,
+  evidenceCoverageMissing,
+  evidenceCoverageNextActions,
+  evidenceCoverageStatement,
   intakeWithEvidence,
   loadReview,
   PipelineReceiptProjectionSchema,
   projectPipelineSummary,
 } from "@context-overflow/review";
 import type { DeveloperSignal, IntakeOutput, SufficiencyReport } from "@context-overflow/core";
-import type {
-  ContextPipelineProjectionContext,
-  PipelineReceiptSummary,
-  ReceiptSummary,
-  ReviewBinding,
-  ValidatedReview,
-} from "@context-overflow/review";
+import type { ContextPipelineProjectionContext, ReceiptSummary, ReviewBinding, ValidatedReview } from "@context-overflow/review";
 import type { AddedEvidence } from "@context-overflow/review";
 import type { CopilotPastedTextSource, ExpandedCopilotPastedTextPrompt } from "./paste-attachment.js";
 import { stripCopilotHostContext } from "./paste-attachment.js";
 import type { WriteGateEnforcement } from "./write-gate.js";
-import {
-  createPluginEvidenceCoveragePorts,
-  preparePipelineReview,
-} from "./pipeline-composition.js";
+import { preparePipelineReview } from "./pipeline-composition.js";
+import { openAutomaticPasteAudit } from "./telemetry.js";
+import type { AutomaticPasteAuditOptions, AutomaticPasteAuditRecorder } from "./telemetry.js";
 
 export const AUTOMATIC_PASTE_MIN_LINES = 40;
 export const AUTOMATIC_PASTE_MIN_TOKENS = 1_000;
@@ -80,8 +77,8 @@ const CanvasPipelineSummarySchema = PipelineReceiptProjectionSchema.extend({
 const SummarySchema = z.strictObject({
   lineCount: z.number().int().positive(),
   sourceCount: z.number().int().positive(),
-  percent: z.number().min(0).max(100).nullable(),
-  verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
+  percent: z.number().min(0).max(100),
+  verdict: z.enum(["insufficient", "partial", "sufficient"]),
   decision: z.enum(["proceed", "gather-more-evidence"]),
   readiness: z.enum(["unvalidated", "ready", "needs-evidence", "blocked"]),
   statement: z.string().min(1),
@@ -106,6 +103,7 @@ const SummarySchema = z.strictObject({
     reason: z.string().min(1),
   }).optional(),
   pipeline: CanvasPipelineSummarySchema.optional(),
+  modelSelection: ModelSelectionResultSchema.optional(),
 });
 
 const LegacyAutomaticPasteStateSchema = z.strictObject({
@@ -136,8 +134,6 @@ export const PipelineAutomaticPasteStateSchema = z.strictObject({
     projectionDigest: HashSchema,
     projectionVersion: z.literal(1),
     projectionKind: z.enum(["automatic-conversation", "configured-handoff", "manual"]),
-    deliveryDigest: HashSchema,
-    deliveryTextHash: HashSchema.nullable(),
     taskHash: HashSchema.nullable(),
     classification: z.enum(["ci_failure", "bug_fix"]).nullable(),
     routing: z.enum(["ci-failure", "bug-fix"]).nullable(),
@@ -181,7 +177,9 @@ export interface AutomaticPasteTiming {
 
 export interface AutomaticPasteWorkflowOptions {
   readonly onTiming?: (timing: AutomaticPasteTiming) => void;
-  readonly sourceRoot?: string;
+  readonly telemetry?: Omit<AutomaticPasteAuditOptions, "workflowRoot">;
+  /** Optional downstream stage; no selector or host/model calls are enabled by default. */
+  readonly modelSelection?: ModelSelectionStageOptions;
 }
 
 function defaultTimingSink(timing: AutomaticPasteTiming): void {
@@ -248,9 +246,8 @@ function suggestedPromptForData(
 }
 
 function suggestedPromptFor(preparation: ValidatedPreparation, receipt: ReceiptSummary): string {
-  return receipt.schemaVersion === 2
-    ? receipt.pipeline.projection.text
-    : suggestedPromptForData(preparation.root.intake, preparation.document);
+  return receipt.pipeline?.projection.text
+    ?? suggestedPromptForData(preparation.root.intake, preparation.document);
 }
 
 function originalPromptFor(preparation: ValidatedPreparation): string {
@@ -258,6 +255,13 @@ function originalPromptFor(preparation: ValidatedPreparation): string {
     preparation.root.intake.request ?? DEFAULT_REQUEST,
     ...preparation.root.intake.sources.map(({ artifact }) => artifact.content),
   ].join("\n\n");
+}
+
+function editedEvidenceFor(prompt: string, request: string): string {
+  const generatedPrefix = `${request}\n\nEvidence:\n`;
+  return prompt.startsWith(generatedPrefix)
+    ? prompt.slice(generatedPrefix.length)
+    : prompt;
 }
 
 function projectionFactoryFor(intake: IntakeOutput): (context: ContextPipelineProjectionContext) => {
@@ -320,9 +324,7 @@ function splitRequestAndContent(prompt: string): { request: string; content: str
     : { request: DEFAULT_REQUEST, content: prompt };
 }
 
-function projectCanvasPipelineSummary(
-  summary: PipelineReceiptSummary,
-): z.infer<typeof CanvasPipelineSummarySchema> {
+function projectCanvasPipelineSummary(summary: NonNullable<ReceiptSummary["pipeline"]>): z.infer<typeof CanvasPipelineSummarySchema> {
   const projected = projectPipelineSummary(summary);
   return CanvasPipelineSummarySchema.parse({
     ...projected,
@@ -345,6 +347,9 @@ function compactRequirement(requirement: SufficiencyRequirement): string {
     "causal-chain": "Add the inner exception or diagnostic output that identifies the cause.",
     "implicated-source": "Add the source files named by the failure.",
     reproduction: "Add the command, flags, and environment used to reproduce it.",
+    "task-target": "Name the file, module, or component this work applies to.",
+    "task-oracle": "State the expected behaviour, acceptance criteria, or the test that should pass.",
+    "task-constraints": "State what must not break, or confirm there is no such limit.",
   };
   const labelById: Record<SufficiencyRequirement["id"], string> = {
     "failure-signal": "Failure signal",
@@ -353,64 +358,66 @@ function compactRequirement(requirement: SufficiencyRequirement): string {
     "causal-chain": "Failure cause",
     "implicated-source": "Named source files",
     reproduction: "Reproduction command",
+    "task-target": "Where the work applies",
+    "task-oracle": "How we will know it is done",
+    "task-constraints": "What must not break",
   };
   return `${labelById[requirement.id]} - ${requirement.status === "partial" ? "Incomplete." : "Missing."} ${actionById[requirement.id]}`;
 }
 
-function summaryFor(
-  receipt: ReceiptSummary,
-  preparation: ValidatedPreparation,
-  lineCount: number,
-  sourceCount: number,
-  deliveryText?: string | null,
-): AutomaticPasteSummary {
-  const suggestedPrompt = deliveryText ?? suggestedPromptFor(preparation, receipt);
+function summaryFor(receipt: ReceiptSummary, preparation: ValidatedPreparation, lineCount: number, sourceCount: number): AutomaticPasteSummary {
+  const suggestedPrompt = suggestedPromptFor(preparation, receipt);
   const originalPrompt = originalPromptFor(preparation);
   const originalTokens = countTokens(originalPrompt, utf8EstimateTokenizer).count;
   const preparedTokens = countTokens(suggestedPrompt, utf8EstimateTokenizer).count;
   const savedTokens = Math.max(0, originalTokens - preparedTokens);
   const savedPercent = originalTokens === 0 ? 0 : Math.round(savedTokens / originalTokens * 100);
-  const verdict = receipt.schemaVersion === 2
-    ? receipt.evidenceCoverage.verdict
-    : receipt.gate.sufficiency.verdict;
-  const percent = receipt.schemaVersion === 2
+  const pipelineReceipt = receipt.schemaVersion === 2;
+  const percent = pipelineReceipt
     ? receipt.evidenceCoverage.coverage
     : receipt.gate.sufficiency.percent;
-  const decision = receipt.gate.decision;
-  const namedButAbsent = receipt.schemaVersion === 1
-    ? receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference)
+  if (percent === null) {
+    throw new Error("Invalid Evidence Coverage cannot be displayed as a successful paste review.");
+  }
+  const verdict = pipelineReceipt
+    ? receipt.evidenceCoverage.verdict
+    : receipt.gate.sufficiency.verdict;
+  if (verdict === "invalid") {
+    throw new Error("Invalid Evidence Coverage cannot be displayed as a successful paste review.");
+  }
+  const namedButAbsent = pipelineReceipt
+    ? receipt.pipeline.cq.missingFacts.facts.flatMap(({ kind, reference }) =>
+        kind === "source-reference" && reference !== null ? [reference] : [])
+    : receipt.gate.sufficiency.namedButAbsent.map((entry) => entry.reference);
+  const scoreActions = pipelineReceipt
+    ? evidenceCoverageNextActions(receipt.evidenceCoverage)
     : [];
-  const v2Missing = receipt.schemaVersion === 2 ? receipt.evidenceCoverage.parameters
-    .filter(({ status }) => status !== "satisfied" && status !== "not-applicable")
-    .map(({ label, status, nextAction }) => {
-      const prefix = `${label} - ${status.replace(/-/g, " ")}.`;
-      const action = nextAction ?? "Add the evidence required by this parameter.";
-      const maximum = Math.max(0, 159 - prefix.length - 1);
-      return `${prefix} ${action.slice(0, maximum)}`;
-    }) : [];
   const suggestions = [
-    decision === "gather-more-evidence"
+    verdict === "insufficient"
       ? "Add missing evidence to the prompt, then rescore."
       : "Review the reduced prompt, then continue when it matches the task.",
+    ...scoreActions,
     ...(namedButAbsent.length > 0 ? [`Attach the named files: ${namedButAbsent.join(", ")}.`] : []),
-  ];
+  ].slice(0, 4);
   return SummarySchema.parse({
     lineCount,
     sourceCount,
     percent,
     verdict,
-    decision,
+    decision: receipt.gate.decision,
     readiness: receipt.readiness.status,
-    statement: receipt.schemaVersion === 2
-      ? `Evidence Coverage v2: ${receipt.evidenceCoverage.coverage}% (${receipt.evidenceCoverage.verdict}).`
+    statement: pipelineReceipt
+      ? evidenceCoverageStatement(receipt.evidenceCoverage)
       : receipt.gate.sufficiency.statement,
     originalTokens,
     preparedTokens,
     savedTokens,
     savedPercent,
-    missing: receipt.schemaVersion === 1 ? receipt.gate.sufficiency.requirements
-      .filter((requirement) => requirement.status !== "present")
-      .map(compactRequirement) : v2Missing,
+    missing: pipelineReceipt
+      ? evidenceCoverageMissing(receipt.evidenceCoverage)
+      : receipt.gate.sufficiency.requirements
+        .filter((requirement) => requirement.status !== "present")
+        .map(compactRequirement),
     namedButAbsent,
     signals: receipt.signals.signals,
     selectedSignal: selectActedSignal(receipt),
@@ -421,9 +428,7 @@ function summaryFor(
     tokenizer: `${receipt.tokenChange.after.tokenizer.name} v${receipt.tokenChange.after.tokenizer.version}`,
     tokenMethod: receipt.tokenChange.after.tokenizer.method,
     workflow: receipt.workflow,
-    ...(receipt.schemaVersion === 1
-      ? {}
-      : { pipeline: projectCanvasPipelineSummary(receipt.pipeline) }),
+    ...(receipt.schemaVersion === 1 ? {} : { pipeline: projectCanvasPipelineSummary(receipt.pipeline) }),
   });
 }
 
@@ -438,7 +443,7 @@ function reviewPrompt(summary: AutomaticPasteSummary, request: string): string {
     "[CONTEXT OVERFLOW - AUTOMATIC PASTE REVIEW]",
     `The user's ${summary.lineCount}-line paste was intercepted before model processing.`,
     `Original task: ${request}`,
-    `Evidence Coverage: ${summary.percent === null ? "not scored" : `${summary.percent}%`} (${summary.verdict}).`,
+    `Evidence Coverage: ${summary.percent}% (${summary.verdict}).`,
     summary.statement,
     `Verdict: ${summary.verdict}; gate decision: ${summary.decision}; readiness: ${summary.readiness}.`,
     `Estimated context: ${summary.originalTokens} -> ${summary.preparedTokens} tokens; reduced by ${summary.savedTokens} (${summary.savedPercent}%).`,
@@ -468,10 +473,17 @@ function viewFor(state: AutomaticPasteState): AutomaticPasteState {
 }
 
 function assertRecordedProjection(state: AutomaticPasteState): void {
+  const advice = state.summary.modelSelection;
+  if (advice !== undefined && (advice.binding.promptDigest !== hashText(state.summary.suggestedPrompt)
+    || advice.binding.reviewGeneration !== state.binding.generation
+    || advice.binding.reviewRevision !== state.binding.revision
+    || advice.inputTokens.count !== countTokens(state.summary.suggestedPrompt, utf8EstimateTokenizer).count
+    || !isDeepStrictEqual(advice.inputTokens.tokenizer, utf8EstimateTokenizer.descriptor))) {
+    throw new Error("The model advice is not bound to this suggested prompt and review.");
+  }
   if (state.schemaVersion !== 2 || state.pipeline === null) return;
-  if (state.pipeline.deliveryTextHash !== null
-    && hashText(state.summary.suggestedPrompt) !== state.pipeline.deliveryTextHash) {
-    throw new Error("The recorded delivery projection does not match its binding.");
+  if (hashText(state.summary.suggestedPrompt) !== state.pipeline.projectionDigest) {
+    throw new Error("The recorded displayed projection does not match its binding.");
   }
 }
 
@@ -537,9 +549,6 @@ function pipelineStateFor(review: ValidatedReview): NonNullable<z.infer<typeof P
   if (!("pipeline" in review.binding)) {
     throw new Error("The prepared review did not publish pipeline metadata.");
   }
-  if (review.binding.schemaVersion !== 3 || review.evidenceCoverage === undefined) {
-    throw new Error("The prepared review did not publish an Evidence Coverage sidecar.");
-  }
   const classification = review.binding.pipeline.classification;
   if (!("label" in classification)) {
     throw new Error("The prepared review did not publish binary classification metadata.");
@@ -550,8 +559,6 @@ function pipelineStateFor(review: ValidatedReview): NonNullable<z.infer<typeof P
     projectionDigest: review.binding.pipeline.projection.digest,
     projectionVersion: review.binding.pipeline.projection.schemaVersion,
     projectionKind: review.binding.pipeline.projection.kind,
-    deliveryDigest: review.binding.pipeline.evidenceCoverage.deliveryDigest,
-    deliveryTextHash: review.evidenceCoverage.body.deliveryProjection.textHash,
     taskHash: review.binding.pipeline.task,
     classification: classification.label,
     routing: classification.routing,
@@ -565,19 +572,11 @@ function pipelineStateFor(review: ValidatedReview): NonNullable<z.infer<typeof P
 async function prepareAutomaticPipelineReview(
   store: FileSystemStore,
   intake: IntakeOutput,
-  sourceRoot?: string,
 ): Promise<ValidatedReview> {
-  const sourceScope = sourceRoot === undefined
-    ? undefined : await LocalFileScope.open(sourceRoot);
   return preparePipelineReview({
     store,
     intake,
-    options: {
-      projectionFactory: projectionFactoryFor(intake),
-      evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
-        ...(sourceScope === undefined ? {} : { sourceScope }),
-      }),
-    },
+    options: { projectionFactory: projectionFactoryFor(intake) },
   });
 }
 
@@ -586,23 +585,16 @@ async function addAutomaticEvidenceReview(
   anchor: string,
   binding: ReviewBinding,
   evidence: AddedEvidence,
-  sourceRoot?: string,
 ): Promise<ValidatedReview> {
   const current = await loadReview(store, anchor, binding);
   const intake = intakeWithEvidence(current.preparation, evidence);
-  const sourceScope = sourceRoot === undefined
-    ? undefined : await LocalFileScope.open(sourceRoot);
   return addEvidenceReview(store, anchor, binding, evidence, {
     projectionFactory: projectionFactoryFor(intake),
-    evidenceCoverage: createPluginEvidenceCoveragePorts(intake, {
-      ...(sourceScope === undefined ? {} : { sourceScope }),
-    }),
   });
 }
 
 export class AutomaticPasteWorkflow {
   readonly #root: string;
-  #sourceRoot: string | undefined;
   readonly #storePath: string;
   readonly #statePath: string;
   readonly #originalPromptPath: string;
@@ -611,21 +603,72 @@ export class AutomaticPasteWorkflow {
   #tail: Promise<void> = Promise.resolve();
   #storeInstance: FileSystemStore | undefined;
   readonly #onTiming: (timing: AutomaticPasteTiming) => void;
+  readonly #telemetry: Promise<AutomaticPasteAuditRecorder | null>;
+  readonly #modelSelection: ModelSelectionStageOptions | undefined;
 
   constructor(root: string, options: AutomaticPasteWorkflowOptions = {}) {
     this.#root = root;
-    this.#sourceRoot = options.sourceRoot;
     this.#storePath = join(root, "store");
     this.#statePath = join(root, "state.json");
     this.#originalPromptPath = join(root, "original-prompt.txt");
     this.#onTiming = options.onTiming ?? defaultTimingSink;
+    this.#telemetry = options.telemetry === undefined
+      ? Promise.resolve(null)
+      : openAutomaticPasteAudit({ ...options.telemetry, workflowRoot: root });
+    this.#modelSelection = options.modelSelection;
   }
 
-  setSourceRoot(sourceRoot: string): void {
-    if (this.#sourceRoot !== undefined && this.#sourceRoot !== sourceRoot) {
-      throw new Error("The automatic paste workspace changed during the session.");
+  async #observe(operation: (telemetry: AutomaticPasteAuditRecorder) => Promise<void>): Promise<void> {
+    const telemetry = await this.#telemetry;
+    if (telemetry !== null) await operation(telemetry);
+  }
+
+  async #prepareWithTelemetry(
+    trigger: "initial" | "evidence-added" | "omission-restored" | "reprepared",
+    operation: () => Promise<ValidatedReview>,
+    addedSourceCount = 0,
+  ): Promise<ValidatedReview> {
+    await this.#observe((telemetry) => telemetry.preparationStarted(trigger));
+    const started = performance.now();
+    try {
+      const review = await operation();
+      await this.#observe((telemetry) => telemetry.preparationCompleted(review, performance.now() - started));
+      if (trigger !== "initial") {
+        await this.#observe((telemetry) => telemetry.evidenceUpdated(
+          trigger === "evidence-added" ? "sources-added" : trigger,
+          addedSourceCount,
+        ));
+      }
+      return review;
+    } catch (error) {
+      await this.#observe((telemetry) => telemetry.preparationFailed(performance.now() - started, error));
+      throw error;
     }
-    this.#sourceRoot = sourceRoot;
+  }
+
+  async #summarize(
+    receipt: ReceiptSummary,
+    preparation: ValidatedPreparation,
+    lineCount: number,
+    sourceCount: number,
+  ): Promise<AutomaticPasteSummary> {
+    // The existing pipeline and all seven CQ signals finish before this boundary.
+    const summary = summaryFor(receipt, preparation, lineCount, sourceCount);
+    if (this.#modelSelection === undefined) return summary;
+    const modelSelection = await assessModelSelection({
+      schemaVersion: 1,
+      promptOrigin: "suggested",
+      prompt: summary.suggestedPrompt,
+      binding: {
+        promptDigest: hashText(summary.suggestedPrompt),
+        reviewGeneration: receipt.binding.generation,
+        reviewRevision: receipt.binding.revision,
+      },
+      completedSignals: receipt.signals,
+      gate: { decision: summary.decision, readiness: summary.readiness },
+      inputTokens: countTokens(summary.suggestedPrompt, utf8EstimateTokenizer),
+    }, this.#modelSelection);
+    return SummarySchema.parse({ ...summary, modelSelection });
   }
 
   async #readOriginalPrompt(state: AutomaticPasteState): Promise<string> {
@@ -673,19 +716,14 @@ export class AutomaticPasteWorkflow {
         && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
         && !("pipeline" in stored.summary);
       this.#state = StateSchema.parse(stored);
+      if (this.#state.summary.modelSelection !== undefined) assertRecordedProjection(this.#state);
       if (needsSuggestedPrompt || needsWorkflow || needsPipeline) {
         const review = await loadReview(await this.#store(), this.#state.anchor, this.#state.binding);
         const receipt = createReceiptSummary(review);
         await this.#save(viewFor({
           ...this.#state,
           binding: receipt.binding,
-          summary: summaryFor(
-            receipt,
-            review.preparation,
-            this.#state.lineCount,
-            this.#state.sourceCount,
-            review.evidenceCoverage?.body.deliveryProjection.text,
-          ),
+          summary: await this.#summarize(receipt, review.preparation, this.#state.lineCount, this.#state.sourceCount),
         }));
       }
     } catch (error) {
@@ -739,26 +777,19 @@ export class AutomaticPasteWorkflow {
           const captured = capture === undefined
             ? [anonymousEvidence(`chat-paste-${awaitingState.sourceCount + 1}`, prompt)]
             : sourceCapture(prompt, capture).sources;
-          const review = await mark("add-evidence", async () => {
-            const store = await this.#store();
-            let current = await addAutomaticEvidenceReview(
-              store,
-              awaitingState.anchor,
-              awaitingState.binding,
-              captured[0] as AddedEvidence,
-              this.#sourceRoot,
-            );
-            for (const evidence of captured.slice(1)) {
-              current = await addAutomaticEvidenceReview(
+          const review = await mark("add-evidence", () => this.#prepareWithTelemetry("evidence-added", async () => {
+              const store = await this.#store();
+              let current = await addAutomaticEvidenceReview(
                 store,
                 awaitingState.anchor,
-                current.binding,
-                evidence,
-                this.#sourceRoot,
+                awaitingState.binding,
+                captured[0] as AddedEvidence,
               );
-            }
-            return current;
-          });
+              for (const evidence of captured.slice(1)) {
+                current = await addAutomaticEvidenceReview(store, awaitingState.anchor, current.binding, evidence);
+              }
+              return current;
+            }, captured.length));
           const receipt = createReceiptSummary(review);
           const addedLines = captured.reduce((total, evidence) => total + countLines(evidence.content), 0);
           const nextState = {
@@ -767,12 +798,11 @@ export class AutomaticPasteWorkflow {
             binding: receipt.binding,
             sourceCount: awaitingState.sourceCount + captured.length,
             lineCount: awaitingState.lineCount + addedLines,
-            summary: summaryFor(
+            summary: await this.#summarize(
               receipt,
               review.preparation,
               awaitingState.lineCount + addedLines,
               awaitingState.sourceCount + captured.length,
-              review.evidenceCoverage?.body.deliveryProjection.text,
             ),
             decisionAt: null,
             ...(awaitingState.schemaVersion === 2 && "pipeline" in receipt.binding
@@ -805,19 +835,12 @@ export class AutomaticPasteWorkflow {
       const request = captured.request;
       const store = await mark("open-store", () => this.#store(true));
       const intake = await mark("ingest", () => ingestCaptured(request, captured.sources));
-      const review = await mark(
-        "prepare-context",
-        () => prepareAutomaticPipelineReview(store, intake, this.#sourceRoot),
-      );
+      const review = await mark("prepare-context", () =>
+        this.#prepareWithTelemetry("initial", () => prepareAutomaticPipelineReview(store, intake)));
       const startedReview = await mark("start-review", async () => review);
       const receipt = createReceiptSummary(startedReview);
-      const summary = summaryFor(
-        receipt,
-        startedReview.preparation,
-        countLines(prompt),
-        captured.sources.length,
-        startedReview.evidenceCoverage?.body.deliveryProjection.text,
-      );
+      const summary = await mark("model-selection-summary", () =>
+        this.#summarize(receipt, startedReview.preparation, countLines(prompt), captured.sources.length));
       const state = viewFor({
         schemaVersion: 2,
         stage: "awaiting-decision",
@@ -851,6 +874,38 @@ export class AutomaticPasteWorkflow {
     });
   }
 
+  /** Canvas-only adapter input: all seven checks and the exact selected draft. */
+  async modelSelectionRequest(expected: unknown): Promise<ModelSelectionRequest> {
+    const request = AutomaticPasteContinueRequestSchema.parse(expected);
+    return this.#exclusive(async () => {
+      const accepted = await this.#validateContinuation(request, "awaiting-decision");
+      const prompt = stripCopilotHostContext(request.prompt ?? accepted.prompt);
+      if (prompt.length === 0) throw new Error("Model selection needs a nonempty prompt.");
+      return {
+        schemaVersion: 1, promptOrigin: prompt === accepted.prompt ? "suggested" : "edited", prompt,
+        binding: { promptDigest: hashText(prompt), reviewGeneration: accepted.state.binding.generation,
+          reviewRevision: accepted.state.binding.revision },
+        completedSignals: { method: "developer-signals-v1", signals: accepted.state.summary.signals },
+        gate: { decision: accepted.state.summary.decision, readiness: accepted.state.summary.readiness },
+        inputTokens: countTokens(prompt, utf8EstimateTokenizer),
+      };
+    });
+  }
+
+  async recordModelSelectionAssessment(view: ModelReviewView): Promise<void> {
+    await this.#exclusive(async () => {
+      await this.#load();
+      await this.#observe((telemetry) => telemetry.modelSelectionAssessed(view));
+    });
+  }
+
+  async recordModelSelectionDecision(view: ModelReviewView, choice: "accept" | "reject"): Promise<void> {
+    await this.#exclusive(async () => {
+      await this.#load();
+      await this.#observe((telemetry) => telemetry.modelSelectionDecided(view, choice));
+    });
+  }
+
   async addEvidence(content: string, filename = "pasted-text", sourceId?: string): Promise<AutomaticPasteState> {
     return this.#exclusive(async () => {
       await this.#load();
@@ -864,12 +919,10 @@ export class AutomaticPasteWorkflow {
         name: filename,
         content,
       });
-      const review = await addAutomaticEvidenceReview(
-        store,
-        this.#state.anchor,
-        this.#state.binding,
-        evidence,
-        this.#sourceRoot,
+      const review = await this.#prepareWithTelemetry(
+        "evidence-added",
+        () => addAutomaticEvidenceReview(store, this.#state!.anchor, this.#state!.binding, evidence),
+        1,
       );
       const receipt = createReceiptSummary(review);
       const lineCount = this.#state.lineCount + countLines(content);
@@ -879,13 +932,7 @@ export class AutomaticPasteWorkflow {
         binding: receipt.binding,
         sourceCount: nextSource,
         lineCount,
-        summary: summaryFor(
-          receipt,
-          review.preparation,
-          lineCount,
-          nextSource,
-          review.evidenceCoverage?.body.deliveryProjection.text,
-        ),
+        summary: await this.#summarize(receipt, review.preparation, lineCount, nextSource),
         decisionAt: null,
         ...(this.#state.schemaVersion === 2 && "pipeline" in receipt.binding
           ? { pipeline: pipelineStateFor(review) }
@@ -910,24 +957,29 @@ export class AutomaticPasteWorkflow {
       const store = await this.#store();
       const intake = await ingestCaptured(
         this.#state.request,
-        [anonymousEvidence("edited-prompt-1", prompt)],
+        [anonymousEvidence("edited-prompt-1", editedEvidenceFor(prompt, this.#state.request))],
       );
-      const review = await prepareAutomaticPipelineReview(store, intake, this.#sourceRoot);
+      const review = await this.#prepareWithTelemetry(
+        "reprepared",
+        () => prepareAutomaticPipelineReview(store, intake),
+      );
       const receipt = createReceiptSummary(review);
       const lineCount = countLines(prompt);
+      const rescoredSummary = await this.#summarize(receipt, review.preparation, lineCount, 1);
+      const originalTokens = this.#state.summary.originalTokens;
+      const savedTokens = Math.max(0, originalTokens - rescoredSummary.preparedTokens);
       const state = viewFor({
         ...this.#state,
         anchor: receipt.binding.anchorCaseHandle,
         binding: receipt.binding,
         sourceCount: 1,
         lineCount,
-        summary: summaryFor(
-          receipt,
-          review.preparation,
-          lineCount,
-          1,
-          review.evidenceCoverage?.body.deliveryProjection.text,
-        ),
+        summary: SummarySchema.parse({
+          ...rescoredSummary,
+          originalTokens,
+          savedTokens,
+          savedPercent: originalTokens === 0 ? 0 : Math.round(savedTokens / originalTokens * 100),
+        }),
         decisionAt: null,
         ...(this.#state.schemaVersion === 2 && "pipeline" in receipt.binding
           ? { pipeline: pipelineStateFor(review) }
@@ -941,7 +993,7 @@ export class AutomaticPasteWorkflow {
   async #validateContinuation(
     expected: AutomaticPasteContinueRequest,
     stage: "awaiting-decision" | "active",
-  ): Promise<{ prompt: string; state: AutomaticPasteState }> {
+  ): Promise<{ prompt: string; state: AutomaticPasteState; review: ValidatedReview }> {
     await this.#load(true);
     const state = this.#state;
     if (state?.stage !== stage) {
@@ -965,19 +1017,14 @@ export class AutomaticPasteWorkflow {
       || review.binding.pipeline.projection.digest !== state.pipeline.projectionDigest) {
       throw new Error("The automatic paste review changed before dispatch; refresh the review before continuing.");
     }
-    const sidecar = assertEvidenceCoveragePermits(review, "not-approved");
-    if (sidecar === undefined || review.binding.schemaVersion !== 3
-      || sidecar.body.deliveryDigest !== state.pipeline.deliveryDigest
-      || sidecar.body.deliveryProjection.textHash !== state.pipeline.deliveryTextHash
-      || sidecar.body.deliveryProjection.text === null) {
-      throw new Error("The Evidence Coverage delivery changed before dispatch; refresh the review before continuing.");
-    }
-    return { state, prompt: sidecar.body.deliveryProjection.text };
+    return { state, prompt: state.summary.suggestedPrompt, review };
   }
 
   async #dispatchContinuation(
     request: AutomaticPasteContinueRequest,
     selectPrompt: (accepted: { state: AutomaticPasteState; prompt: string }) => Promise<string> | string,
+    choice: "accepted" | "rejected",
+    recordSubmission: boolean,
     onContinue?: (prompt: string) => Promise<void>,
   ): Promise<{ prompt: string; state: AutomaticPasteState }> {
     return this.#exclusive(async () => {
@@ -986,15 +1033,41 @@ export class AutomaticPasteWorkflow {
       if (prompt.trim().length === 0) {
         throw new Error("The selected prompt is empty; refresh the review before continuing.");
       }
+      const matchesAssessment = hashText(prompt) === request.projectionDigest;
+      // This first stage assesses the suggested projection only. Never carry its
+      // advice into a different edited/original dispatch as though it were current.
+      const { modelSelection: _advice, ...withoutAdvice } = accepted.state.summary;
       const state = viewFor({
         ...accepted.state,
+        summary: prompt === accepted.state.summary.suggestedPrompt ? accepted.state.summary : withoutAdvice,
         stage: "active",
         decisionAt: new Date().toISOString(),
       });
       await this.#save(state);
+      if (recordSubmission && !matchesAssessment) {
+        await this.#observe((telemetry) => telemetry.invalidate("validation-failed"));
+      } else {
+        await this.#observe((telemetry) => telemetry.decided(choice, accepted.review));
+      }
       if (onContinue !== undefined) {
         await this.#validateContinuation(request, "active");
-        await onContinue(prompt);
+        const submittedAt = performance.now();
+        const recordingSubmission = recordSubmission && matchesAssessment;
+        if (recordingSubmission) {
+          await this.#observe((telemetry) => telemetry.submissionStarted(accepted.review, prompt));
+        }
+        try {
+          await onContinue(prompt);
+          if (recordingSubmission) {
+            await this.#observe((telemetry) => telemetry.submissionFinished("submitted", performance.now() - submittedAt));
+          }
+        } catch (error) {
+          if (recordingSubmission) {
+            const elapsedMs = performance.now() - submittedAt;
+            await this.#observe((telemetry) => telemetry.submissionFinished("not-submitted", elapsedMs, error));
+          }
+          throw error;
+        }
       }
       return { state, prompt };
     });
@@ -1007,7 +1080,9 @@ export class AutomaticPasteWorkflow {
     const request = AutomaticPasteContinueRequestSchema.parse(expected);
     return this.#dispatchContinuation(
       request,
-      (accepted) => accepted.prompt,
+      (accepted) => stripCopilotHostContext(request.prompt ?? accepted.prompt),
+      "accepted",
+      true,
       onContinue,
     );
   }
@@ -1019,7 +1094,9 @@ export class AutomaticPasteWorkflow {
     const request = AutomaticPasteContinueRequestSchema.parse(expected);
     return this.#dispatchContinuation(
       request,
-      (accepted) => accepted.prompt,
+      (accepted) => this.#readOriginalPrompt(accepted.state),
+      "rejected",
+      false,
       onContinue,
     );
   }
@@ -1036,6 +1113,8 @@ export class AutomaticPasteWorkflow {
         decisionAt: new Date().toISOString(),
       });
       await this.#save(state);
+      const review = await loadReview(await this.#store(), state.anchor, state.binding);
+      await this.#observe((telemetry) => telemetry.decided("cancelled", review));
       return state;
     });
   }
@@ -1056,6 +1135,8 @@ export class AutomaticPasteWorkflow {
       await this.#load();
       if (this.#state?.stage !== "active") return;
       if (request?.outcome !== "not-sent") return;
+      await this.#observe((telemetry) => telemetry.submissionFinished("not-submitted", null));
+      await this.#observe((telemetry) => telemetry.reoffer());
       await this.#save(viewFor({
         ...this.#state,
         stage: "awaiting-decision",
@@ -1070,20 +1151,36 @@ export class AutomaticPasteWorkflow {
       if (this.#state === null || this.#state.stage === "completed" || this.#state.stage === "cancelled") {
         return null;
       }
+      const summary = this.#state.summary;
       if (this.#state.stage !== "active") {
+        await this.#observe((telemetry) => telemetry.gate("deny", summary.verdict, summary.readiness));
         return {
           decision: "deny",
-          message: `Context Overflow is waiting for the user's decision on the ${this.#state.summary.percent === null ? "unscored" : `${this.#state.summary.percent}%`} Evidence Coverage receipt. Rescore edits or continue with the sidecar-bound delivery before a durable action.`,
+          message: `Context Overflow is waiting for the user's decision on the ${summary.percent}% evidence receipt. Choose an original-prompt handoff, rescore the edited prompt, or continue with the edited prompt before a durable action.`,
         };
       }
-      if (this.#state.summary.verdict === "sufficient") {
+      if (summary.verdict === "sufficient") {
+        await this.#observe((telemetry) => telemetry.gate("allow", summary.verdict, summary.readiness));
         return { decision: "allow" };
       }
+      await this.#observe((telemetry) => telemetry.gate("caution", summary.verdict, summary.readiness));
       return {
         decision: "caution",
-        message: `The user explicitly chose to continue with ${this.#state.summary.percent === null ? "unscored" : `${this.#state.summary.percent}%`} ${this.#state.summary.verdict} evidence. Keep the recorded gaps explicit and do not infer missing facts.`,
+        message: `The user explicitly chose to continue with ${summary.percent}% ${summary.verdict} evidence. Keep the recorded gaps explicit and do not infer missing facts.`,
       };
     });
+  }
+
+  async recordPresented(expected: unknown): Promise<void> {
+    await this.#exclusive(async () => {
+      const request = AutomaticPasteContinueRequestSchema.parse(expected);
+      const current = await this.#validateContinuation(request, "awaiting-decision");
+      await this.#observe((telemetry) => telemetry.presented(current.review));
+    });
+  }
+
+  async closeTelemetry(endSession = false): Promise<void> {
+    await this.#observe((telemetry) => telemetry.close(endSession));
   }
 }
 

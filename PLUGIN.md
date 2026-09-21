@@ -76,6 +76,61 @@ current terminal environment:
 [Environment]::SetEnvironmentVariable('CONTEXT_OVERFLOW_CONFIG', 'C:\work\context-config.json', 'User')
 ```
 
+Enable the local production audit trail once with the packaged CLI:
+
+```powershell
+node .\dist\context-overflow\runtime\cli.mjs telemetry setup
+```
+
+The command creates:
+
+```text
+%LOCALAPPDATA%\ContextOverflow\telemetry.json
+%LOCALAPPDATA%\ContextOverflow\telemetry\
+```
+
+For Agency Copilot:
+
+```powershell
+node .\dist\context-overflow\runtime\cli.mjs telemetry setup --host agency-copilot
+```
+
+Use `--audit-root <absolute-directory>` to select another private local root.
+Restart the host after setup. The extension loads the configuration
+automatically and writes append-only `.session` metadata. It records the
+pipeline's bounded `ContextAssessment` metrics projection together with offer,
+decision, gate, and prepared-context submission events. It does not store
+source text, prompts, responses, or source paths. Missing-evidence records retain
+bounded assessment descriptions and up to two suggested next-evidence items so
+the session detail remains actionable. Each revision retains all seven CQ
+evaluation outcomes and hit flags plus a bounded workflow-classification reason.
+The post-context model-selection result is recorded separately with its exact
+prompt/review binding, current and recommended model IDs, bounded eligibility
+and reason data, input-token estimate, and explicit accept/reject/confirmation
+outcome. Recording is optional and failures never weaken or block the plugin's
+existing review and permission behavior.
+
+Inspect or disable the setting with:
+
+```powershell
+node .\dist\context-overflow\runtime\cli.mjs telemetry status
+node .\dist\context-overflow\runtime\cli.mjs telemetry disable
+```
+
+Inspect the resulting records in another terminal:
+
+```powershell
+npm run dashboard
+```
+
+The dashboard reads the enabled user-local telemetry configuration by default.
+Use `dashboard --demo` for mock data or `dashboard --audit-root
+<absolute-directory>` to inspect another root.
+
+The current production writer covers the automatic-paste extension flow.
+Configured MCP review and isolated handoff are not yet recorded and therefore
+must not be interpreted as zero usage in the dashboard.
+
 An already-open terminal or VS Code process does not refresh its environment
 from the user profile. When launching Desktop from that process, set the current
 process value explicitly before `Start-Process`:
@@ -173,18 +228,19 @@ Ordinary long prose continues normally. If Copilot converted the paste into an
 attachment, the extension accepts only an ordinary UTF-8
 `pasted-text-<uuid>.txt` file from the current session's private attachment
 directory. Canvas ID `context-overflow-paste-review` opens automatically and
-displays the authoritative Evidence Coverage score, readiness, missing parameters,
+displays the evidence score, readiness, missing classes, named-but-absent files,
 the original-to-prepared token estimate, deterministic CQ-01 through CQ-07
 findings, and bounded next steps derived from missing evidence requirements.
 
-The canvas keeps every send path bound to the current sidecar:
+The canvas asks one question with two choices:
 
 - **Update evidence** accepts up to 1 MiB of additional text directly in the
   loopback canvas, adds it as a distinct source, and produces a fresh score and
   binding without exposing those bytes to the outer conversation first.
-- **Go ahead with bound prompt** sends only the sidecar-bound delivery to the
-  current Copilot conversation. `partial` includes its deterministic warning in
-  the delivered text. `insufficient` and `invalid` produce no sendable prompt.
+- **Go ahead with this evidence** sends only the prepared payload to the current
+  Copilot conversation. Partial and insufficient cases include a warning in the
+  model-facing prompt and in the write-gate context, but normal coding actions,
+  including file changes, remain available under that caution.
 
 Until Go ahead is selected, the extension denies durable tools. Closing the panel
 while it is waiting records cancellation and sends no source or prepared payload.
@@ -204,20 +260,20 @@ return the full payload, originals, source paths, root or diagnostic document.
 | --- | --- |
 | `context_sources` | List configured IDs/capabilities without reading content or creating state |
 | `context_prepare` | Explicit shared preparation plus a new pending review |
-| `context_prepare_scoped` | Explicit UTF-16 ranges from configured sources; excluded bytes remain retrievable and the receipt retains Evidence Coverage |
+| `context_prepare_scoped` | Explicit UTF-16 ranges from configured sources; excluded bytes remain retrievable and the receipt retains the sufficiency score |
 | `context_open_review` | Browser fallback that explicitly starts/reopens a loopback preview; returns URL and new receipt, never approval |
 | `context_receipt` | Read-only current bounded receipt, binding and user decision |
-| `context_freshness` | Read-only exact-hash comparison with configured sources; returns match status and the canonical Evidence Coverage receipt |
+| `context_freshness` | Read-only exact-hash comparison with configured sources; returns match status and the canonical sufficiency-scored receipt |
 | `context_inspect` | Read-only paginated evidence/provenance/omission/warning metadata |
 | `context_retrieve` | Opt-in, explicitly selected bounded content page; disabled by default |
 | `context_restore` | Restore an exact omitted transformation; new case/review, fresh decision required |
 | `context_reprepare` | Retain restoration choices while invalidating prior approval |
 | `context_revoke` | Explicit invalidation; cannot retract an in-flight transmitted prompt |
-| `context_handoff` | Verify the human decision and send only approved context to a fresh tool-denied session |
+| `context_handoff` | Verify the human decision, send only approved context to a fresh tool-denied session, and return an answer receipt grounding the answer's claims in the approved bytes |
 
 The preferred app flow opens canvas ID `context-overflow-review` with only the
 `anchorCaseHandle` returned by `context_prepare`. The panel reports its evidence
-score to the app chrome beside the title, as `Evidence Coverage <percent>% <verdict>`,
+score to the app chrome beside the title, as `Sufficiency <percent>% <verdict>`,
 so the headline verdict is readable before the panel is opened and the panel
 itself carries the requirement-by-requirement detail behind that number. Adding
 evidence creates a fresh prepared case, so opening the review for the new anchor
@@ -229,7 +285,7 @@ approval. Each embedded canvas URL also carries a fresh high-entropy local
 capability, so another origin cannot guess and frame the approval document. If
 the canvas is unavailable, use `context_open_review` and open its exact
 `http://127.0.0.1:<port>` URL yourself. That tool also returns a `label` holding
-the same `Evidence Coverage <percent>% · <verdict>` text, so the URL can be shown as a
+the same `Sufficiency <percent>% · <verdict>` text, so the URL can be shown as a
 single clickable link that carries the score instead of a bare port number. The
 label is link text, not a decision: clicking it still only opens a review.
 
@@ -256,31 +312,21 @@ workspace, while configured-file activation is session-local.
 After the user decides, `context_receipt` obtains the current binding without
 resetting it. Handoff requires the independently saved anchor, complete current
 binding and decision ID. `consumeApprovedReview` checks readiness, case/package/
-payload digests, both preparation epochs, generation/revision, sidecar digest,
-delivery digest, and the real journal decision before provider startup and again
-immediately before the send boundary.
+payload digests, both preparation epochs, generation/revision and the real journal
+decision before provider startup and again immediately before the send boundary.
 Configured local sources are also securely reread and exact-hash checked before
 handoff. A mismatch or unavailable source invalidates the approval and requires
 fresh preparation and review; timestamp differences alone never imply staleness.
-Only its frozen sidecar delivery is sent, byte-for-byte; no originals, roots,
+Only its frozen `preparedText` is sent, byte-for-byte; no originals, roots,
 diagnostics, history, attachments or caller-added prompt are appended.
 
 Content retrieval is deliberately separate. Setting `allowContentTools: true`
 and restarting explicitly authorizes reading selected pages **into the outer
 assistant conversation**, not approval to hand off originals. Use private
 preview/CLI inspection instead if those bytes should stay out of that conversation.
-Stored-only evidence receives model-available coverage credit only when this
-explicit bounded retrieval capability is enabled; presence in the local store
-alone does not count.
 `display-escaped` output escapes terminal/bidi controls; `base64` pages preserve
 exact UTF-8 bytes. Ranges/hashes/lengths describe exact original content; follow
 `nextOffset` for scalar-safe pagination.
-
-Bug-fix primary-source credit is supplied by an application-boundary resolver
-over the explicitly authorized workspace. A filename mention or global source
-match is not treated as source resolution: every material failure must resolve
-to exactly one existing source or configuration artifact. Ambiguous or missing
-results remain absent and block code-changing delivery.
 
 ## Explicit fresh Copilot handoff
 
@@ -357,12 +403,34 @@ ambiguous events are never added to those counts. Absent cache counts remain
 null; absent input/output or attribution makes usage unavailable. SDK API-call
 duration is not inference-only latency and is not relabeled as such.
 
-New pipeline receipts use schema v2 and expose only Evidence Coverage v2 and its
-gate at the top level, followed by Rohit's classification, CQ, source-match,
-compression, and placeholder protect/verify facts. New pipeline case files use
-schema v3 and carry the same score, gate, sidecar/delivery identity, and Rohit
-facts without a public v1 score. Historical v1/v2 case files remain verifiable
-but cannot authorize current work without re-preparation.
+Receipts additionally expose the deterministic evidence sufficiency score and the
+two-outcome evidence gate, with their inputs, reasons and uncertainty. The gate
+grants no approval, selects no model, and never changes the exact model
+configured for handoff.
+
+### Answer receipt
+
+Every handoff result also carries a `grounding` block. The isolated session
+receives the frozen approved `preparedText` and nothing else, so each claim the
+answer quotes is resolved byte-exactly against those same approved bytes. A quote
+that resolves is `supported`; one that does not resolve was produced rather than
+read, and is reported as `unsupported` with `absent-from-approved-context` or
+`occurrence-not-reached`. Resolution uses the identical non-overlapping
+occurrence lookup the evaluation harness uses, so a product answer and a bundled
+fixture are checked the same way.
+
+Status is `grounded`, `ungrounded`, `uncited` or `unstructured`. Only
+`ungrounded` asserts that an answer quoted something it was never shown;
+`uncited` and `unstructured` are honest abstentions meaning the answer made no
+checkable claim, and neither is reported as grounded. Unsupported quotes are
+echoed as a truncated `quotePreview`, never as the exact cited bytes.
+
+This runs with no oracle, fixture or expected answer, which is why it works on
+unseen cases. It is byte-level traceability, **not** a correctness judgement, a
+confidence score, or a guarantee that a grounded answer is right. To obtain
+checkable claims, ask for structured citations through the existing
+`context_prepare` `request` parameter; `preparedText` itself is never rewritten,
+because it is hashed and human-approved.
 
 ## Separate paired evaluation CLI
 

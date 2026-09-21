@@ -24,36 +24,6 @@ Everyone else compresses context. Context Overflow tells you when the answer
 **isn't in there** — before an agent answers confidently from evidence it never
 had. A stronger model cannot compensate for missing evidence.
 
-## Evidence Coverage v2
-
-Pipeline-backed preparation records Evidence Coverage v2 as the sole public
-score and gate. Rohit's sealed `PipelineAssessment` remains unchanged; a separate
-immutable sidecar binds the v2 result to that assessment digest, the validated
-preparation epoch, resolver policy versions, and the exact delivery projection.
-The historical six-class v1 report remains internal to old pipeline assessments
-and is never emitted by new pipeline receipts, plugin responses, previews, or
-case files.
-
-The v2 scorer is provider-agnostic. Review-layer providers derive normalized
-facts for the complete combined failure set; core strategies own only status,
-weight, arithmetic, and mandatory-gate policy:
-
-- CI diagnosis: task intent, observed failure, failure locus, causal chain,
-  completeness, consistency, run relevance, and event sequence.
-- Bug-fix readiness: the same eight plus primary failure-point resolution.
-
-Reducer `ValidatedPreparation` is the integrity prerequisite. `invalid` has no
-numeric coverage and exits `3`; `insufficient` blocks with exit `2`; `partial`
-proceeds with a deterministic warning prepended to the exact delivered prompt;
-`sufficient` proceeds without modifying that projection. Insufficient or invalid
-pipeline reviews cannot be approved, automatically continued, handed off, or
-used to authorize a durable write.
-
-Bug-fix source credit requires an explicit authorized repository resolver
-result for every material failure. Stored-only evidence earns model-available
-credit only when an explicit bounded retrieval capability is present. Missing
-resolvers never cause the scorer to guess.
-
 ## Why compressing is not enough
 
 An oversized paste is one of three problems, and a developer cannot tell them
@@ -188,8 +158,8 @@ flowchart TD
     A["Pasted log, test output, or local files"] --> B["Intake and family classification"]
     B --> C["Deterministic evidence extraction"]
     C --> D["Resolve scoring profile<br/>explicit intent wins · 'fix this' plus failure evidence<br/>escalates to diagnose · no intent defaults to diagnose"]
-    D --> E["Evidence Coverage v2<br/>8 CI or 9 bug-fix parameters"]
-    E --> F{"Evidence Coverage gate"}
+    D --> E["Evidence sufficiency score<br/>6 weighted evidence classes, summing to 100"]
+    E --> F{"Evidence gate"}
     F -->|"sufficient"| G["proceed"]
     F -->|"action=read"| H["advisory<br/>answers anyway · exit 0"]
     F -->|"partial · action=write"| I2["caution<br/>allowed, gaps recorded · exit 0"]
@@ -209,9 +179,54 @@ flowchart TD
 ```
 
 Nothing in that flow calls a model. The score, the gate and the contract are all
-deterministic, because a model asked whether it has enough evidence answers from
-the same distribution that produced the confident wrong answer — it cannot report
-an absence it is unable to perceive.
+deterministic — not because a model cannot notice that something is missing, but
+because it cannot be relied on to. In the ICLR 2025 study that established context
+sufficiency as a measurable property, fine-tuning models specifically to abstain on
+insufficient context [did not produce more abstentions than standard
+RAG](https://openreview.net/forum?id=Jjr2Odj8DJ); those models kept answering, and were
+still wrong at least 31% of the time. Models also [cannot reliably correct their own
+reasoning without external feedback](https://arxiv.org/abs/2310.01798).
+
+Enforcement needs a stronger property than *usually right*. A gate whose failure mode is
+correlated with the generator's failure mode cannot bound it, and a sampled judgement
+cannot be replayed, audited, or shown to be untampered months later. Determinism is what
+makes the verdict reviewable — by you now, and by anyone re-running the case file later.
+
+## Explore the local audit dashboard
+
+After building, run:
+
+```powershell
+npm run dashboard
+```
+
+Open the printed local capability URL. The dashboard derives classification,
+intent confidence, CQ-01 through CQ-07 signal hits, missing-evidence counts,
+accepted-context token reduction, model-selection advice and decisions, user
+acceptance, and decision timelines from
+**15 explicitly simulated session recordings**, not hardcoded UI totals. The
+quality and reduction fields come from the pipeline's canonical
+`ContextAssessment`; the dashboard does not score the context again. It is
+read-only and makes no model or remote analytics calls.
+
+Enable automatic-paste production capture once:
+
+```powershell
+npm run --silent cli -- telemetry setup
+```
+
+Restart the host, exercise an automatic paste review, then open the real local
+recordings:
+
+```powershell
+npm run dashboard
+```
+
+Real-root launches default to interactive recordings and never fall back to
+sample data. The selected root must contain
+`sessions\<auditSessionId>.session\session.json` and per-producer JSONL streams
+under its `events` directory. Use `dashboard --demo` explicitly for mock data or
+`dashboard --audit-root <absolute-directory>` to inspect another root.
 
 ## Score a log in 30 seconds
 
@@ -319,15 +334,70 @@ Add `--json` for the machine-readable gate, including `requestedAction`,
 | `eval` | Offline paired evaluation over synthetic fixtures |
 | `handoff` | Send an approved case to a fresh, tool-denied Copilot session |
 
-## The three things this does
+## The four things this does
 
 ### 1. Evidence sufficiency, before the agent answers
 
-A deterministic weighted score of the evidence classes a task actually requires:
-an observed failure, its declared type, its location in code, the cause it points
-at, the files it names, and a way to reproduce it. Weights depend only on the
-declared intent and always sum to 100. Partially satisfied classes earn half
-weight.
+A deterministic weighted score of the evidence classes a task actually requires.
+**The class set itself depends on the task, not only the weights** — because a
+task that has no failure cannot be scored on failure evidence. Weights always sum
+to 100 within a profile, and partially satisfied classes earn half weight.
+
+| Profile | Evidence classes scored |
+| --- | --- |
+| `diagnose`, `explain`, `summarize` | An observed failure, its declared type, its location in code, the cause it points at, the files it names, and a way to reproduce it |
+| `implement`, `review` | Where the work applies, how we will know it is done, and what must not break |
+
+**Where the diagnosis classes come from.** They descend from established
+software-engineering research rather than being invented here. *What Makes a Good
+Bug Report?* ([Bettenburg et al., FSE 2008](https://doi.org/10.1145/1453101.1453146);
+extended in [IEEE TSE 36(5), 2010](https://doi.org/10.1109/TSE.2010.63)) surveyed
+developers on which report elements — steps to reproduce, stack traces, test
+cases, observed versus expected behaviour — determine whether a defect is
+fixable, and quantified the mismatch between what reporters supply and what
+developers actually need. That is evidence-class-based sufficiency scoring for
+diagnosis, published in 2008, for humans. The contribution here is automating it
+and enforcing it at an agent's write boundary — not the idea that classes matter.
+
+**Why the other profiles use three axes instead.** *Information is All You Need:
+Requirements Engineering Quality Reframed* ([Femmer & Frattini, RE 2026](https://doi.org/10.1109/re68928.2026.00054))
+reframes specification quality as information sufficiency **relative to the
+consuming task**. On that reading the six bug-report classes are the *debugging
+instantiation* of a more general frame — steps to reproduce are a debugging
+oracle; a stack trace is a debugging target. For work that changes or judges code
+the same frame instantiates as target, oracle and constraints: *do I know where,
+do I know done, do I know what not to break.*
+
+**Be clear about what is and is not grounded.** The diagnosis classes are
+literature-backed, and code review has a direct analogue in
+[Pascarella et al., CSCW 2018](https://doi.org/10.1145/3274404). For feature work
+there is **no equivalent empirically-derived taxonomy in the literature at all** —
+no "what makes a good feature request" study, and none for test authoring either.
+Extending the Bettenburg frame to those task types is a contribution claim, not a
+citation, and it is stated here as one.
+
+**Calibration is future work, and the weights are inspectable.** The per-intent
+weights are a reasoned starting point, not a validated instrument; no calibration
+study against resolution outcomes has been run yet. What the design does
+guarantee is that the weights are visible, adjustable and versioned as
+`evidence-sufficiency-v1` — so disagreeing with a score is a configuration change
+with a recorded diff, not an argument with an opaque judgement. A model-based
+rater cannot offer that. False alarms are the failure mode that matters most here
+— a gate that blocks a well-specified request is worse than no gate — so absent
+constraints cost a well-specified task 15 points rather than blocking it.
+
+**Volume must not be able to buy a score.** If pasting more could raise the
+number, the cheapest way to pass would be to dump everything — which is the
+behaviour this project exists to discourage. So the two axes that require a
+decision are read only from what the developer wrote, with fenced blocks,
+delimited artifacts and code lines removed. A test file asserting how
+authentication behaves is a done-condition for *that code*, not for the rate
+limiting being requested, and it no longer counts as one. Concretely: `Add rate
+limiting please` plus a code dump scores **40% and is refused**, while the same
+request stating where it goes, what returns `429`, and what must not break scores
+**100%**. Reference tracing has the same property in the opposite direction — the
+more the evidence names, the more can be found absent, so a larger paste cannot
+quietly improve its own standing.
 
 The actionable output is `namedButAbsent`: files the protected evidence refers to
 that you never supplied. That is the list that tells you what to fetch next.
@@ -412,12 +482,90 @@ npm run --silent cli -- attack --store $store --case $case
 | `tamper-case-root` | The stored root must be the canonical case the caller named |
 | `forge-package-record` | The persisted package encoding must be canonical and unduplicated |
 
+### 4. An answer receipt, after the agent answers
+
+Sufficiency scores what goes in. Nothing scored what came back. The isolated
+session receives the frozen approved payload and nothing else — no repository, no
+tools, no earlier conversation — so every claim the answer quotes can be resolved
+byte-exactly against those same approved bytes, with no oracle, no fixture and no
+expected answer.
+
+```json
+"grounding": {
+  "status": "ungrounded",
+  "claims": { "total": 4, "supported": 3, "unsupported": 1 },
+  "unsupported": [
+    { "sourceId": "settlement-log", "reason": "absent-from-approved-context",
+      "quotePreview": "TimeoutException: the batch expired after 30s.", "occurrence": 1 }
+  ]
+}
+```
+
+That quote was produced, not read. The session could not have read it, because it
+was never shown it.
+
+| Status | Meaning |
+| --- | --- |
+| `grounded` | Every cited claim resolves to exact text in the approved context |
+| `ungrounded` | At least one claim quotes text the session was never shown |
+| `uncited` | The answer cites no evidence, so nothing in it is traceable |
+| `unstructured` | The answer makes no checkable claim |
+
+`uncited` and `unstructured` are abstentions, not passes: an answer that was never
+checked is never reported as grounded. Unsupported quotes are echoed truncated, so
+a receipt never restates fabricated text as if it were evidence.
+
+This is the same non-overlapping occurrence lookup the evaluation harness uses on
+bundled fixtures, promoted into the product path — which is the whole point.
+Grading a fixture proves the harness works; grading an unseen answer live, with no
+expected answer to compare against, is what turns traceability into a control
+instead of a benchmark. Ask for citations through the `request` you already pass
+to preparation; the approved payload is never rewritten to obtain them, because it
+is hashed and human-approved.
+
+It is byte-level traceability, **not** a correctness judgement. A grounded answer
+can still be wrong. It just cannot be invented.
+
 ## What it does not do
 
 It does not host a service, approve content automatically, select or switch
 models, edit target code, or remove content that was already pasted into an
 existing agent conversation. Sources whose family is not confidently recognized
 are never reduced at all.
+
+## Related work
+
+**The intervention point is validated.**
+[CodeScout](https://arxiv.org/abs/2603.05744) (arXiv, March 2026) enhances
+underspecified problem statements *before* a software agent runs, reporting a 20%
+relative improvement in resolution — up to 27 additional issues on SWE-bench
+Verified — without modifying the agent's scaffold. Independent evidence that
+acting before execution, from outside the agent, is the right place to stand.
+
+**This complements it rather than competing.** CodeScout closes gaps by
+pre-exploring the codebase. The canonical missing artifact here is
+`/var/log/payments/settlement-inner-8f2c1.txt` — a runtime log the failure
+references and nobody attached. It is not in the repository, so code exploration
+cannot reach it, and a codebase-only enhancer would still emit a confident,
+enhanced, unanswerable statement. The two stack: CodeScout is a remedy when a gap
+is fillable from the repo; this is the instrument that tells you whether it is
+fillable at all, and names the artifact when it is not.
+
+**Sufficiency is measurable; enforcement is the gap.**
+[Sufficient Context](https://openreview.net/forum?id=Jjr2Odj8DJ) (ICLR 2025)
+established that whether context suffices to answer is a well-defined, measurable
+property, and reported abstention gains of 2–10%. What is missing is the
+deterministic, replayable, auditable form of that verdict — the form that can gate
+a durable write and still be re-checked by a human months later.
+
+**The part with no prior work we could find.** Retrieval augmentation asks whether
+the right documents were fetched.
+[Attribution](https://aclanthology.org/2023.cl-4.2/) asks whether a claim
+is supported by what was retrieved. Clarification asks the user a question. None
+of them parse the evidence already supplied to extract identifiers of artifacts
+that the evidence *names but does not contain*. The output type — a named
+filesystem path, not a score, a category, or a question — is the piece we searched
+for and did not find.
 
 ## Prerequisites
 
@@ -468,7 +616,7 @@ npm run --silent cli -- ingest `
   --source-id build .\fixtures\foundation\build.log
 ```
 
-Prepare a case, read its Evidence Coverage, and open the local review UI:
+Prepare a case, read its sufficiency, and open the local review UI:
 
 ```powershell
 $store = ".\.context-overflow"
@@ -481,11 +629,11 @@ npm run --silent cli -- review start --store $store --case $case
 npm run --silent cli -- preview --store $store --case $case
 ```
 
-`review start` prints the Evidence Coverage score, every parameter, and each
-required next action. Open the printed `http://127.0.0.1:<port>` URL to see the
-same score as the headline of the review UI, above Rohit's pipeline facts,
-evidence, omissions, and warnings. Approval records a local decision; it does
-not send anything by itself and cannot override an insufficient or invalid gate.
+`review start` prints the sufficiency score, every requirement and every named
+but absent file. Open the printed `http://127.0.0.1:<port>` URL to see the same
+score as the headline of the review UI, above the evidence, omissions and
+warnings. Approval records a local decision; it does not send anything by itself,
+at any sufficiency percentage.
 
 ## Configure the file-based plugin workflow
 
@@ -575,19 +723,19 @@ session workspace and automatically opens the
 
 The canvas shows:
 
-- Evidence Coverage v2, its gate, readiness, and missing evidence;
+- evidence sufficiency, verdict, readiness, and missing evidence;
 - the original -> prepared estimated token count and reduction;
-- actions to add evidence, rescore edits, or send the bound delivery.
+- one question with **Update evidence** and **Go ahead with this evidence**.
 
 A zero reduction is valid for evidence-dense input. The reversible reducer only
 omits profitable repeated physical lines, explicit success lines, and
 boilerplate; it retains protected evidence byte-exact rather than summarizing a
 few oversized structured-log records.
 
-Go ahead sends only the current sidecar-bound delivery back to the app
-conversation. Partial cases carry an explicit warning in those exact bytes.
-Insufficient and invalid cases cannot continue and expose no sendable prompt.
-Update evidence accepts additional text in the canvas,
+Go ahead records the user's decision and sends only the prepared payload back to
+the current app conversation. Partial or insufficient cases carry an explicit
+warning telling the agent not to infer missing facts, while normal coding actions
+remain available. Update evidence accepts additional text in the canvas,
 rescores it locally, and never puts those bytes into the outer conversation
 before reduction. Closing a pending panel cancels the automatic review.
 
@@ -603,7 +751,7 @@ command:
 /context-overflow:prepare-context
 
 Use the configured build and tests sources to diagnose the failing build.
-Report Evidence Coverage and any missing parameters. Do not open the
+Report evidence sufficiency and any named-but-absent files. Do not open the
 review until I ask.
 ```
 
@@ -622,7 +770,7 @@ review binding, and invalidates any prior approval. Inspect the prepared context
 approve or reject it yourself, then ask the agent to read the current receipt.
 `context_open_review` remains a browser-URL fallback when the canvas is
 unavailable, but opening that fallback starts or reopens a review. It returns a
-`label` holding the same `Evidence Coverage <percent>% · <verdict>` text as the canvas
+`label` holding the same `Sufficiency <percent>% · <verdict>` text as the canvas
 chrome, so the loopback URL can be shown as one clickable link that carries the
 score. The label is link text, not a decision.
 
@@ -697,7 +845,7 @@ Copy-Item .\fixtures\ask\full-test-run.tap, .\fixtures\ask\missing-the-cause.tap
 Ask the agent to prepare the `incomplete` source. It reports the same verdicts the
 CLI does, because both call the same deterministic scorer:
 
-| Source | Evidence Coverage | Gate decision |
+| Source | Evidence sufficiency | Gate decision |
 | --- | --- | --- |
 | `incomplete` | 28% (insufficient) | `gather-more-evidence` |
 | `complete` | 64% (partial) | `gather-more-evidence`, naming `RateTable.cs` and `BatchSettler.cs` as absent |
@@ -731,9 +879,9 @@ agency --no-aec plugin list --engine copilot
 A successful local smoke test should confirm that:
 
 1. `context_sources` returns only the configured source IDs.
-2. `context_prepare` creates a pending receipt with an Evidence Coverage score
+2. `context_prepare` creates a pending receipt with an evidence sufficiency score
    and gate decision, without returning the raw files.
-3. `context_open_review` returns a loopback URL and an Evidence Coverage link label.
+3. `context_open_review` returns a loopback URL and a sufficiency link label.
 4. Approval requires a real action in the review UI or interactive CLI.
 5. `context_receipt` reports the exact current decision and binding.
 

@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { request } from "node:http";
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { hashText } from "@context-overflow/core";
 import { prepareContext } from "@context-overflow/reducer";
 import { addEvidenceReview, inspectReceipt } from "@context-overflow/review";
 import type { ReceiptSummary } from "@context-overflow/review";
 import { startPreview } from "@context-overflow/preview";
+import { DEMO_SCENARIO } from "@context-overflow/eval";
 import { intakeOf } from "./evidence-helpers.ts";
 import { MemoryReviewStore } from "./review-helpers.ts";
-import { preparePipelineReview } from "../apps/plugin/dist/pipeline-composition.js";
 
 interface Response { status: number; headers: IncomingHttpHeaders; bytes: Buffer }
 function http(url: string, path: string, method = "GET", body?: string | Uint8Array, headers: OutgoingHttpHeaders = {}): Promise<Response> {
@@ -76,68 +74,43 @@ test("local server serves only self-contained assets and read-only receipt acces
   assert.deepEqual(fixture.store.snapshotJournals(), before);
 });
 
-test("human-only evidence upload prepares a fresh case and returns the Evidence Coverage delta", async (context) => {
+test("human-only evidence upload prepares a fresh case and returns the sufficiency delta", async (context) => {
   const store = new MemoryReviewStore();
-  const ciLog = await readFile("fixtures/pipeline-pivot/ci-noise-gap/ci.log", "utf8");
-  const completeLog = await readFile("fixtures/pipeline-pivot/ci-noise-gap/complete-ci.log", "utf8");
-  const intake = intakeOf([
-    { id: "ci-log", content: ciLog },
-  ], "diagnose");
-  const projectionFactory = ({ optimization }: Parameters<
-    NonNullable<Parameters<typeof preparePipelineReview>[0]["options"]["projectionFactory"]>
-  >[0]) => {
-    const text = optimization.noise.preparedContext.context.preparedText;
-    return { kind: "manual" as const, policyVersion: "preview-test-v1", text, textHash: hashText(text) };
-  };
-  const review = await preparePipelineReview({
-    store,
-    intake,
-    options: {
-      reductionOptions: { neighborLines: 0 },
-      projectionFactory,
-    },
-  });
-  const preparation = review.preparation;
+  const preparation = await prepareContext(intakeOf([
+    { id: DEMO_SCENARIO.dump.id, content: DEMO_SCENARIO.dump.text },
+    { id: DEMO_SCENARIO.tests.id, content: DEMO_SCENARIO.tests.text },
+  ], "diagnose"), store, { neighborLines: 0 });
   const preview = await startPreview({
     store,
     caseHandle: preparation.caseHandle,
-    openReview: false,
-    addEvidence: (binding, evidence) => addEvidenceReview(
-      store,
-      preparation.caseHandle,
-      binding,
-      evidence,
-      { projectionFactory },
-    ),
+    addEvidence: (binding, evidence) => addEvidenceReview(store, preparation.caseHandle, binding, evidence),
   });
   context.after(preview.close);
   const bootstrap = await http(preview.url, "/api/bootstrap");
   const state: { csrfToken: string; evidenceUploadEnabled: boolean } = JSON.parse(bootstrap.bytes.toString());
   assert.equal(state.evidenceUploadEnabled, true);
   const before = await inspectReceipt(store, preparation.caseHandle);
-  const response = await http(preview.url, "/api/evidence", "POST", Buffer.from(completeLog), {
+  assert.equal(before.schemaVersion, 1);
+  if (before.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
+  const response = await http(preview.url, "/api/evidence", "POST", Buffer.from(DEMO_SCENARIO.missing.text), {
     Origin: preview.url,
     "Content-Type": "application/octet-stream",
     "X-Context-Overflow-CSRF": state.csrfToken,
     "X-Context-Overflow-Binding": encodeURIComponent(JSON.stringify(before.binding)),
-    "X-Context-Overflow-Source-Id": "ci-complete-log",
-    "X-Context-Overflow-File-Name": encodeURIComponent("complete-ci.log"),
+    "X-Context-Overflow-Source-Id": DEMO_SCENARIO.missing.id,
+    "X-Context-Overflow-File-Name": encodeURIComponent(DEMO_SCENARIO.missing.filename),
   });
   assert.equal(response.status, 200, response.bytes.toString());
   const result: { receipt: ReceiptSummary; delta: { before: number; after: number; delta: number; suppliedReferences: string[] } }
     = JSON.parse(response.bytes.toString());
   assert.equal(result.receipt.status, "pending");
+  assert.equal(result.receipt.schemaVersion, 1);
+  if (result.receipt.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   assert.equal(result.receipt.counts.sources, before.counts.sources + 1);
-  assert.equal(before.schemaVersion, 2);
-  assert.equal(result.receipt.schemaVersion, 2);
-  if (before.schemaVersion !== 2 || result.receipt.schemaVersion !== 2) {
-    throw new Error("Expected pipeline receipt v2.");
-  }
-  assert.equal(result.delta.before, before.evidenceCoverage.coverage);
-  assert.equal(result.delta.after, result.receipt.evidenceCoverage.coverage);
-  assert.equal(result.delta.delta, (result.delta.after ?? 0) - (result.delta.before ?? 0));
-  assert.ok(result.delta.delta >= 0);
-  assert.deepEqual(result.delta.suppliedReferences, []);
+  assert.equal(result.delta.before, before.gate.sufficiency.percent);
+  assert.equal(result.delta.after, result.receipt.gate.sufficiency.percent);
+  assert.ok(result.delta.delta > 0);
+  assert.ok(result.delta.suppliedReferences.some((reference) => reference.endsWith(DEMO_SCENARIO.missing.filename)));
   const stale = await http(preview.url, "/api/evidence", "POST", Buffer.from("ERROR stale\n"), {
     Origin: preview.url,
     "Content-Type": "application/octet-stream",

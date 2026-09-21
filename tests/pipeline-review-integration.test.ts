@@ -5,7 +5,6 @@ import {
   inspectReceipt,
   loadReview,
   readStoredReview,
-  assertPipelineIntegrity,
 } from "@context-overflow/review";
 import { hashText } from "@context-overflow/core";
 import { ingest } from "@context-overflow/intake";
@@ -29,34 +28,6 @@ async function intake() {
   });
 }
 
-test("missing pipeline sidecar is non-overridable", async () => {
-  const store = new MemoryReviewStore();
-  const review = await preparePipelineReview({
-    store,
-    intake: await intake(),
-    options: {
-      projectionFactory: ({ optimization }) => {
-        const text = optimization.noise.preparedContext.context.preparedText;
-        return {
-          kind: "manual",
-          policyVersion: "test-projection-v1",
-          text,
-          textHash: hashText(text),
-        };
-      },
-    },
-  });
-  assert.equal(review.pipeline?.body.protection.implementation, "passthrough-v1");
-  assert.equal(review.pipeline?.body.verification.implementation, "passthrough-v1");
-  assert.doesNotThrow(() => assertPipelineIntegrity(review, "not-approved"));
-  const historical = structuredClone(review);
-  delete historical.evidenceCoverage;
-  assert.throws(
-    () => assertPipelineIntegrity(historical, "not-approved"),
-    /no current Evidence Coverage sidecar/,
-  );
-});
-
 test("the plugin composition root publishes one durable binary pipeline review", async () => {
   const store = new MemoryReviewStore();
   const result = await preparePipelineReview({
@@ -72,28 +43,23 @@ test("the plugin composition root publishes one durable binary pipeline review",
     },
   });
 
-  assert.equal(result.state.schemaVersion, 3);
+  assert.equal(result.state.schemaVersion, 2);
   assert.equal(result.state.status, "pending");
   assert.equal("pipeline" in result.binding, true);
   if (!("pipeline" in result.binding)) throw new Error("Expected pipeline binding.");
-  assert.equal(result.binding.schemaVersion, 3);
+  assert.equal(result.binding.schemaVersion, 2);
   const assessment = await getPipelineAssessment(store, result.binding.pipeline.assessment.handle);
   assert.equal(assessment.digest, result.binding.pipeline.assessment.digest);
   assert.equal(assessment.body.classificationEnvelope?.binary.classifierVersion, "binary-workflow-rules-v2");
   assert.equal(assessment.body.protection.status, "not-implemented");
   assert.equal(assessment.body.verification.decision, "not-evaluated");
-  assert.equal(assessment.body.scoreSource, "legacy-sufficiency-v1");
-  assert.equal(Object.hasOwn(assessment.body, "evidenceCoverageV2"), false);
-  assert.equal(result.evidenceCoverage?.body.result.status, "available");
   assert.equal(assessment.body.legacyScore.method, "evidence-sufficiency-v1");
   assert.equal(assessment.body.projection.textHash, result.binding.pipeline.projection.digest);
 
   const reopened = await loadReview(store, result.binding.anchorCaseHandle, result.binding);
   const receipt = await inspectReceipt(store, result.binding.anchorCaseHandle);
   assert.deepEqual(reopened.pipeline, assessment);
-  assert.equal(receipt.schemaVersion, 2);
-  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
-  assert.deepEqual(receipt.pipeline.projection, assessment.body.projection);
+  assert.deepEqual(receipt.pipeline?.projection, assessment.body.projection);
   assert.deepEqual(receipt.workflow, {
     label: assessment.body.classificationEnvelope?.binary.label,
     confidence: assessment.body.classificationEnvelope?.binary.confidence,

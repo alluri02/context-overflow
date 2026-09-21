@@ -48,7 +48,6 @@ test("diagnostic facts preserve family assertions, frames, and nested JVM causes
   assert.equal(go.failures[0]?.frames.length, 1);
   const jvm = parseDiagnosticFacts(extractEvidence(intakeOf([{ id: "jvm", content: cases[2].content }])));
   assert.deepEqual(jvm.failures[0]?.nestedCauses, [{ type: "java.io.IOException", message: "inner" }]);
-  assert.deepEqual(jvm.failures[0]?.causalSignals.map(({ kind }) => kind), ["nested-cause"]);
 });
 
 test("one assertion with expected and received is one failure group", () => {
@@ -62,7 +61,6 @@ test("one assertion with expected and received is one failure group", () => {
   assert.equal(facts.failures.length, 1);
   assert.deepEqual(facts.failures[0]?.assertions, [{ expected: "valid-token", actual: "actual-token" }]);
   assert.equal(facts.failures[0]?.frames.length, 1);
-  assert.deepEqual(facts.failures[0]?.causalSignals.map(({ kind }) => kind), ["assertion-symptom"]);
 });
 
 test("diagnostic groups remain source-local with deterministic IDs", () => {

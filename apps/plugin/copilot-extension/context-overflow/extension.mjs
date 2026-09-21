@@ -13,29 +13,43 @@ const openReviews = new Map();
 let session;
 let manualGateActive = false;
 let automaticWorkflowPromise;
-let automaticSourceRoot;
+let automaticTelemetryClosePromise;
 let automaticGateActive = false;
 const automaticCanvasId = "context-overflow-paste-review";
 let automaticInstanceSequence = 0;
 let activeAutomaticInstanceId;
 const pastedTextHint = /pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt/i;
 
-async function automaticWorkflow(sourceRoot = automaticSourceRoot) {
-    if (sourceRoot) {
-        if (automaticSourceRoot && automaticSourceRoot !== sourceRoot) {
-            throw new Error("The automatic paste workspace changed during the session.");
-        }
-        automaticSourceRoot = sourceRoot;
-    }
+async function automaticWorkflow() {
     if (!automaticWorkflowPromise) {
         automaticWorkflowPromise = (async () => {
             const activeSession = session;
             if (!activeSession) throw new Error("The extension session is not ready.");
+            const sessionDirectory = String(activeSession.sessionId);
+            if (!/^[A-Za-z0-9._-]{1,128}$/.test(sessionDirectory)) {
+                throw new Error("The extension session identifier is not safe for local workflow storage.");
+            }
             const base = activeSession.workspacePath
-                ? resolve(activeSession.workspacePath, "files", "context-overflow-paste")
-                : resolve(tmpdir(), "context-overflow-paste", activeSession.sessionId);
-            return (await runtime()).createAutomaticPasteWorkflow(base, {
-                sourceRoot: automaticSourceRoot,
+                ? resolve(activeSession.workspacePath, "files", "context-overflow-paste", sessionDirectory)
+                : resolve(tmpdir(), "context-overflow-paste", sessionDirectory);
+            const extensionRuntime = await runtime();
+            let telemetry = null;
+            try {
+                telemetry = await extensionRuntime.resolveAutomaticPasteTelemetryConfig();
+            } catch {
+                void session.log("Context Overflow telemetry: [invalid-telemetry-config]", { level: "error" });
+            }
+            return extensionRuntime.createAutomaticPasteWorkflow(base, {
+                ...(telemetry ? {
+                    telemetry: {
+                        auditRoot: telemetry.auditRoot,
+                        appVersion: "0.3.0",
+                        host: telemetry.host,
+                        onError: (code) => {
+                            void session.log(`Context Overflow telemetry: [${code}]`, { level: "error" });
+                        },
+                    },
+                } : {}),
             });
         })().catch((error) => {
             // A failed build or an unready session must not permanently disable the workflow.
@@ -43,9 +57,18 @@ async function automaticWorkflow(sourceRoot = automaticSourceRoot) {
             throw error;
         });
     }
-    const workflow = await automaticWorkflowPromise;
-    if (sourceRoot) workflow.setSourceRoot(sourceRoot);
-    return workflow;
+    return automaticWorkflowPromise;
+}
+
+function closeAutomaticTelemetry() {
+    // Idempotent: the audit session is flushed and closed exactly once, and the promise is
+    // returned so a host that awaits its shutdown hook waits for the final events to land.
+    if (automaticTelemetryClosePromise) return automaticTelemetryClosePromise;
+    if (!automaticWorkflowPromise) return Promise.resolve();
+    automaticTelemetryClosePromise = automaticWorkflowPromise
+        .then((workflow) => workflow.closeTelemetry(true))
+        .catch(() => undefined);
+    return automaticTelemetryClosePromise;
 }
 
 function isContextOverflowTool(serverName, toolName) {
@@ -92,10 +115,8 @@ const reviewCanvas = createCanvas({
         }
         if (current) await closeReview(ctx.instanceId);
         try {
-            const opened = await (await runtime()).openCanvasReview(anchor);
-            const status = opened.evidenceCoverage?.verdict === "invalid"
-                ? "Evidence Coverage invalid"
-                : sufficiencyStatus(opened.evidenceCoverage?.percent, opened.evidenceCoverage?.verdict, "Current receipt");
+            const opened = await (await runtime()).openCanvasReview(anchor, session);
+            const status = sufficiencyStatus(opened.sufficiency?.percent, opened.sufficiency?.verdict, "Current receipt");
             openReviews.set(ctx.instanceId, { ...opened, anchor, status });
             manualGateActive = true;
             return { title: "Context Overflow review", status, url: opened.url };
@@ -130,7 +151,7 @@ async function pasteReviewStatus(workflow) {
 const automaticPasteCanvas = createCanvas({
     id: automaticCanvasId,
     displayName: "Context Overflow paste review",
-    description: "Review an automatically intercepted developer paste, rescore edits, and send only the sidecar-bound delivery.",
+    description: "Review an automatically intercepted developer paste, rescore an edited prompt, or choose which prompt to send.",
     inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -150,6 +171,7 @@ const automaticPasteCanvas = createCanvas({
             const workflow = await automaticWorkflow();
             const opened = await startAutomaticPasteCanvas({
                 workflow,
+                modelReview: (await runtime()).createAutomaticModelReview(session, workflow),
                 onContinue: async (prompt) => {
                     await session.send({ prompt });
                 },
@@ -223,7 +245,7 @@ void joinSession({
                 const expanded = extensionRuntime.hasCopilotPastedTextReference(input.prompt)
                     ? await extensionRuntime.expandCopilotPastedTextPrompt(input.prompt, session.sessionId)
                     : null;
-                const result = await (await automaticWorkflow(input.workingDirectory)).handlePrompt(
+                const result = await (await automaticWorkflow()).handlePrompt(
                     expanded?.prompt ?? input.prompt,
                     expanded ?? undefined,
                 );
@@ -337,6 +359,7 @@ void joinSession({
             void session.log(error instanceof Error ? error.message : "Automatic paste cleanup failed.", { level: "error" });
         });
     });
+    session.on("session.shutdown", () => closeAutomaticTelemetry());
 }, (error) => {
     process.stderr.write(`Context Overflow extension failed to join the Copilot session: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;

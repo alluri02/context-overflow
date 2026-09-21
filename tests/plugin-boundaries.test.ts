@@ -19,7 +19,6 @@ import { intakeOf } from "./evidence-helpers.ts";
 import { pluginFixture, syntheticSource } from "./plugin-helpers.ts";
 
 const signal = () => new AbortController().signal;
-const legacyReadySource = "ERROR synthetic PRIVATE_SOURCE_SENTINEL\n".repeat(80);
 
 test("machine preparation only accepts configured source IDs; default receipts never include source/request/payload or paths", async (context) => {
   const fixture = await pluginFixture(context);
@@ -41,13 +40,13 @@ test("machine preparation only accepts configured source IDs; default receipts n
     await assert.rejects(() => fixture.runtime.call("context_prepare", input, signal()));
   }
   const receipt = await fixture.prepare();
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   const encoded = JSON.stringify(receipt);
   assert.equal(receipt.status, "pending");
-  assert.equal(receipt.schemaVersion, 2);
-  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
-  assert.equal(receipt.gate.decision, "proceed");
+  assert.equal(receipt.readiness, "ready");
   assert.ok(!encoded.includes("PRIVATE_SOURCE_SENTINEL") && !encoded.includes("synthetic.log") && !encoded.includes(fixture.workspace));
-  assert.ok(Buffer.byteLength(encoded) < 16 * 1024);
+  assert.ok(Buffer.byteLength(encoded) < 8_448);
   const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
   const facts = FactsSchema.parse(await fixture.runtime.call("context_facts", bound, signal()));
   assert.equal(facts.signals.signals.length, 7);
@@ -65,26 +64,28 @@ test("machine preparation only accepts configured source IDs; default receipts n
 test("configured-source freshness uses exact hashes and always returns the sufficiency-scored receipt", async (context) => {
   const fixture = await pluginFixture(context);
   const receipt = await fixture.prepare();
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   const bound = { anchor: receipt.binding.anchorCaseHandle, binding: receipt.binding };
   const current = FreshnessSchema.parse(await fixture.runtime.call("context_freshness", bound, signal()));
   assert.equal(current.kind, "context-overflow-freshness");
   assert.equal(current.status, "match");
   assert.deepEqual(current.comparison.captured, current.comparison.current);
   assert.deepEqual(current.comparison.differences, []);
-  assert.equal(current.receipt.schemaVersion, 2);
-  assert.equal(receipt.schemaVersion, 2);
-  if (current.receipt.schemaVersion !== 2 || receipt.schemaVersion !== 2) {
-    throw new Error("Expected pipeline receipt v2.");
-  }
-  assert.equal(current.receipt.evidenceCoverage.coverage, receipt.evidenceCoverage.coverage);
+  const currentReceipt = current.receipt as typeof receipt;
+  assert.equal(currentReceipt.schemaVersion, 2);
+  if (currentReceipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
+  assert.equal(currentReceipt.evidenceCoverage.coverage, receipt.evidenceCoverage.coverage);
   assert.deepEqual(current.sources, [{ id: "selected", status: "match", capturedHash: receipt.sources[0]?.hash, currentHash: receipt.sources[0]?.hash }]);
 
   await writeFile(join(fixture.workspace, "synthetic.log"), `${syntheticSource}ERROR changed after capture\n`);
   const stale = FreshnessSchema.parse(await fixture.runtime.call("context_freshness", bound, signal()));
   assert.equal(stale.status, "mismatch");
-  assert.equal(stale.receipt.schemaVersion, 2);
-  if (stale.receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
-  assert.equal(typeof stale.receipt.evidenceCoverage.coverage, "number");
+  const staleReceipt = stale.receipt as typeof receipt;
+  assert.equal(staleReceipt.schemaVersion, 2);
+  if (staleReceipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
+  assert.ok((staleReceipt.evidenceCoverage.coverage ?? 0)
+    < (receipt.evidenceCoverage.coverage ?? 0));
   assert.equal((stale.sources as { status: string }[])[0]?.status, "mismatch");
   assert.equal(stale.comparison.differences[0]?.field, "source-content-hash");
   const encoded = JSON.stringify(stale);
@@ -100,9 +101,9 @@ test("scoped preparation uses configured ranges and returns the canonical suffic
     ranges: [{ sourceId: "selected", start: 0, end: selectedEnd, role: "selected" }],
     options: { neighborLines: 0 },
   }, signal()));
-  assert.equal(receipt.status, "pending");
   assert.equal(receipt.schemaVersion, 2);
-  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
+  assert.equal(receipt.status, "pending");
   assert.equal(typeof receipt.evidenceCoverage.coverage, "number");
   const store = await FileSystemStore.open(fixture.config.value.store, { create: false });
   const loaded = await loadPreparedContext(store, receipt.binding.anchorCaseHandle);
@@ -190,7 +191,7 @@ test("shared scoped intake rejects traversal, junctions and directory replacemen
 
 test("approved handoff sends only exact frozen payload to a labeled deterministic fake and never mutates approval", async () => {
   const store = new MemoryReviewStore();
-  const preparation = await prepareContext(intakeOf([{ id: "synthetic", content: legacyReadySource }], "diagnose"), store, { neighborLines: 0 });
+  const preparation = await prepareContext(intakeOf([{ id: "synthetic", content: syntheticSource }], "diagnose"), store, { neighborLines: 0 });
   const review = await startReview(store, preparation.caseHandle);
   let starts = 0;
   let received = "";
@@ -219,6 +220,39 @@ test("approved handoff sends only exact frozen payload to a labeled deterministi
   await assert.rejects(() => approvedHandoff(store, input, changing, signal()), /changed/);
 });
 
+test("an approved handoff returns an answer receipt that resolves the answer's own claims against the exact bytes it was shown", async () => {
+  const store = new MemoryReviewStore();
+  const preparation = await prepareContext(intakeOf([{ id: "synthetic", content: syntheticSource }], "diagnose"), store, { neighborLines: 0 });
+  const review = await startReview(store, preparation.caseHandle);
+  const approved = await recordUserDecision(store, preparation.caseHandle, review.binding, "approve");
+  assert.ok(approved.state.decision);
+  const input = { anchor: preparation.caseHandle, binding: approved.binding, decisionId: approved.state.decision.id };
+  const shown = preparation.document.context.preparedText;
+  const quote = shown.split("\n").filter((line) => line.trim().length > 12 && line.length <= 200).sort((a, b) => b.length - a.length)[0] ?? "";
+  assert.ok(quote.length > 0, "the prepared context must contain a quotable line");
+  const answering = (citations: unknown[]): FreshContextAdapter => ({
+    model: "deterministic-test-fake",
+    async run(prompt) { await prompt(); return JSON.stringify({ status: "diagnosed", citations }); },
+  });
+
+  const honest = await approvedHandoff(store, input, answering([{ sourceId: "synthetic", quote, occurrence: 1 }]), signal());
+  assert.equal(honest.grounding.status, "grounded");
+  assert.deepEqual(honest.grounding.claims, { total: 1, supported: 1, unsupported: 0 });
+
+  const invented = await approvedHandoff(store, input, answering([
+    { sourceId: "synthetic", quote, occurrence: 1 },
+    { sourceId: "synthetic", quote: "TimeoutException: the settlement batch expired after 30s.", occurrence: 1 },
+  ]), signal());
+  assert.equal(invented.grounding.status, "ungrounded");
+  assert.deepEqual(invented.grounding.claims, { total: 2, supported: 1, unsupported: 1 });
+  assert.equal(invented.grounding.unsupported[0]?.reason, "absent-from-approved-context");
+
+  // An answer that makes no checkable claim abstains; it is never called grounded.
+  const prose = await approvedHandoff(store, input, { model: "deterministic-test-fake", async run(prompt) { await prompt(); return "The delimiter is wrong."; } }, signal());
+  assert.equal(prose.grounding.status, "unstructured");
+  assert.deepEqual(prose.grounding.claims, { total: 0, supported: 0, unsupported: 0 });
+});
+
 test("unsafe, tampered and cancelled handoffs fail closed; provider failures and oversized responses are explicit", async () => {
   const store = new MemoryReviewStore();
   const prepared = await prepareContext(intakeOf([{ id: "synthetic", content: "unknown source" }], "diagnose"), store);
@@ -226,7 +260,7 @@ test("unsafe, tampered and cancelled handoffs fail closed; provider failures and
   let calls = 0;
   const fake: FreshContextAdapter = { model: "deterministic-test-fake", async run(prompt) { calls++; await prompt(); return "response"; } };
   await assert.rejects(() => approvedHandoff(store, { anchor: prepared.caseHandle, binding: unsafe.binding, decisionId: randomUUID() }, fake, signal()));
-  const ready = await prepareContext(intakeOf([{ id: "synthetic", content: legacyReadySource }], "diagnose"), store);
+  const ready = await prepareContext(intakeOf([{ id: "synthetic", content: syntheticSource }], "diagnose"), store);
   const review = await startReview(store, ready.caseHandle);
   const approved = await recordUserDecision(store, ready.caseHandle, review.binding, "approve");
   assert.ok(approved.state.decision);

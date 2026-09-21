@@ -30,11 +30,9 @@ test("receipt, MCP facts and CLI inspect read the same persisted pipeline assess
   assert.equal(cli.status, 0, cli.stderr);
   const cliReceipt = JSON.parse(cli.stdout) as ReceiptSummary;
 
-  assert.equal(receipt.schemaVersion, 2);
-  if (receipt.schemaVersion !== 2) throw new Error("Expected transport receipt v2.");
+  assert.ok(receipt.pipeline);
   assert.ok(facts.pipeline);
-  assert.equal(cliReceipt.schemaVersion, 2);
-  if (cliReceipt.schemaVersion !== 2) throw new Error("Expected CLI pipeline receipt v2.");
+  assert.ok(cliReceipt.pipeline);
   assert.deepEqual(receipt.pipeline.classification, {
     label: cliReceipt.pipeline.classification.label,
     routing: cliReceipt.pipeline.classification.routing,

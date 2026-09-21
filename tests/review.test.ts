@@ -22,7 +22,7 @@ test("receipt summary is bounded and truthful; ledgers and exact source/payload/
   const { store, preparation, review, anchor } = await ready();
   const summary = createReceiptSummary(review);
   assert.equal(summary.schemaVersion, 1);
-  if (summary.schemaVersion !== 1) throw new Error("Expected legacy receipt.");
+  if (summary.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   assert.equal(summary.status, "pending");
   assert.equal(summary.decision, null);
   assert.equal(summary.readiness.status, "ready");
@@ -73,7 +73,7 @@ test("explicitly truncated diagnostics keep the sufficiency score visible and bl
   ].join("\n"));
   const summary = createReceiptSummary(review);
   assert.equal(summary.schemaVersion, 1);
-  if (summary.schemaVersion !== 1) throw new Error("Expected legacy receipt.");
+  if (summary.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   assert.equal(summary.readiness.status, "needs-evidence");
   assert.equal(summary.gate.inputs.readiness, "needs-evidence");
   assert.equal(summary.gate.decision, "gather-more-evidence");
@@ -146,7 +146,7 @@ test("human-added evidence creates a fresh pending case, invalidates approval an
   const review = await startReview(store, preparation.caseHandle);
   const before = createReceiptSummary(review);
   assert.equal(before.schemaVersion, 1);
-  if (before.schemaVersion !== 1) throw new Error("Expected legacy receipt.");
+  if (before.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   const added = await addEvidenceReview(store, preparation.caseHandle, review.binding, {
     id: DEMO_SCENARIO.missing.id,
     name: DEMO_SCENARIO.missing.filename,
@@ -154,7 +154,7 @@ test("human-added evidence creates a fresh pending case, invalidates approval an
   });
   const after = createReceiptSummary(added);
   assert.equal(after.schemaVersion, 1);
-  if (after.schemaVersion !== 1) throw new Error("Expected legacy receipt.");
+  if (after.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   assert.equal(after.status, "pending");
   assert.equal(after.counts.sources, before.counts.sources + 1);
   assert.ok(after.gate.sufficiency.percent > before.gate.sufficiency.percent);

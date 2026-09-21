@@ -43,7 +43,7 @@ async function prepareStage(
   const prepared = await prepareContext(intake, store);
   const summary = createReceiptSummary(await startReview(store, prepared.caseHandle));
   if (summary.schemaVersion !== 1) {
-    throw new InputError("invalid-input", "The legacy demo unexpectedly produced a pipeline receipt.");
+    throw new InputError("invalid-input", "The legacy demo preparation unexpectedly opened a pipeline review.");
   }
   const caseFile = await exportCaseFile(store, prepared.caseHandle, { producedAt });
   return {

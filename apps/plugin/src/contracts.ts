@@ -2,15 +2,13 @@ import { z } from "zod";
 import {
   ArtifactTypeSchema, ContextWarningSchema, EvidenceCoverageSchema, EvidencePrioritySchema,
   EvidenceSpanSchema, HashSchema, IdentifierSchema, INTAKE_LIMITS, IntakeRequestSchema, IntentSchema,
-  EvidenceCoverageGateV2Schema, EvidenceGateSchema,
-  PREPARATION_LIMITS, ReductionOptionsSchema, RestorationChoiceSchema, RetrievalHandleSchema,
+  EvidenceCoverageGateV2Schema, EvidenceGateSchema, PREPARATION_LIMITS, ReductionOptionsSchema, RestorationChoiceSchema, RetrievalHandleSchema,
   ScopedRangeRoleSchema, SourceMappingSchema, SourceRangeSchema, TextSchema, TokenChangeSchema, TransformationRecordSchema,
   DeveloperSignalMatrixSchema, MissingFactsReportSchema, ModelFitFactsSchema, ReductionFactsSchema,
-  RepetitionCandidatesSchema, SourceMatchesReportSchema,
+  RepetitionCandidatesSchema, SourceMatchesReportSchema, AnswerGroundingSchema,
 } from "@context-overflow/core";
 import {
-  DecisionSchema, EvidenceCoverageReceiptSchema, PageRequestSchema, PipelineFactsSummarySchema,
-  PipelineReceiptProjectionSchema, ReviewBindingSchema, REVIEW_LIMITS, TextRequestSchema,
+  DecisionSchema, PageRequestSchema, PipelineFactsSummarySchema, PipelineReceiptProjectionSchema, ReviewBindingSchema, REVIEW_LIMITS, TextRequestSchema,
   projectPipelineSummary,
 } from "@context-overflow/review";
 import type { ReceiptSummary } from "@context-overflow/review";
@@ -88,11 +86,11 @@ export const SourceStatusSchema = z.strictObject({
 
 const ReceiptCommonShape = {
   kind: z.literal("context-overflow-receipt"),
-  packageId: IdentifierSchema,
   binding: ReviewBindingSchema,
   status: z.enum(["pending", "approved", "rejected"]),
   decision: DecisionSchema.nullable(),
   readiness: z.enum(["unvalidated", "ready", "needs-evidence", "blocked"]),
+  gate: EvidenceGateSchema,
   tokenChange: TokenChangeSchema,
   original: z.strictObject({ utf8Bytes: Count, utf16Units: Count }),
   prepared: z.strictObject({
@@ -109,7 +107,25 @@ const ReceiptCommonShape = {
     utf8Bytes: Count.max(INTAKE_LIMITS.maxSourceBytes), utf16Units: Count.max(INTAKE_LIMITS.maxSourceBytes),
     evidenceCount: Count, omissionCount: Count,
   })).max(INTAKE_LIMITS.maxSources),
-};
+} as const;
+
+const PluginEvidenceCoverageSchema = z.strictObject({
+  method: z.literal("evidence-coverage-v2"),
+  schemaVersion: z.literal(2),
+  coverage: z.number().min(0).max(100).nullable(),
+  verdict: z.enum(["invalid", "insufficient", "partial", "sufficient"]),
+  parameters: z.array(z.strictObject({
+    id: IdentifierSchema,
+    status: z.enum(["satisfied", "partial", "absent", "conflicting", "not-applicable"]),
+    finding: z.string().min(1),
+    nextAction: z.string().min(1).nullable(),
+  })).max(64),
+  reportDigest: HashSchema,
+});
+const PluginPipelineReceiptProjectionSchema = PipelineReceiptProjectionSchema.omit({
+  evidenceCoverage: true,
+  gate: true,
+});
 
 const LegacyReceiptSchema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -119,50 +135,18 @@ const LegacyReceiptSchema = z.strictObject({
   evidenceCoverage: z.never().optional(),
 });
 
-const PipelineReceiptSchemaV2 = z.strictObject({
+const PipelineReceiptSchema = z.strictObject({
   schemaVersion: z.literal(2),
   ...ReceiptCommonShape,
-  evidenceCoverage: EvidenceCoverageReceiptSchema,
+  evidenceCoverage: PluginEvidenceCoverageSchema,
   gate: EvidenceCoverageGateV2Schema,
-  delivery: PipelineReceiptProjectionSchema.shape.delivery,
-  pipeline: PipelineReceiptProjectionSchema,
-}).superRefine((receipt, context) => {
-  const coverage = receipt.evidenceCoverage;
-  const proceeds = coverage.verdict === "sufficient" || coverage.verdict === "partial";
-  if (receipt.gate.reportDigest !== coverage.reportDigest
-    || receipt.gate.decision !== (proceeds ? "proceed" : "gather-more-evidence")
-    || receipt.gate.exitCode !== coverage.proposedExitCode) {
-    context.addIssue({
-      code: "custom",
-      path: ["gate"],
-      message: "The public Evidence Coverage gate must match the top-level report.",
-    });
-  }
-  if (!("schemaVersion" in receipt.binding) || receipt.binding.schemaVersion !== 3) {
-    context.addIssue({
-      code: "custom",
-      path: ["binding"],
-      message: "Pipeline receipt v2 requires a v3 review binding.",
-    });
-    return;
-  }
-  if (coverage.identity.caseHandle !== receipt.binding.caseHandle
-    || coverage.identity.packageId !== receipt.packageId
-    || coverage.identity.packageDigest !== receipt.binding.packageDigest
-    || coverage.identity.payloadDigest !== receipt.binding.payloadDigest
-    || coverage.identity.preparationRevision !== receipt.binding.casePreparation.revision
-    || coverage.identity.preparationDigest !== receipt.binding.casePreparation.digest) {
-    context.addIssue({
-      code: "custom",
-      path: ["evidenceCoverage", "identity"],
-      message: "Evidence Coverage v2 must identify the exact enclosing receipt.",
-    });
-  }
+  delivery: PluginPipelineReceiptProjectionSchema.shape.delivery,
+  pipeline: PluginPipelineReceiptProjectionSchema,
 });
 
 export const ReceiptSchema = z.discriminatedUnion("schemaVersion", [
   LegacyReceiptSchema,
-  PipelineReceiptSchemaV2,
+  PipelineReceiptSchema,
 ]);
 
 export const FactsSchema = z.strictObject({
@@ -179,7 +163,6 @@ export const FactsSchema = z.strictObject({
 export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptSchema> {
   const common = {
     kind: "context-overflow-receipt" as const,
-    packageId: receipt.packageId,
     binding: receipt.binding, status: receipt.status, decision: receipt.decision,
     readiness: receipt.readiness.status,
     tokenChange: receipt.tokenChange,
@@ -194,10 +177,26 @@ export function projectReceipt(receipt: ReceiptSummary): z.infer<typeof ReceiptS
   } : {
     ...common,
     schemaVersion: 2,
-    evidenceCoverage: receipt.evidenceCoverage,
+    evidenceCoverage: {
+      method: receipt.evidenceCoverage.method,
+      schemaVersion: receipt.evidenceCoverage.schemaVersion,
+      coverage: receipt.evidenceCoverage.coverage,
+      verdict: receipt.evidenceCoverage.verdict,
+      parameters: receipt.evidenceCoverage.parameters.map((parameter) => ({
+        id: parameter.id,
+        status: parameter.status,
+        finding: parameter.finding,
+        nextAction: parameter.nextAction,
+      })),
+      reportDigest: receipt.evidenceCoverage.reportDigest,
+    },
     gate: { ...receipt.gate, reasons: receipt.gate.reasons.slice(0, 8) },
     delivery: receipt.pipeline.delivery,
-    pipeline: projectPipelineSummary(receipt.pipeline),
+    pipeline: (() => {
+      const { evidenceCoverage: _coverage, gate: _gate, ...pipeline } =
+        projectPipelineSummary(receipt.pipeline);
+      return pipeline;
+    })(),
   });
 }
 
@@ -259,21 +258,11 @@ export const HandoffResultSchema = z.strictObject({
   kind: z.literal("approved-copilot-response"),
   caseHandle: RetrievalHandleSchema,
   approval: z.strictObject({ ...DecisionSchema.shape, binding: ReviewBindingSchema }),
-  deliveryDigest: HashSchema.optional(),
   model: z.string().min(1).max(128),
   response: z.strictObject({
     encoding: z.literal("display-escaped"),
     text: TextSchema.max(PLUGIN_LIMITS.maxProviderOutputBytes * 6),
     hash: HashSchema, utf8Bytes: Count.max(PLUGIN_LIMITS.maxProviderOutputBytes),
   }),
-}).superRefine((result, context) => {
-  if ("schemaVersion" in result.approval.binding
-    && result.approval.binding.schemaVersion === 3
-    && result.deliveryDigest === undefined) {
-    context.addIssue({
-      code: "custom",
-      path: ["deliveryDigest"],
-      message: "Pipeline handoff must bind the exact Evidence Coverage delivery digest.",
-    });
-  }
+  grounding: AnswerGroundingSchema,
 });

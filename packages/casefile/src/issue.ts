@@ -13,33 +13,20 @@ function quote(text: string): string {
 
 // A bug arrives with a verified repro case instead of a log dump.
 export function renderIssueBody(file: CaseFile, options: { readonly attachmentName?: string } = {}): string {
-  const cited = new Set(file.schemaVersion === 3
-    ? file.evidenceCoverage.parameters.flatMap((parameter) => parameter.supportingEvidenceIds)
-    : file.sufficiency.requirements.flatMap((requirement) => requirement.satisfiedBy));
+  const sufficiency = file.sufficiency;
+  const cited = new Set(sufficiency.requirements.flatMap((requirement) => requirement.satisfiedBy));
   const quoted = file.evidence.filter((entry) => cited.has(entry.id)).slice(0, MAX_QUOTED_EVIDENCE);
-  const scoreSection = file.schemaVersion === 3 ? [
-    `## Evidence Coverage v2: ${file.evidenceCoverage.coverage}% (${file.evidenceCoverage.verdict})`,
+  return [
+    `## Evidence sufficiency: ${sufficiency.percent}% (${sufficiency.verdict})`,
     "",
-    `**Gate: ${file.gate.decision}; enforcement ${file.gate.enforcement}.** ${safeDisplay(file.gate.reasons[0] ?? "")}`,
-    "",
-    "| Required evidence | Status | Weight | Finding |",
-    "| --- | --- | --- | --- |",
-    ...file.evidenceCoverage.parameters.map((parameter) =>
-      `| ${safeDisplay(parameter.label)} | ${parameter.status} | ${parameter.baseWeight} | ${safeDisplay(parameter.finding)} |`),
-  ] : [
-    `## Evidence sufficiency: ${file.sufficiency.percent}% (${file.sufficiency.verdict})`,
-    "",
-    `> ${safeDisplay(file.sufficiency.statement)}`,
+    `> ${safeDisplay(sufficiency.statement)}`,
     "",
     `**Gate: ${file.gate.decision}.** ${safeDisplay(file.gate.reasons[0] ?? "")}`,
     "",
     "| Required evidence | Status | Weight | Finding |",
     "| --- | --- | --- | --- |",
-    ...file.sufficiency.requirements.map((requirement) =>
+    ...sufficiency.requirements.map((requirement) =>
       `| ${safeDisplay(requirement.label)} | ${requirement.status} | ${requirement.weight} | ${safeDisplay(requirement.finding)} |`),
-  ];
-  return [
-    ...scoreSection,
     "",
     "### Task",
     "",
@@ -47,19 +34,12 @@ export function renderIssueBody(file: CaseFile, options: { readonly attachmentNa
     "",
     `Intent: \`${file.task.intent ?? "unknown"}\` (${file.task.intentStatus}). Readiness: \`${file.readiness.status}\`.`,
     "",
-    ...(file.schemaVersion === 2 || file.schemaVersion === 3 ? [
+    ...(file.schemaVersion === 2 ? [
       "### Pipeline assessment",
       "",
       `Classification: \`${file.pipeline.classification.label}\` via \`${file.pipeline.classification.classifierVersion}\`; routing \`${file.pipeline.classification.routing}\` (${file.pipeline.classificationEnvelope.routing.policyVersion}).`,
       `Assessment: \`${file.pipeline.assessment.digest}\` (${file.pipeline.assessment.handle}); projection \`${file.pipeline.projection.kind}\` / \`${file.pipeline.projection.policyVersion}\` / \`${file.pipeline.projection.textHash}\`.`,
-      ...(file.schemaVersion === 3 ? [
-        `Delivery: \`${file.delivery.status}\`; sidecar \`${file.delivery.sidecarDigest}\`; delivery \`${file.delivery.deliveryDigest}\`.`,
-      ] : [
-        `Historical Evidence Coverage: ${file.pipeline.evidenceCoverageV2?.status === "available"
-          ? `${file.pipeline.evidenceCoverageV2.coverage}% (${file.pipeline.evidenceCoverageV2.verdict})`
-          : "unavailable"}.`,
-      ]),
-      `Protect \`${file.pipeline.protection.status}\`; Verify \`${file.pipeline.verification.status}\` / \`${file.pipeline.verification.decision}\`.`,
+      `Legacy score: ${file.pipeline.legacyScore.percent}% (${file.pipeline.legacyScore.verdict}); Protect \`${file.pipeline.protection.status}\`; Verify \`${file.pipeline.verification.status}\` / \`${file.pipeline.verification.decision}\`.`,
       `CQ evaluations: ${file.pipeline.cq.evaluations.map((evaluation) => `${evaluation.detectorId}=${evaluation.outcome}`).join(", ")}.`,
       `CQ findings: ${file.pipeline.cq.findings.length}.`,
       "",
@@ -71,10 +51,10 @@ export function renderIssueBody(file: CaseFile, options: { readonly attachmentNa
     ...file.sources.map((source) =>
       `| \`${safeDisplay(source.id)}\` | ${safeDisplay(source.type)} | ${source.utf8Bytes} | ${source.evidenceCount} | ${source.omissionCount} | \`${source.hash}\` |`),
     "",
-    ...(file.schemaVersion === 3 || file.sufficiency.namedButAbsent.length === 0 ? [] : [
+    ...(sufficiency.namedButAbsent.length === 0 ? [] : [
       "### Named by the failure but not in this case",
       "",
-      ...file.sufficiency.namedButAbsent.map((entry) => `- \`${safeDisplay(entry.reference)}\` — ${entry.occurrences} reference(s)`),
+      ...sufficiency.namedButAbsent.map((entry) => `- \`${safeDisplay(entry.reference)}\` — ${entry.occurrences} reference(s)`),
       "",
       "Attach these and re-export the case file to raise sufficiency.",
       "",

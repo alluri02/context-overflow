@@ -4,7 +4,7 @@ import type {
 } from "@context-overflow/review";
 import {
   asReceiptError, assertDecisionTransition, bindingKey, bootstrap, invalidResponse, parsePage, parseSummary,
-  parseEvidenceAddition, parseText, postJson, receiptCoveragePercent, ReceiptError, retrieve, uploadEvidence,
+  parseEvidenceAddition, parseText, postJson, ReceiptError, retrieve, uploadEvidence,
 } from "./api";
 
 type Change =
@@ -208,10 +208,7 @@ export function useReceipt() {
     const previous = live.current.summary;
     if (previous === null) return;
     if (action.kind === "decision" && action.choice === "approve"
-      && (previous.status !== "pending"
-        || (previous.schemaVersion === 1
-          ? previous.readiness.status !== "ready"
-          : previous.gate.decision !== "proceed")
+      && (previous.status !== "pending" || previous.readiness.status !== "ready"
         || live.current.acknowledgment !== bindingKey(binding))) return;
     const label = action.kind === "restore" ? "Restoring the exact omitted block and validating a new receipt…"
       : action.kind === "reprepare" ? "Preparing and validating a fresh pending revision…"
@@ -281,7 +278,9 @@ export function useReceipt() {
         || bindingKey(next.binding) === bindingKey(binding)
         || next.status !== "pending"
         || next.counts.sources !== previous.counts.sources + 1
-        || result.delta.before !== receiptCoveragePercent(previous)) {
+        || result.delta.before !== (previous.schemaVersion === 1
+          ? previous.gate.sufficiency.percent
+          : previous.evidenceCoverage.coverage)) {
         throw invalidResponse();
       }
       state.summary = next;
@@ -301,10 +300,7 @@ export function useReceipt() {
   const busy = loading !== null || pending > 0;
   const acknowledged = summary !== null && acknowledgment === bindingKey(summary.binding);
   const canApprove = summary !== null && error === null && !busy && acknowledged
-    && summary.status === "pending"
-    && (summary.schemaVersion === 1
-      ? summary.readiness.status === "ready"
-      : summary.gate.decision === "proceed");
+    && summary.status === "pending" && summary.readiness.status === "ready";
 
   return {
     summary, error, loading, pending, notice, initialSection, busy, acknowledged, canApprove,

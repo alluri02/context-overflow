@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   DescriptionSchema, HashSchema, IdentifierSchema, SourceRangeSchema, TextSchema, hashText,
 } from "./source.js";
-import { ArtifactTypeSchema, IntentSchema } from "./contracts.js";
+import { ArtifactTypeSchema } from "./contracts.js";
 import { IntakeOutputSchema } from "./intake.js";
 
 const BoundedReasonSchema = IdentifierSchema.max(96);
@@ -114,8 +114,7 @@ export type WorkflowFeature = z.infer<typeof WorkflowFeatureSchema>;
 export const BinaryWorkflowSourceBindingSchema = z.strictObject({ id: IdentifierSchema, hash: HashSchema });
 export type BinaryWorkflowSourceBinding = z.infer<typeof BinaryWorkflowSourceBindingSchema>;
 export const WorkflowInputBindingSchema = z.strictObject({
-  taskHash: HashSchema.nullable(),
-  sourceBindings: z.array(BinaryWorkflowSourceBindingSchema).max(32),
+  taskHash: HashSchema.nullable(), sourceBindings: z.array(BinaryWorkflowSourceBindingSchema).max(32),
 });
 export type WorkflowInputBinding = z.infer<typeof WorkflowInputBindingSchema>;
 export const BinaryWorkflowClassificationSchema = z.strictObject({
@@ -205,12 +204,6 @@ function compatibilityEvidenceContract(
           failureScope: "failure",
           sourceScope: "named-source",
           description: "The nested cause or causal chain for each failure.",
-        }, {
-          requirementId: "implicated-source",
-          applicability: "when-referenced",
-          failureScope: "failure",
-          sourceScope: "named-source",
-          description: "The source artifact named by each failure.",
         }],
   };
 }
@@ -268,11 +261,7 @@ export function adaptBinaryWorkflowClassification(
 }
 
 export interface WorkflowSourceInput { readonly id: string; readonly name: string; readonly content: string; readonly hash?: string; }
-export interface WorkflowClassificationInput {
-  readonly request: string | null;
-  readonly sources: readonly WorkflowSourceInput[];
-  readonly explicitIntent?: z.infer<typeof IntentSchema>;
-}
+export interface WorkflowClassificationInput { readonly request: string | null; readonly sources: readonly WorkflowSourceInput[]; }
 export function workflowInputBinding(input: WorkflowClassificationInput): WorkflowInputBinding {
   return WorkflowInputBindingSchema.parse({
     taskHash: input.request === null ? null : hashText(TextSchema.parse(input.request)),

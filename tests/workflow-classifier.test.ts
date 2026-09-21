@@ -73,18 +73,6 @@ test("CI provenance alone cannot select the diagnosis profile", () => {
   assert.equal(result.ambiguous, true);
 });
 
-test("an explicit diagnose intent selects CI diagnosis without request text", () => {
-  const result = classifyWorkflow({
-    request: null,
-    explicitIntent: "diagnose",
-    sources: [source("ci", ".github/workflows/test.yml\nProcess completed with exit code 1")],
-  });
-  assert.equal(result.label, "ci_failure");
-  assert.equal(result.decisionType, "explicit-rule");
-  assert.equal(result.ambiguous, false);
-  assert.ok(result.matchedFeatures.some(({ id }) => id === "explicit_intent_diagnose"));
-});
-
 test("a requested change wins when the task asks to diagnose and fix", () => {
   const result = classifyWorkflow({
     request: "Diagnose why the CI check fails and fix it.",

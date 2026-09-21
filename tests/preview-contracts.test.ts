@@ -13,7 +13,7 @@ test("browser transport contracts accept the shared two-phase decision revision 
   const initial = await startReview(store, prepared.caseHandle);
   const summary = createReceiptSummary(initial);
   assert.equal(summary.schemaVersion, 1);
-  if (summary.schemaVersion !== 1) throw new Error("Expected legacy receipt.");
+  if (summary.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   assert.deepEqual(parseSummary(JSON.parse(JSON.stringify(summary))), summary);
   assert.throws(() => parseSummary({ ...summary, gate: undefined }), /incomplete or inconsistent/);
   assert.throws(() => parseSummary({ ...summary, gate: { ...summary.gate, decision: "proceed" } }), /incomplete or inconsistent/);
@@ -25,6 +25,8 @@ test("browser transport contracts accept the shared two-phase decision revision 
   }), /incomplete or inconsistent/);
   const decided = await recordUserDecision(store, prepared.caseHandle, initial.binding, "approve");
   const approved = createReceiptSummary(decided);
+  assert.equal(approved.schemaVersion, 1);
+  if (approved.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   assert.deepEqual(parseSummary(JSON.parse(JSON.stringify(approved))), approved);
   assertDecisionTransition(approved, initial.binding, "approve");
   const forged = structuredClone(approved);
@@ -32,6 +34,8 @@ test("browser transport contracts accept the shared two-phase decision revision 
   assert.throws(() => parseSummary(forged), /incomplete or inconsistent/);
   assert.throws(() => assertDecisionTransition(approved, { ...initial.binding, generation: approved.decision!.id }, "approve"), /incomplete or inconsistent/);
   const rejected = createReceiptSummary(await recordUserDecision(store, prepared.caseHandle, decided.binding, "reject"));
+  assert.equal(rejected.schemaVersion, 1);
+  if (rejected.schemaVersion !== 1) throw new Error("Expected a legacy receipt.");
   assertDecisionTransition(parseSummary(rejected), decided.binding, "reject");
 });
 

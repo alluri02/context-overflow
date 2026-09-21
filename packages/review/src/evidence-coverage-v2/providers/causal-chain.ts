@@ -1,31 +1,46 @@
 import type { EvidenceCoverageFactProvider } from "../provider-registry.js";
-import { provenanceForRecords, record, unique } from "./support.js";
+import {
+  accessibleEvidence,
+  matchingFailureEvidence,
+  provenanceForRecords,
+  record,
+  unique,
+} from "./support.js";
 
 export const causalChainFactProvider = Object.freeze({
   id: "causal_chain",
   derive(context) {
     let supportedLinkCount = 0;
     const failures = context.failureSet.failures.map((material) => {
-      const accessible = new Set(material.accessibleEvidenceIds);
-      const signals = material.failure.causalSignals.map((signal) => ({
-        ...signal,
-        accessibleEvidenceIds: signal.evidenceIds.filter((id) => accessible.has(id)),
-      }));
-      const completeSignals = signals.filter((signal) =>
-        signal.accessibleEvidenceIds.length === signal.evidenceIds.length);
-      const accessibleSignals = signals.filter((signal) =>
-        signal.accessibleEvidenceIds.length > 0);
-      const fullSignals = signals.filter(({ kind }) => kind !== "assertion-symptom");
-      const completeFullSignals = completeSignals.filter(({ kind }) =>
-        kind !== "assertion-symptom");
-      const evidenceIds = unique(accessibleSignals.flatMap((signal) =>
-        signal.accessibleEvidenceIds));
-      supportedLinkCount += completeFullSignals.length;
-      const status = fullSignals.length > 0
-        ? completeFullSignals.length === fullSignals.length ? "satisfied"
-          : accessibleSignals.length > 0 ? "partial" : "absent"
-        : accessibleSignals.some(({ kind }) => kind === "assertion-symptom")
-          ? "partial" : "absent";
+      const explicitLinks = material.failure.nestedCauses.length;
+      const textualCause = material.failure.messages.some((message) =>
+        /\b(?:caused by|root cause|inner exception|because)\b/i.test(message));
+      const selfContainedDiagnostic = material.failure.messages.some((message) =>
+        /\berror\s+[A-Z]{1,8}\d+\b/.test(message));
+      const symptomOnly = material.failure.assertions.length > 0;
+      const causalTexts = material.failure.nestedCauses
+        .flatMap(({ type, message }) => [type, message]);
+      const matched = selfContainedDiagnostic
+        ? {
+            all: material.failure.evidenceIds,
+            accessible: accessibleEvidence(context, material.failure),
+          }
+        : matchingFailureEvidence(context, material.failure, causalTexts);
+      const evidenceIds = unique(
+        explicitLinks > 0 || selfContainedDiagnostic
+          ? matched.accessible
+          : textualCause || symptomOnly ? material.accessibleEvidenceIds : [],
+      );
+      const status = explicitLinks > 0 || selfContainedDiagnostic
+        ? matched.all.length > 0 && matched.accessible.length === matched.all.length
+          ? "satisfied"
+          : matched.accessible.length > 0 ? "partial" : "absent"
+        : textualCause || symptomOnly
+          ? material.accessibleEvidenceIds.length > 0 ? "partial" : "absent"
+          : "absent";
+      supportedLinkCount += status === "satisfied"
+        ? Math.max(1, explicitLinks)
+        : 0;
       return record(
         material,
         status,

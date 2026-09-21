@@ -1,5 +1,5 @@
 // The canvas host renders this string beside the panel title, and the same text labels the
-// clickable review link in the conversation. Leading with the Evidence Coverage score
+// clickable review link in the conversation. Leading with the evidence sufficiency score
 // makes the headline verdict readable before the panel is opened, while the panel itself
 // carries the requirement-by-requirement detail behind that number.
 //
@@ -12,7 +12,8 @@
 // that it is derived from the evidence rather than guessed.
 export function sufficiencyStatus(percent, detail, fallback) {
     if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return fallback;
+    const score = Math.round(percent * 100) / 100;
     return typeof detail === "string" && detail.length > 0
-        ? `Evidence Coverage ${percent}% · ${detail}`
-        : `Evidence Coverage ${percent}%`;
+        ? `Sufficiency ${score}% · ${detail}`
+        : `Sufficiency ${score}%`;
 }

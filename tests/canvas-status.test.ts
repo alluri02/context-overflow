@@ -7,12 +7,12 @@ const { sufficiencyStatus } = (await import(
   new URL("../apps/plugin/copilot-extension/context-overflow/canvas-status.mjs", import.meta.url).href
 )) as { sufficiencyStatus(percent: unknown, detail: unknown, fallback: string): string };
 
-test("canvas status leads with the Evidence Coverage score the panel then explains", () => {
-  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Evidence Coverage 43% · insufficient");
-  assert.equal(sufficiencyStatus(92, "partial", "Current receipt"), "Evidence Coverage 92% · partial");
-  assert.equal(sufficiencyStatus(0, "insufficient", "Current receipt"), "Evidence Coverage 0% · insufficient");
-  assert.equal(sufficiencyStatus(100, "sufficient", "Current receipt"), "Evidence Coverage 100% · sufficient");
-  assert.equal(sufficiencyStatus(43, "", "Current receipt"), "Evidence Coverage 43%");
+test("canvas status leads with the sufficiency score the panel then explains", () => {
+  assert.equal(sufficiencyStatus(43, "insufficient", "Current receipt"), "Sufficiency 43% · insufficient");
+  assert.equal(sufficiencyStatus(92, "partial", "Current receipt"), "Sufficiency 92% · partial");
+  assert.equal(sufficiencyStatus(0, "insufficient", "Current receipt"), "Sufficiency 0% · insufficient");
+  assert.equal(sufficiencyStatus(100, "sufficient", "Current receipt"), "Sufficiency 100% · sufficient");
+  assert.equal(sufficiencyStatus(43, "", "Current receipt"), "Sufficiency 43%");
 });
 
 test("canvas status falls back rather than inventing a score it does not have", () => {
@@ -21,6 +21,7 @@ test("canvas status falls back rather than inventing a score it does not have", 
   for (const absent of [undefined, null, "43", Number.NaN, -1, 101]) {
     assert.equal(sufficiencyStatus(absent, "insufficient", "Current receipt"), "Current receipt");
   }
+  assert.equal(sufficiencyStatus(43.5, "partial", "Current receipt"), "Sufficiency 43.5% · partial");
 });
 
 test("the canvas provider's formatter agrees with the built runtime's on every input", () => {
@@ -42,8 +43,10 @@ test("the canvas provider's formatter agrees with the built runtime's on every i
   }
 });
 
-test("the review canvas reports the receipt's Evidence Coverage to the host chrome", async (context) => {  const fixture = await pluginFixture(context);
+test("the review canvas reports the receipt's own sufficiency score to the host chrome", async (context) => {  const fixture = await pluginFixture(context);
   const receipt = await fixture.prepare();
+  assert.equal(receipt.schemaVersion, 2);
+  if (receipt.schemaVersion !== 2) throw new Error("Expected a pipeline receipt.");
   const previous = process.env.CONTEXT_OVERFLOW_CONFIG;
   process.env.CONTEXT_OVERFLOW_CONFIG = fixture.configPath;
   context.after(() => {
@@ -52,22 +55,16 @@ test("the review canvas reports the receipt's Evidence Coverage to the host chro
   });
   const opened = await openCanvasReview(receipt.binding.anchorCaseHandle);
   context.after(() => opened.close());
-  assert.equal(receipt.schemaVersion, 2);
-  if (receipt.schemaVersion !== 2) throw new Error("Expected pipeline receipt v2.");
-  const coverage = receipt.evidenceCoverage;
-  assert.notEqual(coverage.coverage, null);
-  if (coverage.coverage === null) throw new Error("Expected numeric coverage.");
-  assert.deepEqual(opened.evidenceCoverage, {
-    percent: coverage.coverage,
-    verdict: coverage.verdict,
-    decision: coverage.verdict === "sufficient" || coverage.verdict === "partial"
-      ? "proceed" : "gather-more-evidence",
+  assert.deepEqual(opened.sufficiency, {
+    percent: receipt.evidenceCoverage.coverage,
+    verdict: receipt.evidenceCoverage.verdict,
+    decision: receipt.gate.decision,
   });
   // The score the chrome shows must be the score the opened panel explains, so a judge
   // reading the chip and a reviewer reading the panel never see different numbers.
   assert.equal(
-    sufficiencyStatus(opened.evidenceCoverage.percent, opened.evidenceCoverage.verdict, "Current receipt"),
-    `Evidence Coverage ${coverage.coverage}% · ${coverage.verdict}`,
+    sufficiencyStatus(opened.sufficiency.percent, opened.sufficiency.verdict, "Current receipt"),
+    `Sufficiency ${receipt.evidenceCoverage.coverage}% · ${receipt.evidenceCoverage.verdict}`,
   );
   assert.match(opened.url, /^http:\/\/127\.0\.0\.1:\d+\//);
 });
