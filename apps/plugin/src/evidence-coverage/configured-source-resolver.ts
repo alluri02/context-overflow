@@ -30,6 +30,28 @@ function primaryReference(input: PrimarySourceResolverInput): DiagnosticReferenc
   return null;
 }
 
+function intakeSourcePath(source: IntakeOutput["sources"][number]): string {
+  const metadataPath = source.artifact.metadata.path;
+  return typeof metadataPath === "string" && metadataPath.length > 0
+    ? metadataPath
+    : source.artifact.name;
+}
+
+function intakeCandidates(intake: IntakeOutput, reference: string): string[] {
+  const target = basename(reference.replaceAll("\\", "/")).toLowerCase();
+  return [...new Map(intake.sources.flatMap((source) => {
+    const path = intakeSourcePath(source);
+    return basename(path.replaceAll("\\", "/")).toLowerCase() === target
+      ? [[pathKey(path), path] as const]
+      : [];
+  })).values()];
+}
+
+function pathKey(path: string): string {
+  const normalized = path.replaceAll("\\", "/");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 async function directWorkspaceCandidate(
   workspace: LocalFileScope,
   reference: string,
@@ -112,9 +134,14 @@ export function createConfiguredSourceResolver(
     version: "configured-source-resolver-v2",
     async resolve(input, signal) {
       signal.throwIfAborted();
-      if (workspace === undefined) return null;
       const reference = primaryReference(input);
       if (reference === null) return null;
+      const suppliedCandidates = intakeCandidates(intake, reference.path);
+      if (suppliedCandidates.length > 1) return null;
+      if (suppliedCandidates.length === 1) {
+        return resolutionFor(intake, input, reference, suppliedCandidates[0]!, workspace);
+      }
+      if (workspace === undefined) return null;
       const hasDirectory = /[\\/]/.test(reference.path);
       const direct = hasDirectory
         ? await directWorkspaceCandidate(workspace, reference.path)
@@ -134,29 +161,38 @@ export function createConfiguredSourceResolver(
         candidates = result.paths;
       }
       if (candidates.length !== 1) return null;
-      const sourcePath = candidates[0]!;
-      const symbol = input.frames.flatMap((frame) => {
-        const match = /\bat\s+([A-Za-z_$][\w$]*)\s*\(/.exec(frame);
-        return match?.[1] === undefined ? [] : [match[1]];
-      })[0] ?? null;
-      return {
-        failureId: input.failureId,
-        candidates: 1,
-        sourcePath,
-        symbol,
-        range: null,
-        exists: true,
-        diagnosticEvidenceIds: [...new Set(reference.evidenceIds)],
-        authorizationScopeDigest: hashText(JSON.stringify(
-          {
-            workspace: workspace?.directory ?? null,
-            sources: intake.sources.map(({ artifact: source }) => ({
-              id: source.id,
-              hash: source.hash,
-            })),
-          },
-        )),
-      };
+      return resolutionFor(intake, input, reference, candidates[0]!, workspace);
     },
+  };
+}
+
+function resolutionFor(
+  intake: IntakeOutput,
+  input: PrimarySourceResolverInput,
+  reference: DiagnosticReference,
+  sourcePath: string,
+  workspace?: LocalFileScope,
+): Awaited<ReturnType<PrimarySourceResolverPort["resolve"]>> {
+  const symbol = input.frames.flatMap((frame) => {
+    const match = /\bat\s+([A-Za-z_$][\w$]*)\s*\(/.exec(frame);
+    return match?.[1] === undefined ? [] : [match[1]];
+  })[0] ?? null;
+  return {
+    failureId: input.failureId,
+    candidates: 1,
+    sourcePath,
+    symbol,
+    range: null,
+    exists: true,
+    diagnosticEvidenceIds: [...new Set(reference.evidenceIds)],
+    authorizationScopeDigest: hashText(JSON.stringify(
+      {
+        workspace: workspace?.directory ?? null,
+        sources: intake.sources.map(({ artifact: source }) => ({
+          id: source.id,
+          hash: source.hash,
+        })),
+      },
+    )),
   };
 }

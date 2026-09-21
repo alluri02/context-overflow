@@ -148,6 +148,52 @@ test("primary source resolution finds a referenced file in the authorized worksp
   assert.equal(resolution.sourcePath.replaceAll("\\", "/"), "src/app.ts");
 });
 
+test("primary source resolution prefers one supplied context file without workspace lookup", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const sourcePath = join(directory, "provided.ts");
+  await writeFile(sourcePath, "export const provided = true;\n", "utf8");
+  const intake = await ingest({
+    request: "Fix this failure.",
+    sources: [{ kind: "file", id: "provided", path: sourcePath }],
+  });
+  const resolver = createConfiguredSourceResolver(intake);
+  const resolution = await resolver.resolve({
+    failureId: "failure:1",
+    sourceId: "log",
+    messages: ["Error: failed at provided.ts:12"],
+    frames: [],
+    diagnosticEvidenceIds: ["evidence:log:0:31:error-message"],
+  }, new AbortController().signal);
+  assert.ok(resolution);
+  assert.equal(resolution.sourcePath, sourcePath);
+});
+
+test("primary source resolution fails when supplied context has ambiguous basenames", async (context) => {
+  const directory = await temporaryDirectory(context);
+  await mkdir(join(directory, "first"));
+  await mkdir(join(directory, "second"));
+  const first = join(directory, "first", "provided.ts");
+  const second = join(directory, "second", "provided.ts");
+  await writeFile(first, "export const first = true;\n", "utf8");
+  await writeFile(second, "export const second = true;\n", "utf8");
+  const intake = await ingest({
+    request: "Fix this failure.",
+    sources: [
+      { kind: "file", id: "first", path: first },
+      { kind: "file", id: "second", path: second },
+    ],
+  });
+  const resolver = createConfiguredSourceResolver(intake);
+  const resolution = await resolver.resolve({
+    failureId: "failure:1",
+    sourceId: "log",
+    messages: ["Error: failed at provided.ts:12"],
+    frames: [],
+    diagnosticEvidenceIds: ["evidence:log:0:31:error-message"],
+  }, new AbortController().signal);
+  assert.equal(resolution, null);
+});
+
 test("primary source resolution refuses an ambiguous basename", async (context) => {
   const directory = await temporaryDirectory(context);
   await mkdir(join(directory, "first"));
