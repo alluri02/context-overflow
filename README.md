@@ -806,7 +806,11 @@ directly inside one of Copilot's own attachment directories —
 attachments in a single prompt must share one such directory. Copilot may place
 the `Attached file: … (…)` reference anywhere on a line, even touching the text
 typed before or after it; that text becomes the task. A reference whose shape
-is not recognized is withheld rather than passed through. The workspace
+is not recognized is withheld rather than passed through. When a paste contains
+a whole copy of a source or config file that is also attached with "+", CQ-01
+replaces the copy in the reduced prompt with that file's name, line range and
+location; files are read only from Copilot's attachment directories or the
+session workspace, and diagnostic captures stay inline. The workspace
 directory is named with Copilot's session identifier, which is not the project
 session identifier an extension receives, so the two are deliberately not
 compared. Each pasted source

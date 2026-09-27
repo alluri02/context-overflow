@@ -129,7 +129,7 @@ export function hasCopilotPastedTextReference(prompt: string): boolean {
 // extension is given the project session id, and the two identifiers differ. The attachment
 // directory therefore cannot be derived from the identifier we hold; it is recognized by its
 // shape instead, which still confines reads to Copilot's own attachment directories.
-function attachmentRootOf(path: string, copilotHome: string): string | null {
+export function copilotAttachmentRoot(path: string, copilotHome: string): string | null {
   const directory = dirname(resolve(path));
   if (basename(directory).toLowerCase() !== "attachments") return null;
   const parent = dirname(directory);
@@ -138,6 +138,10 @@ function attachmentRootOf(path: string, copilotHome: string): string | null {
     && SAFE_DIRECTORY_NAME.test(basename(parent))
     ? directory
     : null;
+}
+
+export function defaultCopilotHome(): string {
+  return process.env.COPILOT_HOME ?? join(homedir(), ".copilot");
 }
 
 export async function expandCopilotPastedTextPrompt(
@@ -153,11 +157,11 @@ export async function expandCopilotPastedTextPrompt(
   if (!SAFE_DIRECTORY_NAME.test(sessionId)) {
     throw new Error("The Copilot session identifier is not safe for local attachment resolution.");
   }
-  const copilotHome = options.copilotHome ?? process.env.COPILOT_HOME ?? join(homedir(), ".copilot");
+  const copilotHome = options.copilotHome ?? defaultCopilotHome();
   if (!isAbsolute(copilotHome)) {
     throw new Error("COPILOT_HOME must be an absolute local path before pasted-text attachments can be prepared.");
   }
-  const attachmentRoot = attachmentRootOf(references[0] as string, copilotHome);
+  const attachmentRoot = copilotAttachmentRoot(references[0] as string, copilotHome);
   if (attachmentRoot === null) {
     throw new Error("A pasted-text attachment is not in a Copilot attachment directory.");
   }

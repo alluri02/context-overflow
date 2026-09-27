@@ -229,7 +229,15 @@ attachment, the extension accepts only an ordinary UTF-8
 `pasted-text-<uuid>.txt` file from the current session's private attachment
 directory. The attachment reference may sit anywhere on a line, and text typed
 around it becomes the task; a reference in an unrecognized shape is withheld
-rather than passed through. Canvas ID `context-overflow-paste-review` opens
+rather than passed through. If the paste also contains a whole copy of a source
+or config file you attached with "+" (a copied attachment or an in-place
+workspace file), CQ-01 records the exact match and the reduced prompt names the
+file and its line range, for example `[total.ts lines 1-3: identical to the
+attached file …; pasted copy omitted.]`, instead of repeating it. Rescoring keeps
+those references, and a copy added through "@ Add evidence" becomes one too.
+Logs, test output and other diagnostic files stay inline so they can be reduced,
+and files that were not attached, or whose pasted copy differs, are left as
+pasted. Canvas ID `context-overflow-paste-review` opens
 automatically and displays the evidence score, readiness, missing classes,
 named-but-absent files, the original-to-prepared token estimate, deterministic
 CQ-01 through CQ-07 findings, and bounded next steps derived from missing

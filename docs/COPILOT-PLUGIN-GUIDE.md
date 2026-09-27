@@ -192,7 +192,9 @@ Ordinary prose and unrecognized text continue normally. If a large paste is
 converted by Copilot into a `pasted-text-<uuid>.txt` attachment, Context Overflow
 reads only that session-owned UTF-8 attachment. The reference may sit anywhere on
 a line, and text typed around it becomes the task; a reference in an unrecognized
-shape is withheld rather than passed through.
+shape is withheld rather than passed through. If you also attached a source file
+with "+" and pasted its content, CQ-01 replaces the pasted copy with the file name
+and line range, so the model reads the attached file instead of a duplicate.
 
 ## Use configured sources
 

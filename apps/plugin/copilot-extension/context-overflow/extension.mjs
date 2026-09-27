@@ -273,6 +273,7 @@ void joinSession({
                 const result = await workflow.handlePrompt(
                     expanded?.prompt ?? input.prompt,
                     expanded ?? undefined,
+                    { rawPrompt: input.prompt },
                 );
                 if (result.kind === "pass") return;
                 automaticGateActive = true;

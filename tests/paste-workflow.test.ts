@@ -254,6 +254,32 @@ test("rescoring a generated suggestion does not nest its evidence wrapper", asyn
   assert.equal(second.summary.suggestedPrompt.match(/^Evidence:$/gm)?.length, 1);
 });
 
+test("complex CI capture rescoring stays bounded after one pasted trace continuation", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const prompt = await readFile("demo test/demo 1/prompt.txt", "utf8");
+  const truncatedTrace = await readFile(
+    "demo test/demo 1/missing evidence/truncated-trace.txt",
+    "utf8",
+  );
+  const workflow = createAutomaticPasteWorkflow(join(directory, "demo-1"));
+  const initial = await workflow.handlePrompt(prompt);
+  assert.equal(initial.kind, "review");
+  if (initial.kind !== "review") throw new Error("Expected an automatic review.");
+
+  const pending = await workflow.current();
+  assert.ok(pending?.schemaVersion === 2 && pending.pipeline !== null);
+  const rescored = await workflow.rescoreEditedPrompt(
+    `${initial.summary.suggestedPrompt}\n\n${truncatedTrace}`,
+  );
+
+  assert.equal(rescored.stage, "awaiting-decision");
+  assert.notEqual(rescored.binding.revision, pending.binding.revision);
+  assert.ok(rescored.summary.suggestedPrompt.includes("reservation-service.ts"));
+  assert.ok(rescored.summary.suggestedPrompt.includes("runNightlyReservationChecks"));
+  assert.ok(rescored.summary.suggestedPrompt.length < 8 * 1024 * 1024);
+  assert.ok(rescored.pipeline?.projectionDigest);
+});
+
 test("persisted reviews created before prompt previews regenerate on load", async (context) => {
   const directory = await temporaryDirectory(context);
   const root = join(directory, "automatic-paste");

@@ -35,7 +35,11 @@ export interface GapSourceObservation {
 }
 
 function sourceCitations(analysis: OriginalAnalysis, sourceId: string) {
-  return analysis.citations.filter((citation) => citation.artifactId === sourceId);
+  // Findings carry a bounded citation list even when a large edited prompt
+  // replays more source-local observations than the original preparation.
+  return analysis.citations
+    .filter((citation) => citation.artifactId === sourceId)
+    .slice(0, 64);
 }
 
 function sourceFactReferences(

@@ -538,6 +538,89 @@ test("packaged extension prepares an inline pasted-text reference and withholds 
   }
 });
 
+test("packaged extension references pasted copies of + attached files instead of repeating them", async (context) => {
+  const manifest = await loadManifest();
+  const scenario = manifest.scenarios.find(({ id }) => id === "unit-test-noise");
+  assert.ok(scenario);
+  const byRole = async (role: string) => {
+    const source = scenario.sources.find((candidate) => candidate.role === role);
+    assert.ok(source);
+    return readSource(source);
+  };
+  const [tap, implementation, testSource] = await Promise.all([
+    byRole("test-output"),
+    byRole("implementation-source"),
+    byRole("test-source"),
+  ]);
+  const { directory, bundle } = await copyBundle(context, "packaged in-scope references");
+  const projectWorkspace = join(directory, "project workspace");
+  await mkdir(projectWorkspace, { recursive: true });
+  const workspaceTest = join(projectWorkspace, "total.test.ts");
+  await writeFile(workspaceTest, testSource, "utf8");
+  const copilotHome = join(directory, "copilot home");
+  const attachments = join(copilotHome, "attachments");
+  const attachedSource = join(attachments, "3f2b8c1a-9d4e-4f6a-8b7c-1e2d3c4b5a69-total.ts");
+  await mkdir(attachments, { recursive: true });
+  await writeFile(attachedSource, implementation, "utf8");
+  // Desktop turns the large paste into a pasted-text attachment; the hook expands it, and the
+  // expanded prompt no longer carries host context such as <tagged_files>.
+  const pasteDirectory = join(copilotHome, "workspaces", "host-session", "attachments");
+  const pastePath = join(pasteDirectory, "pasted-text-5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a.txt");
+  await mkdir(pasteDirectory, { recursive: true });
+  await writeFile(pastePath, [tap, "", "total.ts", implementation, "total.test.ts", testSource].join("\n"), "utf8");
+  const prompt = [
+    `${scenario.task.text.trim()} Attached file: total.ts (${attachedSource}) Attached file: 140 lines (${pastePath})`,
+    "",
+    "<tagged_files>",
+    `* ${workspaceTest} (5 lines)`,
+    `* ${pastePath} (140 lines)`,
+    "</tagged_files>",
+  ].join("\n");
+  const driver = await startPackagedExtension(context, bundle, directory, {
+    CONTEXT_OVERFLOW_PROJECT_WORKSPACE: projectWorkspace,
+    COPILOT_HOME: copilotHome,
+  });
+  try {
+    const opened = await driver.command({ kind: "prompt", prompt });
+    assert.equal(opened.ok, true, opened.error);
+    assert.ok(opened.opened?.result.url);
+    const location = new URL(opened.opened.result.url);
+    const token = location.hash.slice(1);
+    const response = await fetch(`${location.origin}/api/state`, {
+      headers: { "x-context-overflow-token": token },
+    });
+    assert.equal(response.status, 200);
+    const displayed = await response.json() as AutomaticState & {
+      summary: { signals: Array<{ id: string; status: string }> };
+    };
+    assert.equal(displayed.summary.signals.find(({ id }) => id === "CQ-01")?.status, "present");
+    assert.match(
+      displayed.summary.suggestedPrompt,
+      /\[total\.ts lines 1-3: identical to the attached file .+-total\.ts; pasted copy omitted\.\]/,
+    );
+    assert.ok(displayed.summary.suggestedPrompt.includes(
+      "[total.test.ts lines 1-5: identical to the attached workspace file; pasted copy omitted.]",
+    ));
+    assert.doesNotMatch(displayed.summary.suggestedPrompt, /return prices\.reduce|assert\.equal\(total\(\[4\]\), 4\)/);
+
+    const continued = await fetch(`${location.origin}/api/continue`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-context-overflow-token": token,
+        origin: location.origin,
+      },
+      body: JSON.stringify({ binding: displayed.binding, projectionDigest: displayed.pipeline?.projectionDigest }),
+    });
+    assert.equal(continued.status, 200);
+    const sends = (await driver.command({ kind: "capture" })).sends ?? [];
+    assert.equal(sends.length, 1);
+    assertExactBytes(sends[0]?.prompt ?? "", displayed.summary.suggestedPrompt);
+  } finally {
+    await driver.close();
+  }
+});
+
 test("packaged extension canvas cancellation keeps the decision unsent", async (context) => {
   const manifest = await loadManifest();
   const scenario = manifest.scenarios.find(({ id }) => id === "unit-test-noise");
