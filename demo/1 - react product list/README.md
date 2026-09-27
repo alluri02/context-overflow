@@ -28,19 +28,20 @@ supply it.
 1. **Paste the question.** Paste all of `prompt.txt` and send. The review opens
    and nothing is sent. Expect:
    - Workflow `bug-fix`.
-   - Evidence Coverage **7.5% · insufficient**: a one-line console message is
-     not an observed, located failure.
+   - Evidence Coverage **28.5% · insufficient**: the console shows the error,
+     but nothing locates it in code.
    - No reduction yet: the paste contains source code, which is kept whole.
 2. **Add the missing stack trace.** Choose **@ Add evidence -> Add terminal
    output**, paste `evidence/console-stack.txt`, click **Insert terminal
    output**, then **Use edited prompt and rescore**. Coverage rises to
-   **33.5%**: the failure is now observed and located at
+   **33.5%**: the failure is now located at
    `src/components/ProductList.jsx:14:17`.
 3. **Attach the file the stack names.** Choose **@ Add evidence -> Attach
    files -> Upload from this computer…** and pick
    `evidence/src/components/ProductList.jsx`. Rescore. Coverage rises to
-   **48.5%**:
-   - The failure point now resolves to a supplied file.
+   **58.5%**:
+   - The failure point now resolves to a supplied file, and the code at the
+     failing frame counts as causal evidence for the fix.
    - CQ-01 finds that the pasted copy matches the attached file, so the copy
      becomes a one-line reference, and tokens drop from about 600 to about 390.
    - `src/components/ProductList.jsx` leaves the named-file list.
@@ -52,13 +53,14 @@ supply it.
    sending.
 5. **Send.** Click **Go ahead with edited prompt**. The model receives the
    reduced prompt and `ProductList.jsx` as an attachment. The evidence is still
-   insufficient, so file edits stay blocked until you add more evidence. The
-   panel says what is missing: the stack does not show why `products` is
-   undefined, only where it failed.
+   insufficient (the stack shows where it failed, not why `products` is
+   undefined), so direct file edits stay blocked. The model is told this is the
+   user's reviewed prompt, so it answers with the fix as a suggested diff
+   instead of trying to work around the block.
 
 ## What to point out
 
 - Each piece of evidence moves the score for a stated reason:
-  7.5% -> 33.5% -> 48.5%.
+  28.5% -> 33.5% -> 58.5%.
 - Attaching the real file both resolves the failure point and removes the
   duplicate pasted copy.

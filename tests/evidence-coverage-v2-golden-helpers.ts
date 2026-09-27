@@ -16,6 +16,7 @@ const fixtureRoot = fileURLToPath(new URL("../fixtures/pipeline-pivot/", import.
 export async function prepareGoldenPipeline(
   context: TestContext,
   scenario: "ci-noise-gap" | "unit-test-noise",
+  options: { readonly omitSourceIds?: readonly string[] } = {},
 ): Promise<{
   readonly store: FileSystemStore;
   readonly assessment: Awaited<ReturnType<typeof runReviewPipeline>>["assessment"];
@@ -32,7 +33,7 @@ export async function prepareGoldenPipeline(
   const request = await readFile(join(fixtureRoot, scenario, "request.txt"), "utf8");
   const intake = await ingest({
     request,
-    sources: sources.map(({ id, path }) => ({
+    sources: sources.filter(({ id }) => !(options.omitSourceIds ?? []).includes(id)).map(({ id, path }) => ({
       kind: "file" as const,
       id,
       path: join(fixtureRoot, path),

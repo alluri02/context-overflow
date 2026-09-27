@@ -3,7 +3,7 @@
 A nightly integration job fails with `ERR_LEASE_LOST`. The CI log viewer clipped
 the failure, so the pasted capture hides the cause. The full job log is in the
 workspace. The demo shows truncation detection, attaching a long log as a reduced
-copy, adding terminal output, and a later paste being reviewed again.
+copy, and adding terminal output, all before a single send.
 
 ## Files
 
@@ -15,8 +15,6 @@ copy, adding terminal output, and a later paste being reviewed again.
   heartbeat lines, passing suites, and the failure ending in
   `... 6 more lines truncated by the log viewer ...`.
 - `captures/redis-slowlog.txt` - terminal output from `redis-cli slowlog get`.
-- `captures/rerun-4813.txt` - a later run's failure, pasted after the first
-  decision.
 
 ## Steps
 
@@ -44,10 +42,6 @@ copy, adding terminal output, and a later paste being reviewed again.
 6. **Send.** Click **Go ahead with edited prompt**. The model receives the
    reduced prompt and `logs/ci-run-4812-full.log (reduced)`, a 64-line copy of
    the 418-line log with the failure, cause and Redis slowlog intact.
-7. **Paste the next failure.** After the answer, paste
-   `captures/rerun-4813.txt`. A new review opens (**80% · partial**, about 58%
-   reduced). A second paste is never passed through just because an earlier
-   one was approved.
 
 ## What to point out
 

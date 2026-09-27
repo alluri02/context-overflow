@@ -260,3 +260,50 @@ test("withheld pasted-text attachment names survive a workflow restart", async (
   await workflow.withholdAttachments([name]);
   assert.deepEqual(await createAutomaticPasteWorkflow(root).withheldAttachments(), [name]);
 });
+
+test("supplying the project files a failing stack names raises bug-fix causal coverage", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const workspace = join(directory, "workspace");
+  await mkdir(join(workspace, "lib"), { recursive: true });
+  await mkdir(join(workspace, "spec"), { recursive: true });
+  const source = [
+    "export function shippingCost(weightKg: number): number {",
+    "  const base = 5;",
+    "  return base + weightKg * 2;",
+    "}",
+    "",
+  ].join("\n");
+  const spec = [
+    "import { expect, test } from \"vitest\";",
+    "import { shippingCost } from \"../lib/shipping\";",
+    "test(\"heavy parcels use the bulk rate\", () => {",
+    "  expect(shippingCost(20)).toBe(30);",
+    "});",
+    "",
+  ].join("\n");
+  await writeFile(join(workspace, "lib", "shipping.ts"), source, "utf8");
+  await writeFile(join(workspace, "spec", "shipping.test.ts"), spec, "utf8");
+  const log = [
+    "Fix the bulk shipping rate so heavy parcels are charged correctly without changing the shippingCost signature.",
+    "",
+    ...Array.from({ length: 40 }, (_, index) => `ok ${index + 1} - shipping > light parcel case ${index + 1}`),
+    " FAIL  spec/shipping.test.ts > heavy parcels use the bulk rate",
+    "AssertionError: expected 45 to be 30 // Object.is equality",
+    "Expected: 30",
+    "Received: 45",
+    "    at shippingCost (lib/shipping.ts:3:15)",
+    "    at spec/shipping.test.ts:4:10",
+    " Test Files  1 failed (1)",
+  ].join("\n");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "state"), { sourceRoot: workspace });
+  assert.equal((await workflow.handlePrompt(log)).kind, "review");
+  const pending = await workflow.current();
+  assert.ok(pending !== null);
+  const one = await workflow.rescoreEditedPrompt(pending.summary.suggestedPrompt, ["lib/shipping.ts"]);
+  const both = await workflow.rescoreEditedPrompt(pending.summary.suggestedPrompt, ["lib/shipping.ts", "spec/shipping.test.ts"]);
+  assert.ok(one.summary.percent > pending.summary.percent || one.summary.percent === pending.summary.percent,
+    `one file lowered coverage from ${pending.summary.percent} to ${one.summary.percent}`);
+  assert.ok(both.summary.percent > one.summary.percent,
+    `supplying every named file did not raise coverage (${one.summary.percent} -> ${both.summary.percent})`);
+  assert.equal(both.summary.namedButAbsent.length, 0);
+});

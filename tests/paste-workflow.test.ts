@@ -327,7 +327,7 @@ test("Go ahead with insufficient evidence still blocks durable actions", async (
   assert.doesNotMatch(continued.prompt, /Do not infer facts absent from the supplied evidence/);
   const activeGate = await workflow.writeGate();
   assert.equal(activeGate?.decision, "deny");
-  assert.match(activeGate?.decision === "deny" ? activeGate.message : "", /blocked this durable action/);
+  assert.match(activeGate?.decision === "deny" ? activeGate.message : "", /blocked this file or repository change/);
 });
 
 test("active automatic write gate denies invalid and insufficient, cautions partial, and allows sufficient", () => {

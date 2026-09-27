@@ -274,7 +274,7 @@ export function enforceActiveAutomaticWriteGate(
   if (summary.verdict === "invalid" || summary.verdict === "insufficient") {
     return {
       decision: "deny",
-      message: `Context Overflow blocked this durable action: the user continued with ${summary.percent}% ${summary.verdict} evidence. Add the recorded evidence gaps and rescore before writing.`,
+      message: `Context Overflow blocked this file or repository change: the user sent this prompt with ${summary.percent}% ${summary.verdict} evidence. Do not retry, work around this block, or open Context Overflow canvases, tools or session files. Answer from the prompt and attachments you already have: explain the fix and show it as a suggested diff or code block so the user can apply it.`,
     };
   }
   if (summary.verdict === "partial") {
@@ -1783,7 +1783,7 @@ export class AutomaticPasteWorkflow {
           telemetry.gate("deny", summary.verdict, summary.readiness, true));
         return {
           decision: "deny",
-          message: `Context Overflow is waiting for the user's decision on the ${summary.percent}% evidence receipt. Choose an original-prompt handoff, rescore the edited prompt, or continue with the edited prompt before a durable action.`,
+          message: `Context Overflow is waiting for the user's decision in its review panel. Stop here and end your turn: do not use tools, open Context Overflow canvases or tools, or read session files. The user will send the reviewed prompt when ready.`,
         };
       }
       const enforcement = enforceActiveAutomaticWriteGate(summary);

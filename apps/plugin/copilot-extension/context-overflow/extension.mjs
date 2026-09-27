@@ -57,6 +57,14 @@ function isPasteLike(prompt) {
     return pastedTextHint.test(prompt) || isLargeAutomaticPaste(prompt);
 }
 
+// Sent with the prompt the user approved, so the model treats it as final instead of
+// investigating the review tooling that prepared it.
+const approvedPromptContext = [
+    "The user already reviewed this prompt in the Context Overflow panel and sent it. It is the complete request.",
+    "Work only from this prompt and its attachments. Do not open Context Overflow canvases, call Context Overflow tools, or read its session files.",
+    "If a file or repository change is blocked, do not retry or work around the block: explain the fix and show it as a suggested diff or code block.",
+].join(" ");
+
 function withheldPrompt(message, pasteLike) {
     return {
         modifiedPrompt: [
@@ -149,7 +157,7 @@ async function closeReview(instanceId) {
 const reviewCanvas = createCanvas({
     id: "context-overflow-review",
     displayName: "Context Overflow review",
-    description: "Open the current local evidence receipt for human inspection, evidence addition, and approval.",
+    description: "Opens the local evidence receipt of a configured-source preparation (from context_prepare) for the user to inspect and approve. Not related to automatically intercepted pastes.",
     inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -221,7 +229,7 @@ async function pasteReviewStatus(workflow) {
 const automaticPasteCanvas = createCanvas({
     id: automaticCanvasId,
     displayName: "Context Overflow paste review",
-    description: "Review an automatically intercepted developer paste, rescore an edited prompt, or choose which prompt to send.",
+    description: "Opened automatically for the user when a large paste is intercepted. User-facing only: agents must not open it; the user reviews and sends the prompt from it.",
     inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -232,6 +240,11 @@ const automaticPasteCanvas = createCanvas({
     },
     actions: [],
     open: async (ctx) => {
+        // Only the panel this extension opened for the user is served; an agent opening it
+        // would otherwise read the withheld paste and start acting on the review itself.
+        if (ctx.instanceId !== activeAutomaticInstanceId) {
+            throw new CanvasError("user_only", "The Context Overflow paste review is opened automatically for the user and cannot be opened by an agent. Do not retry; answer from the prompt you received.");
+        }
         const current = openReviews.get(ctx.instanceId);
         if (current?.automatic === true) {
             return { title: "Context Overflow paste review", status: current.status, url: current.url };
@@ -342,7 +355,7 @@ async function reviewSubmittedPrompt(input) {
     if (await workflow.admitsDispatchedPrompt(prompt)) {
         abortNextUserMessage = false;
         approvedSendPendingSince = undefined;
-        return undefined;
+        return { additionalContext: approvedPromptContext };
     }
     const stageBefore = (await workflow.current())?.stage;
     const expanded = await extensionRuntime.expandCopilotPastedTextPrompt(prompt, session.sessionId);

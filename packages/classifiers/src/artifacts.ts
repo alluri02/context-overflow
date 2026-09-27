@@ -42,9 +42,15 @@ const rules: readonly Rule[] = [
   { type: "stack-trace", signal: "stack-frame", pattern: /^[ \t]+at[ \t][^\n]*[(:]\d+(?::\d+)?\)?[ \t]*$/m },
   { type: "stack-trace", signal: "dotnet-stack-frame", lineMatches: isDotnetStackFrame },
   { type: "stack-trace", signal: "python-frame", pattern: /^[ \t]+File "[^"\n]+", line \d+(?:, in [^\n]+)?$/m },
+  // Browser consoles prefix unhandled errors: `Uncaught TypeError: ...`, `Uncaught (in promise) Error: ...`.
+  { type: "stack-trace", signal: "uncaught-exception", pattern: /^Uncaught(?: \(in promise\))?[ \t]+(?:(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*(?:Error|Exception)|Error|Exception|DOMException)(?: \[[A-Z_\d]+\])?:[ \t]+\S/m },
   { type: "log", signal: "log-level", pattern: /^(?:\[(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\]|(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL):?)[ \t]+\S/m },
   { type: "log", signal: "timestamped-log", pattern: /^\[?\d{4}-\d{2}-\d{2}[T ][\d:.]+(?:Z|[+-]\d{2}:\d{2})?\]?[ \t]+(?:\[(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\]|(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\b)/m },
   { type: "log", signal: "structured-log-level", pattern: /"(?:level|severity|@?l)"[ \t]*:[ \t]*"(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)"/i },
+  // Dev servers and bundlers tag every console line with their name.
+  { type: "log", signal: "dev-server-log", pattern: /^\[(?:vite|webpack|webpack-dev-server|WDS|HMR|next|nuxt|esbuild|rollup|parcel|turbopack|rspack|metro|expo|astro|remix|storybook)\][ \t]+\S/im },
+  // Browser and framework console warnings, such as React's `Warning: Each child in a list ...`.
+  { type: "log", signal: "console-warning", pattern: /^Warning:[ \t]+[A-Z]\S*/m },
   { type: "source", signal: "javascript-declaration", pattern: /^(?:export[ \t]+(?:default[ \t]+)?)?(?:(?:async[ \t]+)?function[ \t]+[A-Za-z_$][\w$]*[ \t]*\(|(?:const|let|var)[ \t]+[A-Za-z_$][\w$]*[ \t]*(?::[^=\n]+=|=))/m },
   { type: "source", signal: "type-declaration", pattern: /^(?:export[ \t]+)?(?:interface|type|class|enum)[ \t]+[A-Za-z_$][\w$]*[ \t<={]/m },
   { type: "source", signal: "python-definition", pattern: /^(?:async[ \t]+)?def[ \t]+[A-Za-z_]\w*\(/m },

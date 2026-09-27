@@ -42,18 +42,19 @@ held until you decide.
    click **Attach selected files**. It appears under **Attached files** as
    *attached*.
 5. **Rescore.** Click **Use edited prompt and rescore**. The named-file
-   suggestion disappears. The score stays at 90% partial: the assertions show
-   the symptom, and no log line proves the cause, so the model still has to
-   reason from the code.
+   suggestion disappears and Evidence Coverage rises to **100% · sufficient**:
+   every project file the failing stack names is now supplied, so the
+   expected/actual values can be traced to the code that produced them.
 6. **Send.** Click **Go ahead with edited prompt**. The model receives the
    ~510-token reduced prompt plus `tests/pricing/discount.test.ts` as an
-   attachment, and `discount.ts` through your "+" attachment. Because the
-   evidence is partial, file edits carry a caution that the recorded gaps
-   remain.
+   attachment, and `discount.ts` through your "+" attachment. With sufficient
+   evidence, the model can edit `discount.ts` under your normal Copilot
+   permissions.
 
 ## What to point out
 
 - The same paste costs about 1,370 tokens raw and about 510 prepared.
+- Supplying the files the failure names moves the score from 90% to 100%.
 - The model never saw the paste before you decided.
 - Every omission (`[9 additional exact repeated copies omitted.]`,
   `[Successful boilerplate omitted.]`) is reversible from the local receipt.

@@ -226,6 +226,11 @@ for await (const line of input) {
       }
       await sleep(50);
       respond({ ok: true, aborts: current.state.aborts });
+    } else if (command.kind === "agent-open") {
+      const canvas = host().state.canvases.find((candidate) => candidate.id === "context-overflow-paste-review");
+      if (!canvas) throw new Error("The fake paste canvas is missing.");
+      const result = await canvas.open({ instanceId: "agent-chosen-instance", input: { mode: "automatic-paste" } });
+      respond({ ok: true, result });
     } else if (command.kind === "tool") {
       const result = await host().config.hooks.onPreToolUse({
         toolName: command.toolName,
@@ -555,7 +560,8 @@ test("packaged extension prepares an inline pasted-text reference and withholds 
     // even though it quotes a reference that would otherwise be withheld.
     const reentered = await driver.command({ kind: "submit", prompt: quoted });
     assert.equal(reentered.ok, true, reentered.error);
-    assert.equal(reentered.result, undefined);
+    assert.match((reentered.result as { additionalContext?: string } | undefined)?.additionalContext ?? "", /already reviewed this prompt/);
+    assert.equal((reentered.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt, undefined);
     // Any other prompt during the approved turn is checked again instead of passing through.
     const altered = await driver.command({ kind: "submit", prompt: `${quoted}\nAlso rerun it.` });
     assert.equal(altered.ok, true, altered.error);
@@ -618,6 +624,10 @@ test("packaged extension stops the intercepted turn and blocks tools until the p
     const search = toolDecision(await driver.command({ kind: "tool", toolName: "glob", toolArgs: { pattern: "**/*" } }));
     assert.equal(search?.permissionDecision, "deny");
     assert.match(search?.permissionDecisionReason ?? "", /waiting for the user's decision/);
+    // An agent cannot open the user's review panel itself.
+    const agentOpen = await driver.command({ kind: "agent-open" });
+    assert.equal(agentOpen.ok, false);
+    assert.match(agentOpen.error ?? "", /cannot be opened by an agent/);
 
     // A typed prompt while the panel waits is intercepted and its turn stopped as well.
     const typed = await driver.command({ kind: "submit", prompt: "What should I do next?" });
@@ -647,7 +657,10 @@ test("packaged extension stops the intercepted turn and blocks tools until the p
     assert.equal((await readState()).stage, "active");
 
     // The approved send runs normally: it passes the hook and its turn is not aborted.
-    assert.equal((await driver.command({ kind: "submit", prompt: sends[0]?.prompt ?? "" })).result, undefined);
+    const approvedHook = (await driver.command({ kind: "submit", prompt: sends[0]?.prompt ?? "" })).result as
+      { modifiedPrompt?: string; additionalContext?: string } | undefined;
+    assert.equal(approvedHook?.modifiedPrompt, undefined);
+    assert.match(approvedHook?.additionalContext ?? "", /Do not open Context Overflow canvases/);
     await driver.command({ kind: "event", type: "user.message", data: { interactionId: "approved-1" } });
     assert.equal((await driver.command({ kind: "event", type: "assistant.turn_start", data: { interactionId: "approved-1" } })).aborts, 2);
     assert.equal(toolDecision(await driver.command({ kind: "tool", toolName: "glob", toolArgs: { pattern: "**/*" } })), undefined);
