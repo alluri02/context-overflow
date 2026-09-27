@@ -1,4 +1,3 @@
-Uncaught TypeError: Cannot read properties of undefined (reading 'map')
     at ProductList (src/components/ProductList.jsx:14:17)
     at renderWithHooks (node_modules/.vite/deps/chunk-REACTDOM.js:11548:26)
     at mountIndeterminateComponent (node_modules/.vite/deps/chunk-REACTDOM.js:14926:21)

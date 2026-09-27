@@ -286,7 +286,7 @@ test("complex CI capture rescoring stays bounded after one pasted trace continua
   assert.ok(rescored.summary.suggestedPrompt.includes("reservation-service.ts"));
   assert.ok(rescored.summary.suggestedPrompt.includes("runNightlyReservationChecks"));
   assert.ok(rescored.summary.suggestedPrompt.length < 8 * 1024 * 1024);
-  assert.ok(rescored.pipeline?.projectionDigest);
+  assert.ok(rescored.schemaVersion === 2 && rescored.pipeline?.projectionDigest);
 });
 
 test("persisted reviews created before prompt previews regenerate on load", async (context) => {

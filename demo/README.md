@@ -25,13 +25,16 @@ prompt once; and reviews any later paste again.
 
 | Demo | Workflow | Reduction | Missing evidence raises the score | Model suggestion |
 | --- | --- | --- | --- | --- |
-| [1 - React product list](1%20-%20react%20product%20list/README.md) ([Stack Overflow](https://stackoverflow.com/questions/73608647/react-state-undefined-with-useeffect-and-usestate)) | bug-fix | pasted copy -> reference (~600 -> ~390 tokens) | add stack trace 28.5% -> 33.5%; attach the named file -> 58.5% | keeps your model; fast model for "write unit tests" |
+| [1 - React product list](1%20-%20react%20product%20list/README.md) ([Stack Overflow](https://stackoverflow.com/questions/73608647/react-state-undefined-with-useeffect-and-usestate)) | bug-fix | pasted copy -> reference (~600 -> ~370 prompt tokens) | add frames 28.5% -> 42%; attach the named files -> 100% | keeps your model; fast model for "write unit tests" |
 | [2 - CI incident](2%20-%20ci%20incident/README.md) | ci-failure | ~61% (repeated blocks collapsed) | attach the full log 65% -> 80% | deeper-reasoning model |
-| [3 - pricing bug fix](3%20-%20pricing%20bug%20fix/README.md) | bug-fix | ~63% once the source is attached with "+" | attach the named test file 90% -> 100% | keeps your model |
+| [3 - pricing bug fix](3%20-%20pricing%20bug%20fix/README.md) | bug-fix | ~65% once the source is attached with "+" | attach the named test file 90% -> 100% | keeps your model |
 
 Suggested order: demo 1 (the score climbing as evidence arrives), demo 2 (a long
 CI log, reduction and a deeper model), demo 3 (the "+" attachment
 and held chat prompts).
+
+Each guide keeps its original numbered steps. After adding evidence, click
+**Use edited prompt and rescore** within that step to see the next score.
 
 How to open each demo:
 

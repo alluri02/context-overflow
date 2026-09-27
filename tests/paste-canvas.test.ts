@@ -198,6 +198,8 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.match(pageText, /id="file-picker"/);
   assert.match(pageText, /id="attachment-list"/);
   assert.match(pageText, /id="terminal-input"/);
+  assert.match(pageText, /Terminal output inserted\. Rescore to update the evidence score\./);
+  assert.match(pageText, /Attachment removed\. Rescore to update the evidence score\./);
   const editedIndex = pageText.indexOf('id="go-ahead"');
   const rescoreIndex = pageText.indexOf('id="rescore"');
   const originalIndex = pageText.indexOf('id="go-original"');

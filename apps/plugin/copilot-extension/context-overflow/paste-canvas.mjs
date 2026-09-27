@@ -640,7 +640,7 @@ function insertEvidence(label, content) {
   const next = input.value.slice(0, range.start) + block + input.value.slice(range.end);
   if (new TextEncoder().encode(next).byteLength > 8 * 1024 * 1024) {
     byId("notice").textContent = "That evidence would exceed the prompt size limit.";
-    return;
+    return false;
   }
   input.value = next;
   const cursor = range.start + block.length;
@@ -650,6 +650,7 @@ function insertEvidence(label, content) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
   hideMentionMenu();
   setHidden(byId("terminal-capture"), true);
+  return true;
 }
 function keepMentionRange() {
   const range = captureMentionRange() ? mentionRange : null;
@@ -1032,8 +1033,10 @@ byId("insert-terminal").addEventListener("click", () => {
     byId("notice").textContent = "Paste terminal output before inserting it.";
     return;
   }
-  insertEvidence("Terminal output", content);
-  byId("terminal-input").value = "";
+  if (insertEvidence("Terminal output", content)) {
+    byId("terminal-input").value = "";
+    byId("notice").textContent = "Terminal output inserted. Rescore to update the evidence score.";
+  }
 });
 byId("rescore").addEventListener("click", async () => {
   if (modelBusy) return;

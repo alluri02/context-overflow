@@ -18,6 +18,16 @@ Download the React DevTools for a better development experience: https://reactjs
 [vite] hot updated: /src/components/ProductList.jsx
 [vite] hot updated: /src/components/ProductList.jsx
 [vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
 Warning: Each child in a list should have a unique "key" prop.
 Uncaught TypeError: Cannot read properties of undefined (reading 'map')
 
