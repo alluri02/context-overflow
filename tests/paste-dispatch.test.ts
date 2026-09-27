@@ -155,7 +155,7 @@ test("files picked from the workspace attach sources unchanged and logs as a red
 
 test("an uploaded source file is attached like + and satisfies the file the failure names", async (context) => {
   const directory = await temporaryDirectory(context);
-  const prompt = await readFile("demo/demo 1/prompt.txt", "utf8");
+  const prompt = await readFile("fixtures/demo-1/prompt.txt", "utf8");
   const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
   assert.equal((await workflow.handlePrompt(prompt)).kind, "review");
   const pending = await workflow.current();

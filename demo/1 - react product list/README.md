@@ -1,4 +1,4 @@
-# Demo 4 - React product list crash (bug-fix workflow)
+# Demo 1 - React product list crash (bug-fix workflow)
 
 Based on a very common Stack Overflow question:
 [React state undefined with useEffect and useState](https://stackoverflow.com/questions/73608647/react-state-undefined-with-useeffect-and-usestate).

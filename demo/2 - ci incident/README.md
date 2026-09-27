@@ -1,4 +1,4 @@
-# Demo 3 - nightly worker incident (ci-failure workflow)
+# Demo 2 - nightly worker incident (ci-failure workflow)
 
 A nightly integration job fails with `ERR_LEASE_LOST`. The CI log viewer clipped
 the failure, so the pasted capture hides the cause. The full job log is in the

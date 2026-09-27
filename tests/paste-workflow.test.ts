@@ -256,7 +256,7 @@ test("rescoring a generated suggestion does not nest its evidence wrapper", asyn
 
 test("an evidence-dense paste with more than 256 evidence spans is prepared for review", async (context) => {
   const directory = await temporaryDirectory(context);
-  const prompt = await readFile("demo/demo 1/alternate/prompt-node-v8.txt", "utf8");
+  const prompt = await readFile("fixtures/demo-1/prompt-node-v8.txt", "utf8");
   const workflow = createAutomaticPasteWorkflow(join(directory, "dense"));
   const result = await workflow.handlePrompt(prompt);
   assert.equal(result.kind, "review");
@@ -265,9 +265,9 @@ test("an evidence-dense paste with more than 256 evidence spans is prepared for 
 
 test("complex CI capture rescoring stays bounded after one pasted trace continuation", async (context) => {
   const directory = await temporaryDirectory(context);
-  const prompt = await readFile("demo/demo 1/prompt.txt", "utf8");
+  const prompt = await readFile("fixtures/demo-1/prompt.txt", "utf8");
   const truncatedTrace = await readFile(
-    "demo/demo 1/missing evidence/truncated-trace.txt",
+    "fixtures/demo-1/truncated-trace.txt",
     "utf8",
   );
   const workflow = createAutomaticPasteWorkflow(join(directory, "demo-1"));

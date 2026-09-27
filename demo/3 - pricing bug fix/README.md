@@ -1,4 +1,4 @@
-# Demo 2 - pricing bug fix (bug-fix workflow)
+# Demo 3 - pricing bug fix with "+" (bug-fix workflow)
 
 A checkout team's CI run fails two discount tests. The developer pastes the CI
 log together with a copy of the file they suspect. The demo shows how the "+"
