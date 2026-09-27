@@ -227,10 +227,13 @@ the paste as a session-local source without requiring `CONTEXT_OVERFLOW_CONFIG`.
 Ordinary long prose continues normally. If Copilot converted the paste into an
 attachment, the extension accepts only an ordinary UTF-8
 `pasted-text-<uuid>.txt` file from the current session's private attachment
-directory. Canvas ID `context-overflow-paste-review` opens automatically and
-displays the evidence score, readiness, missing classes, named-but-absent files,
-the original-to-prepared token estimate, deterministic CQ-01 through CQ-07
-findings, and bounded next steps derived from missing evidence requirements.
+directory. The attachment reference may sit anywhere on a line, and text typed
+around it becomes the task; a reference in an unrecognized shape is withheld
+rather than passed through. Canvas ID `context-overflow-paste-review` opens
+automatically and displays the evidence score, readiness, missing classes,
+named-but-absent files, the original-to-prepared token estimate, deterministic
+CQ-01 through CQ-07 findings, and bounded next steps derived from missing
+evidence requirements.
 
 The canvas asks one question with two choices:
 

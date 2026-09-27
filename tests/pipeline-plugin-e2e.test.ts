@@ -204,6 +204,12 @@ for await (const line of input) {
       });
       await waitFor(() => current.state.opened.length > opened);
       respond({ ok: true, result, opened: current.state.opened.at(-1) });
+    } else if (command.kind === "submit") {
+      const result = await host().config.hooks.onUserPromptSubmitted({
+        prompt: command.prompt,
+        workingDirectory: process.env.CONTEXT_OVERFLOW_PROJECT_WORKSPACE || process.cwd(),
+      });
+      respond({ ok: true, result });
     } else if (command.kind === "cancel") {
       const current = host();
       const opened = current.state.opened.at(-1);
@@ -444,6 +450,92 @@ test("packaged extension registration drives all three fixtures through a fake h
   }
 
   assert.deepEqual([...traversed].sort(), manifest.scenarios.map(({ id }) => id).sort());
+});
+
+test("packaged extension prepares an inline pasted-text reference and withholds an unrecognized one", async (context) => {
+  const manifest = await loadManifest();
+  const scenario = manifest.scenarios.find(({ id }) => id === "unit-test-noise");
+  assert.ok(scenario);
+  const tap = scenario.sources.find(({ role }) => role === "test-output");
+  assert.ok(tap);
+  const content = await readSource(tap);
+  const { directory, bundle } = await copyBundle(context, "packaged inline attachment");
+  const projectWorkspace = join(directory, "project workspace");
+  await mkdir(projectWorkspace, { recursive: true });
+  for (const source of initialSources(scenario)) {
+    await writeFile(join(projectWorkspace, source.displayName), await readSource(source), "utf8");
+  }
+  const copilotHome = join(directory, "copilot home");
+  const attachmentDirectory = join(copilotHome, "workspaces", "host-session", "attachments");
+  const attachmentPath = join(attachmentDirectory, "pasted-text-2d6f8a1c-3b4e-4c5d-9e6f-7a8b9c0d1e2f.txt");
+  await mkdir(attachmentDirectory, { recursive: true });
+  await writeFile(attachmentPath, content, "utf8");
+  const lines = content.split(/\r\n|\n|\r/).length;
+  const task = scenario.task.text.trim();
+  const driver = await startPackagedExtension(context, bundle, directory, {
+    CONTEXT_OVERFLOW_PROJECT_WORKSPACE: projectWorkspace,
+    COPILOT_HOME: copilotHome,
+  });
+  try {
+    const drifted = await driver.command({
+      kind: "submit",
+      prompt: `${task} Attached file: ${lines} lines [${attachmentPath}]`,
+    });
+    assert.equal(drifted.ok, true, drifted.error);
+    const withheld = (drifted.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt ?? "";
+    assert.match(withheld, /^\[CONTEXT OVERFLOW - AUTOMATIC PASTE WITHHELD\]/);
+    assert.match(withheld, /not in a recognized format/);
+    assert.doesNotMatch(withheld, /not ok 121|fixture setup/);
+    assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
+
+    const opened = await driver.command({
+      kind: "prompt",
+      prompt: `${task}Attached file: ${lines} lines (${attachmentPath}) Keep the fix small.`,
+    });
+    assert.equal(opened.ok, true, opened.error);
+    assert.equal((opened.result as { suppressOutput?: boolean } | undefined)?.suppressOutput, true);
+    assert.equal((opened.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt, "");
+    assert.ok(opened.opened?.result.url);
+    const location = new URL(opened.opened.result.url);
+    const token = location.hash.slice(1);
+    const response = await fetch(`${location.origin}/api/state`, {
+      headers: { "x-context-overflow-token": token },
+    });
+    assert.equal(response.status, 200);
+    const displayed = await response.json() as AutomaticState & {
+      request: string;
+      summary: { originalTokens: number; preparedTokens: number };
+    };
+    assert.equal(displayed.stage, "awaiting-decision");
+    assert.equal(displayed.request, `${task} Keep the fix small.`);
+    assert.ok(displayed.summary.preparedTokens < displayed.summary.originalTokens);
+    assert.match(displayed.summary.suggestedPrompt, /not ok 121 - total adds positive prices/);
+    assert.doesNotMatch(displayed.summary.suggestedPrompt, /pasted-text-|^ok 1 - total fixture setup 1\r?$/m);
+
+    const continued = await fetch(`${location.origin}/api/continue`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-context-overflow-token": token,
+        origin: location.origin,
+      },
+      body: JSON.stringify({ binding: displayed.binding, projectionDigest: displayed.pipeline?.projectionDigest }),
+    });
+    assert.equal(continued.status, 200);
+    const sends = (await driver.command({ kind: "capture" })).sends ?? [];
+    assert.equal(sends.length, 1);
+
+    // The host re-enters this hook with the approved prompt during its active turn; a quoted
+    // reference in an unrecognized shape must not withhold that send.
+    const reentered = await driver.command({
+      kind: "submit",
+      prompt: `${sends[0]?.prompt ?? ""}\nAttached file: ${lines} lines [${attachmentPath}]`,
+    });
+    assert.equal(reentered.ok, true, reentered.error);
+    assert.equal(reentered.result, undefined);
+  } finally {
+    await driver.close();
+  }
 });
 
 test("packaged extension canvas cancellation keeps the decision unsent", async (context) => {

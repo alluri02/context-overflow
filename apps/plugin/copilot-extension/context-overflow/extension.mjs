@@ -262,10 +262,15 @@ void joinSession({
             const attachmentHint = pastedTextHint.test(input.prompt);
             try {
                 const extensionRuntime = await runtime();
-                const expanded = extensionRuntime.hasCopilotPastedTextReference(input.prompt)
-                    ? await extensionRuntime.expandCopilotPastedTextPrompt(input.prompt, session.sessionId)
-                    : null;
-                const result = await (await automaticWorkflow(input.workingDirectory)).handlePrompt(
+                const workflow = await automaticWorkflow(input.workingDirectory);
+                // An approved prompt re-enters this hook during its active turn, when the
+                // workflow passes every prompt. Expanding it then could only withhold the
+                // approved send when its evidence quotes an attachment reference.
+                const approvedTurn = (await workflow.current())?.stage === "active";
+                const expanded = approvedTurn
+                    ? null
+                    : await extensionRuntime.expandCopilotPastedTextPrompt(input.prompt, session.sessionId);
+                const result = await workflow.handlePrompt(
                     expanded?.prompt ?? input.prompt,
                     expanded ?? undefined,
                 );

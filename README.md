@@ -803,7 +803,10 @@ physical lines. Ordinary prose and prompts below that threshold continue
 normally. App-generated pasted-text attachments must be ordinary UTF-8 files
 directly inside one of Copilot's own attachment directories —
 `.copilot/attachments` or `.copilot/workspaces/<session>/attachments` — and all
-attachments in a single prompt must share one such directory. The workspace
+attachments in a single prompt must share one such directory. Copilot may place
+the `Attached file: … (…)` reference anywhere on a line, even touching the text
+typed before or after it; that text becomes the task. A reference whose shape
+is not recognized is withheld rather than passed through. The workspace
 directory is named with Copilot's session identifier, which is not the project
 session identifier an extension receives, so the two are deliberately not
 compared. Each pasted source
