@@ -328,24 +328,37 @@ test("selection is repeatable, prompt-free in explanations, bounded, and non-mut
   assert.deepEqual(selectTaskModel(input).eligibleModelIds, ["fast"]);
 });
 
-test("default policy preserves all 18 source entries, ranks, capacities, and categories", () => {
-  assert.equal(defaultCapabilityPolicy.version, "curated-default-1");
+test("default policy preserves all 18 source entries and ranks OpenAI models first in each category", () => {
+  assert.equal(defaultCapabilityPolicy.version, "curated-default-2");
   assert.deepEqual(defaultCapabilityPolicy.entries.map(({ modelId, categories, preferenceRank, contextWindowTokens }) =>
     [modelId, categories.join(","), preferenceRank, contextWindowTokens]), [
-    ["claude-haiku-4.5", "fast", 20, 128000], ["gpt-5.4-mini", "fast,tool-suitable", 15, 128000],
-    ["gpt-5-mini", "fast", 30, 32000], ["mai-code-1.1-flash", "fast,tool-suitable", 40, 32000],
+    ["claude-haiku-4.5", "fast", 20, 128000], ["gpt-5.4-mini", "fast,tool-suitable", 11, 128000],
+    ["gpt-5-mini", "fast", 12, 32000], ["mai-code-1.1-flash", "fast,tool-suitable", 40, 32000],
     ["gemini-3.8-flash", "fast,large-context", 50, 1000000], ["gemini-3.7-flash", "fast", 60, 1000000],
     ["gemini-3.6-flash", "fast", 70, 1000000], ["gemini-3.5-flash", "fast", 80, 1000000],
-    ["gpt-5.6-luna", "fast", 90, 128000], ["gpt-5.3-codex", "tool-suitable", 10, 128000],
+    ["gpt-5.6-luna", "fast", 14, 128000], ["gpt-5.3-codex", "tool-suitable", 10, 128000],
     ["gpt-6-astra", "deeper-reasoning", 10, 256000], ["claude-opus-5", "deeper-reasoning", 20, 200000],
-    ["claude-opus-4.8", "deeper-reasoning", 30, 200000], ["gpt-5.6-sol", "deeper-reasoning", 40, 256000],
+    ["claude-opus-4.8", "deeper-reasoning", 30, 200000], ["gpt-5.6-sol", "deeper-reasoning", 12, 256000],
     ["claude-opus-4.7", "deeper-reasoning", 50, 200000], ["claude-sonnet-5", "deeper-reasoning", 60, 200000],
-    ["gpt-5.5", "deeper-reasoning", 70, 128000], ["grok-4.6", "deeper-reasoning", 80, 128000],
+    ["gpt-5.5", "deeper-reasoning", 14, 128000], ["grok-4.6", "deeper-reasoning", 80, 128000],
   ]);
+  const openAi = /^gpt-/;
+  for (const category of ["fast", "tool-suitable", "deeper-reasoning"] as const) {
+    const ranked = defaultCapabilityPolicy.entries
+      .filter(({ categories }) => (categories as readonly string[]).includes(category))
+      .sort((left, right) => (left.preferenceRank ?? 0) - (right.preferenceRank ?? 0))
+      .map(({ modelId }) => modelId);
+    const firstOther = ranked.findIndex((id) => !openAi.test(id));
+    assert.ok(firstOther === -1 || ranked.slice(firstOther).every((id) => !openAi.test(id)),
+      `${category} ranks a non-OpenAI model ahead of an OpenAI model: ${ranked.join(", ")}`);
+  }
   assert.equal(defaultCapabilityPolicy.entries.every(({ metadataConfidence }) => metadataConfidence === "reliable"), true);
   const common = { policy: defaultCapabilityPolicy, availableModelIds: defaultCapabilityPolicy.entries.map(({ modelId }) => modelId) };
   assert.equal(select(common).recommendedModelId, "gpt-5.4-mini");
   assert.equal(select({ ...common, prompt: "Extract UUIDs." }).recommendedModelId, "gpt-5.3-codex");
   assert.equal(select({ ...common, prompt: complexity }).recommendedModelId, "gpt-6-astra");
+  // From the preferred OpenAI model, the next suggestion is still an OpenAI model.
+  assert.equal(select({ ...common, currentModelId: "gpt-5.4-mini" }).recommendedModelId, "gpt-5-mini");
+  assert.equal(select({ ...common, prompt: complexity, currentModelId: "gpt-6-astra" }).recommendedModelId, "gpt-5.6-sol");
   assert.equal(select({ ...common, prompt: "Read this.", currentModelId: "gpt-5-mini", estimatedTokens: 22400 }).recommendedModelId, "gemini-3.8-flash");
 });

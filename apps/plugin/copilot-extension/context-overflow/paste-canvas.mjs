@@ -539,13 +539,25 @@ function renderModelAdvice(view) {
   const original = displayedState.summary.originalTokens;
   const savedTokens = Math.max(0, original - tokens);
   const rate = view.currentModelCostPerMillionTokens;
+  const suggestedRate = view.recommendedModelCostPerMillionTokens;
+  const dollars = (value) => "$" + Math.abs(value).toFixed(4);
   const cost = byId("model-cost");
   cost.replaceChildren();
-  if (view.result.action === "recommend-model" && view.result.recommendedModelId != null && rate != null) {
+  // Rates are the policy's editorial per-token estimates, not billed prices.
+  if (rate != null && savedTokens > 0) {
     const amount = document.createElement("strong");
     amount.className = "model-cost-value";
-    amount.textContent = "$" + (savedTokens * rate / 1_000_000).toFixed(4);
-    cost.append("AI inference cost reduced by ", amount);
+    amount.textContent = dollars(savedTokens * rate / 1_000_000);
+    cost.append("AI inference cost reduced by ", amount, " per send by context reduction, at the current model's estimated rate.");
+  }
+  if (view.result.action === "recommend-model" && view.result.recommendedModelId != null && rate != null && suggestedRate != null) {
+    const change = tokens * (suggestedRate - rate) / 1_000_000;
+    const line = document.createElement("span");
+    line.className = "model-cost-change";
+    const amount = document.createElement("strong");
+    amount.textContent = dollars(change);
+    line.append(document.createElement("br"), "Switching models " + (change > 0 ? "increases" : "reduces") + " estimated input cost by ", amount, " per send.");
+    if (change !== 0) cost.append(line);
   }
   byId("model-message").textContent = view.message;
   byId("model-accept").disabled = !view.canAccept || view.decision !== "pending";
@@ -863,6 +875,8 @@ function render(state) {
   byId("add-file").disabled = !pending;
   byId("upload-file").disabled = !pending;
   byId("add-terminal").disabled = !pending;
+  byId("insert-terminal").disabled = !pending;
+  byId("cancel-terminal").disabled = !pending;
   byId("cancel-files").disabled = !pending;
   updateFileSelection();
   if (!pending) {
