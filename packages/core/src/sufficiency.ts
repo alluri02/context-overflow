@@ -351,6 +351,17 @@ function isNotAnArtifact(prose: string, token: string): boolean {
   return new RegExp(`${escaped}\\s*\\(`).test(prose);
 }
 
+// Installed dependencies are not files the user can supply or change.
+const DEPENDENCY_PATH = /(?:^|[\\/])(?:node_modules|site-packages|dist-packages|vendor|\.venv|venv|hostedtoolcache|\.gradle|\.m2|\.cargo|go[\\/]pkg[\\/]mod)(?:[\\/]|$)/i;
+// A file named only on a passing test or suite line is not implicated in the failure.
+const PASSING_LINE = /^[ \t]*(?:[✓✔√][ \t]|PASS[ \t]|ok[ \t]+\d+\b|--- PASS:)/;
+
+function lineAt(content: string, offset: number): string {
+  const start = content.lastIndexOf("\n", Math.max(0, offset - 1)) + 1;
+  const end = content.indexOf("\n", offset);
+  return content.slice(start, end === -1 ? content.length : end);
+}
+
 function collectReferences(input: SufficiencyInput): Reference[] {
   const supplied = new Set<string>();
   for (const source of input.sources) {
@@ -358,6 +369,7 @@ function collectReferences(input: SufficiencyInput): Reference[] {
     supplied.add(basenameOf(source.id));
     supplied.add(normalizeReference(source.name));
   }
+  const contentById = new Map(input.sources.map((source) => [source.id, source.content]));
   const prose = input.sources.map((source) => source.content).join("\n");
   const references = new Map<string, Reference>();
   for (const span of input.evidence) {
@@ -369,7 +381,11 @@ function collectReferences(input: SufficiencyInput): Reference[] {
     if (basename.length === 0 || !NAMED_FILE.test(basename)) {
       continue;
     }
-    if (isNotAnArtifact(prose, span.content)) {
+    if (isNotAnArtifact(prose, span.content) || DEPENDENCY_PATH.test(span.content)) {
+      continue;
+    }
+    const content = contentById.get(span.artifactId);
+    if (content !== undefined && PASSING_LINE.test(lineAt(content, span.range.utf16.start))) {
       continue;
     }
     const existing = references.get(normalized);

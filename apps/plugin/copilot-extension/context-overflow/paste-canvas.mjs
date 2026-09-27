@@ -695,7 +695,7 @@ function renderAttachments() {
       attachmentsDirty = true;
       renderAttachments();
       if (modelReviewEnabled) invalidateModelAdvice();
-      byId("notice").textContent = "Attachment removed. Rescore to update the evidence score.";
+      void rescoreNow(file.path + " removed. The evidence score was updated.");
     });
     item.append(name, kind, remove);
     list.append(item);
@@ -988,7 +988,8 @@ byId("insert-files").addEventListener("click", async () => {
   try {
     const added = addChips(await request("/api/files", { method: "POST", body: JSON.stringify({ paths }) }));
     hideFilePicker();
-    byId("notice").textContent = added + " file" + (added === 1 ? "" : "s") + " attached. Rescore to update the evidence score.";
+    if (added > 0) await rescoreNow(added + " file" + (added === 1 ? "" : "s") + " attached. The evidence score was updated.");
+    else byId("notice").textContent = "Those files are already attached.";
   } catch (error) {
     byId("notice").textContent = error instanceof Error ? error.message : "The selected files could not be attached.";
     updateFileSelection();
@@ -1012,7 +1013,7 @@ byId("file-input").addEventListener("change", async (event) => {
   }
   if (added > 0) {
     hideFilePicker();
-    byId("notice").textContent = added + " file" + (added === 1 ? "" : "s") + " attached. Rescore to update the evidence score.";
+    await rescoreNow(added + " file" + (added === 1 ? "" : "s") + " attached. The evidence score was updated.");
   }
 });
 byId("add-terminal").addEventListener("click", () => {
@@ -1035,7 +1036,7 @@ byId("insert-terminal").addEventListener("click", () => {
   insertEvidence("Terminal output", content);
   byId("terminal-input").value = "";
 });
-byId("rescore").addEventListener("click", async () => {
+async function rescoreNow(done) {
   if (modelBusy) return;
   modelSequence++;
   const prompt = stripHostContext(byId("suggested-prompt").value);
@@ -1049,8 +1050,11 @@ byId("rescore").addEventListener("click", async () => {
     await show(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt, attachments: attachmentPaths() }) }));
     attachmentsDirty = false;
     renderAttachments();
-    byId("notice").textContent = "Prompt rescored. Review the updated receipt before continuing.";
+    byId("notice").textContent = done;
   } catch (error) { byId("notice").textContent = error.message; await refresh(); }
+}
+byId("rescore").addEventListener("click", () => {
+  void rescoreNow("Prompt rescored. Review the updated receipt before continuing.");
 });
 if (modelReviewEnabled) {
   byId("model-accept").addEventListener("click", () => { void decideModel("accept"); });

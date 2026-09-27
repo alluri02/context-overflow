@@ -36,15 +36,17 @@ supply it.
    output**, then **Use edited prompt and rescore**. Coverage rises to
    **33.5%**: the failure is now located at
    `src/components/ProductList.jsx:14:17`.
-3. **Attach the file the stack names.** Choose **@ Add evidence -> Attach
-   files -> Upload from this computer…** and pick
-   `evidence/src/components/ProductList.jsx`. Rescore. Coverage rises to
-   **58.5%**:
+3. **Attach the files the stack names.** Choose **@ Add evidence -> Attach
+   files -> Upload from this computer…** and pick both
+   `evidence/src/components/ProductList.jsx` and `evidence/src/App.jsx`. The
+   panel rescores automatically. Coverage rises to **58.5%**:
    - The failure point now resolves to a supplied file, and the code at the
      failing frame counts as causal evidence for the fix.
    - CQ-01 finds that the pasted copy matches the attached file, so the copy
      becomes a one-line reference, and tokens drop from about 600 to about 390.
-   - `src/components/ProductList.jsx` leaves the named-file list.
+   - The named-file list is now empty. Library frames such as
+     `node_modules/.vite/deps/...` are never listed, because they are not
+     files you can supply.
 4. **Model suggestion.** The **Model suggestion** card keeps the current model
    for this bug fix. Optional: change the first line of the prompt to
    `Write unit tests for the following component. Return only the test file.`

@@ -40,11 +40,11 @@ held until you decide.
 4. **Attach the named test file.** In the panel choose **@ Add evidence ->
    Attach files**, type `discount`, tick `tests/pricing/discount.test.ts` and
    click **Attach selected files**. It appears under **Attached files** as
-   *attached*.
-5. **Rescore.** Click **Use edited prompt and rescore**. The named-file
-   suggestion disappears and Evidence Coverage rises to **100% · sufficient**:
-   every project file the failing stack names is now supplied, so the
-   expected/actual values can be traced to the code that produced them.
+   *attached*, and the panel rescores automatically.
+5. **See the score rise.** The named-file suggestion disappears and Evidence
+   Coverage rises to **100% · sufficient**: every project file the failing
+   stack names is now supplied, so the expected/actual values can be traced to
+   the code that produced them.
 6. **Send.** Click **Go ahead with edited prompt**. The model receives the
    ~510-token reduced prompt plus `tests/pricing/discount.test.ts` as an
    attachment, and `discount.ts` through your "+" attachment. With sufficient

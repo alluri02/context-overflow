@@ -31,14 +31,19 @@ copy, and adding terminal output, all before a single send.
      deeper-reasoning model, it may suggest a peer or keep yours.
 2. **Ask anyway.** Type `What's the root cause?` in the chat. It is held; the
    model does not guess from the clipped log.
-3. **Attach the full log.** Choose **@ Add evidence -> Attach files**, type
+3. **Add terminal output.** Choose **@ Add evidence -> Add terminal output**,
+   paste `captures/redis-slowlog.txt` and click **Insert terminal output**.
+4. **Attach the full log.** Choose **@ Add evidence -> Attach files**, type
    `ci-run`, tick `logs/ci-run-4812-full.log` and attach it. The chip reads
    *reduced copy*: the model will get a reduced version, not all 418 lines.
-4. **Add terminal output.** Choose **@ Add evidence -> Add terminal output**,
-   paste `captures/redis-slowlog.txt` and click **Insert terminal output**.
-5. **Rescore.** Click **Use edited prompt and rescore**. Evidence Coverage rises
-   to **80% · partial**: the attached log supplies the hidden
+   The panel rescores automatically, and Evidence Coverage rises to
+   **80% · partial**: the attached log supplies the hidden
    `Caused by: TimeoutError: lease store request timed out after 5000ms`.
+5. **Clear the named files (optional).** The named-file list shows only the
+   files the failing stack implicates, not the suites that passed. Attach
+   `services/worker/src/queue/lease.ts`, `services/worker/src/queue/scheduler.ts`,
+   `services/worker/src/store/lease-store.ts` (named by the full log's cause)
+   and `services/worker/integration/lease-renewal.test.ts`; the list clears.
 6. **Send.** Click **Go ahead with edited prompt**. The model receives the
    reduced prompt and `logs/ci-run-4812-full.log (reduced)`, a 64-line copy of
    the 418-line log with the failure, cause and Redis slowlog intact.
@@ -49,7 +54,3 @@ copy, and adding terminal output, all before a single send.
   because it is short.
 - Attaching a long log sends a reduced copy, so the model gets the evidence
   without the 400 lines of noise.
-- Optional: also attach `services/worker/src/queue/lease.ts`,
-  `services/worker/src/queue/scheduler.ts` and
-  `services/worker/src/store/lease-store.ts`. They leave the named-file list,
-  and coverage stays at 80%: attached code is read as source, not as failures.
