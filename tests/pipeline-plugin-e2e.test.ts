@@ -61,7 +61,8 @@ interface DriverResponse {
   ok: boolean;
   result?: unknown;
   opened?: { canvasId: string; instanceId: string; result: { url?: string } };
-  sends?: Array<{ prompt: string }>;
+  sends?: Array<{ prompt: string; attachments?: Array<{ type: string; path: string; displayName?: string }> }>;
+  aborts?: number;
   error?: string;
 }
 
@@ -133,18 +134,23 @@ export function createCanvas(options) {
 
 export async function joinSession(config = {}) {
   const listeners = new Map();
-  const state = { sends: [], opened: [], closed: [], logs: [], canvases: config.canvases || [] };
+  const state = { sends: [], opened: [], closed: [], logs: [], aborts: 0, canvases: config.canvases || [] };
   const session = {
     sessionId: process.env.CONTEXT_OVERFLOW_TEST_SESSION_ID,
     workspacePath: process.env.CONTEXT_OVERFLOW_HOST_WORKSPACE,
     async send(input) {
-      state.sends.push({ prompt: input.prompt });
+      state.sends.push(input.attachments === undefined
+        ? { prompt: input.prompt }
+        : { prompt: input.prompt, attachments: input.attachments });
+    },
+    async abort() {
+      state.aborts += 1;
     },
     async log(message, options) {
       state.logs.push({ message, options });
     },
     on(name, handler) {
-      listeners.set(name, handler);
+      listeners.set(name, [...(listeners.get(name) || []), handler]);
     },
     rpc: {
       canvas: {
@@ -162,6 +168,9 @@ export async function joinSession(config = {}) {
     },
   };
   globalThis.__contextOverflowFakeHost = { config, state, session, listeners };
+  // Hooks are registered before the join resolves, as with the real SDK.
+  const delay = Number(process.env.CONTEXT_OVERFLOW_TEST_JOIN_DELAY_MS || 0);
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
   return session;
 }
 `;
@@ -207,6 +216,20 @@ for await (const line of input) {
     } else if (command.kind === "submit") {
       const result = await host().config.hooks.onUserPromptSubmitted({
         prompt: command.prompt,
+        workingDirectory: process.env.CONTEXT_OVERFLOW_PROJECT_WORKSPACE || process.cwd(),
+      });
+      respond({ ok: true, result });
+    } else if (command.kind === "event") {
+      const current = host();
+      for (const handler of current.listeners.get(command.type) || []) {
+        handler({ type: command.type, data: command.data || {} });
+      }
+      await sleep(50);
+      respond({ ok: true, aborts: current.state.aborts });
+    } else if (command.kind === "tool") {
+      const result = await host().config.hooks.onPreToolUse({
+        toolName: command.toolName,
+        toolArgs: command.toolArgs,
         workingDirectory: process.env.CONTEXT_OVERFLOW_PROJECT_WORKSPACE || process.cwd(),
       });
       respond({ ok: true, result });
@@ -512,6 +535,8 @@ test("packaged extension prepares an inline pasted-text reference and withholds 
     assert.match(displayed.summary.suggestedPrompt, /not ok 121 - total adds positive prices/);
     assert.doesNotMatch(displayed.summary.suggestedPrompt, /pasted-text-|^ok 1 - total fixture setup 1\r?$/m);
 
+    // The approved text quotes an attachment reference in a shape the expander rejects.
+    const quoted = `${displayed.summary.suggestedPrompt}\nAttached file: ${lines} lines [${attachmentPath}]`;
     const continued = await fetch(`${location.origin}/api/continue`, {
       method: "POST",
       headers: {
@@ -519,20 +544,150 @@ test("packaged extension prepares an inline pasted-text reference and withholds 
         "x-context-overflow-token": token,
         origin: location.origin,
       },
-      body: JSON.stringify({ binding: displayed.binding, projectionDigest: displayed.pipeline?.projectionDigest }),
+      body: JSON.stringify({ binding: displayed.binding, projectionDigest: displayed.pipeline?.projectionDigest, prompt: quoted }),
+    });
+    assert.equal(continued.status, 200);
+    const sends = (await driver.command({ kind: "capture" })).sends ?? [];
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0]?.prompt, quoted);
+
+    // The host re-enters this hook with the approved send. Exactly that text is released,
+    // even though it quotes a reference that would otherwise be withheld.
+    const reentered = await driver.command({ kind: "submit", prompt: quoted });
+    assert.equal(reentered.ok, true, reentered.error);
+    assert.equal(reentered.result, undefined);
+    // Any other prompt during the approved turn is checked again instead of passing through.
+    const altered = await driver.command({ kind: "submit", prompt: `${quoted}\nAlso rerun it.` });
+    assert.equal(altered.ok, true, altered.error);
+    assert.match((altered.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt ?? "", /^\[CONTEXT OVERFLOW - AUTOMATIC PASTE WITHHELD\]/);
+  } finally {
+    await driver.close();
+  }
+});
+
+async function attachmentScenario(context: TestContext, label: string, extraEnvironment: Record<string, string> = {}) {
+  const manifest = await loadManifest();
+  const scenario = manifest.scenarios.find(({ id }) => id === "unit-test-noise");
+  assert.ok(scenario);
+  const tap = scenario.sources.find(({ role }) => role === "test-output");
+  assert.ok(tap);
+  const content = await readSource(tap);
+  const { directory, bundle } = await copyBundle(context, label);
+  const projectWorkspace = join(directory, "project workspace");
+  await mkdir(projectWorkspace, { recursive: true });
+  const copilotHome = join(directory, "copilot home");
+  const attachmentDirectory = join(copilotHome, "workspaces", "host-session", "attachments");
+  await mkdir(attachmentDirectory, { recursive: true });
+  const attachment = async (uuid: string, text = content) => {
+    const path = join(attachmentDirectory, `pasted-text-${uuid}.txt`);
+    await writeFile(path, text, "utf8");
+    return path;
+  };
+  const lines = content.split(/\r\n|\n|\r/).length;
+  const driver = await startPackagedExtension(context, bundle, directory, {
+    CONTEXT_OVERFLOW_PROJECT_WORKSPACE: projectWorkspace,
+    COPILOT_HOME: copilotHome,
+    ...extraEnvironment,
+  });
+  return { driver, attachment, lines, content, task: scenario.task.text.trim() };
+}
+
+function toolDecision(response: DriverResponse): { permissionDecision?: string; permissionDecisionReason?: string } | undefined {
+  assert.equal(response.ok, true, response.error);
+  return response.result as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
+}
+
+test("packaged extension stops the intercepted turn and blocks tools until the panel decides", async (context) => {
+  const { driver, attachment, lines, task } = await attachmentScenario(context, "packaged turn stop");
+  try {
+    const firstPaste = await attachment("6a1f0c2e-7b3d-4e5f-9a8b-1c2d3e4f5a6b");
+    const opened = await driver.command({ kind: "prompt", prompt: `${task} Attached file: ${lines} lines (${firstPaste})` });
+    assert.equal(opened.ok, true, opened.error);
+    assert.equal((opened.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt, "");
+    assert.ok(opened.opened?.result.url);
+
+    // The host still starts a turn for the emptied prompt; exactly that turn is aborted.
+    await driver.command({ kind: "event", type: "user.message", data: { interactionId: "intercepted-1" } });
+    assert.equal((await driver.command({ kind: "event", type: "assistant.turn_start", data: { interactionId: "intercepted-1" } })).aborts, 1);
+    assert.equal((await driver.command({ kind: "event", type: "assistant.turn_start", data: { interactionId: "unrelated" } })).aborts, 1);
+
+    // While the panel waits, no tool runs, and the withheld paste cannot be read.
+    const read = toolDecision(await driver.command({ kind: "tool", toolName: "view", toolArgs: { path: firstPaste } }));
+    assert.equal(read?.permissionDecision, "deny");
+    assert.match(read?.permissionDecisionReason ?? "", /withheld this paste/);
+    const search = toolDecision(await driver.command({ kind: "tool", toolName: "glob", toolArgs: { pattern: "**/*" } }));
+    assert.equal(search?.permissionDecision, "deny");
+    assert.match(search?.permissionDecisionReason ?? "", /waiting for the user's decision/);
+
+    // A typed prompt while the panel waits is intercepted and its turn stopped as well.
+    const typed = await driver.command({ kind: "submit", prompt: "What should I do next?" });
+    assert.equal((typed.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt, "");
+    await driver.command({ kind: "event", type: "user.message", data: { interactionId: "typed-1" } });
+    assert.equal((await driver.command({ kind: "event", type: "assistant.turn_start", data: { interactionId: "typed-1" } })).aborts, 2);
+    assert.deepEqual((await driver.command({ kind: "capture" })).sends, []);
+
+    const location = new URL(opened.opened.result.url);
+    const token = location.hash.slice(1);
+    const readState = async () => await (await fetch(`${location.origin}/api/state`, {
+      headers: { "x-context-overflow-token": token },
+    })).json() as AutomaticState;
+    const state = await readState();
+    const continued = await fetch(`${location.origin}/api/continue`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-context-overflow-token": token, origin: location.origin },
+      body: JSON.stringify({ binding: state.binding, projectionDigest: state.pipeline?.projectionDigest }),
     });
     assert.equal(continued.status, 200);
     const sends = (await driver.command({ kind: "capture" })).sends ?? [];
     assert.equal(sends.length, 1);
 
-    // The host re-enters this hook with the approved prompt during its active turn; a quoted
-    // reference in an unrecognized shape must not withhold that send.
-    const reentered = await driver.command({
-      kind: "submit",
-      prompt: `${sends[0]?.prompt ?? ""}\nAttached file: ${lines} lines [${attachmentPath}]`,
-    });
-    assert.equal(reentered.ok, true, reentered.error);
-    assert.equal(reentered.result, undefined);
+    // An idle event from before the approved prompt arrives does not end the dispatch.
+    await driver.command({ kind: "event", type: "session.idle" });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal((await readState()).stage, "active");
+
+    // The approved send runs normally: it passes the hook and its turn is not aborted.
+    assert.equal((await driver.command({ kind: "submit", prompt: sends[0]?.prompt ?? "" })).result, undefined);
+    await driver.command({ kind: "event", type: "user.message", data: { interactionId: "approved-1" } });
+    assert.equal((await driver.command({ kind: "event", type: "assistant.turn_start", data: { interactionId: "approved-1" } })).aborts, 2);
+    assert.equal(toolDecision(await driver.command({ kind: "tool", toolName: "glob", toolArgs: { pattern: "**/*" } })), undefined);
+    // The original paste stays out of model context after approval.
+    assert.equal(toolDecision(await driver.command({ kind: "tool", toolName: "view", toolArgs: { path: firstPaste } }))?.permissionDecision, "deny");
+
+    // The idle after the approved turn completes the dispatch.
+    await driver.command({ kind: "event", type: "session.idle" });
+    const deadline = Date.now() + 5_000;
+    while ((await readState()).stage !== "completed" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal((await readState()).stage, "completed");
+
+    // A new paste during the approved turn opens a new review instead of passing through.
+    const secondPaste = await attachment("7b2e1d3f-8c4a-4f6b-8b9c-2d3e4f5a6b7c");
+    const reviewedAgain = await driver.command({ kind: "prompt", prompt: `${task} Attached file: ${lines} lines (${secondPaste})` });
+    assert.equal(reviewedAgain.ok, true, reviewedAgain.error);
+    assert.equal((reviewedAgain.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt, "");
+    assert.notEqual(reviewedAgain.opened?.instanceId, opened.opened.instanceId);
+    assert.equal((await driver.command({ kind: "capture" })).sends?.length, 1);
+  } finally {
+    await driver.close();
+  }
+});
+
+test("packaged extension withholds a paste that arrives before the session has joined", async (context) => {
+  const { driver, attachment, lines, task } = await attachmentScenario(context, "packaged early paste", {
+    CONTEXT_OVERFLOW_TEST_JOIN_DELAY_MS: "3000",
+  });
+  try {
+    const paste = await attachment("8c3f2e4a-9d5b-4a7c-9cad-3e4f5a6b7c8d");
+    const early = await driver.command({ kind: "submit", prompt: `${task} Attached file: ${lines} lines (${paste})` });
+    assert.equal(early.ok, true, early.error);
+    const withheld = (early.result as { modifiedPrompt?: string } | undefined)?.modifiedPrompt ?? "";
+    assert.match(withheld, /^\[CONTEXT OVERFLOW - AUTOMATIC PASTE WITHHELD\]/);
+    assert.match(withheld, /still starting/);
+    assert.equal(toolDecision(await driver.command({ kind: "tool", toolName: "view", toolArgs: { path: paste } }))?.permissionDecision, "deny");
+    // An ordinary prompt is not held back while the extension starts.
+    assert.equal((await driver.command({ kind: "submit", prompt: "Hello there" })).result, undefined);
   } finally {
     await driver.close();
   }

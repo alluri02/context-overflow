@@ -372,6 +372,16 @@ textarea {
 .mention-menu button { font-size: 12px; }
 .terminal-capture { margin-top: 10px; padding: 12px; border: 1px solid var(--border-color-default, #30363d); border-radius: 7px; background: var(--background-color-muted, #161b22); }
 .terminal-capture textarea { min-height: 110px; }
+.file-picker { margin-top: 10px; padding: 12px; border: 1px solid var(--border-color-default, #30363d); border-radius: 7px; background: var(--background-color-muted, #161b22); }
+.file-picker input[type="search"] { width: 100%; margin-top: 6px; padding: 7px 9px; border: 1px solid var(--border-color-default, #30363d); border-radius: 7px; background: var(--background-color-default, #0d1117); color: var(--text-color-default, #f0f6fc); font: inherit; }
+.file-results { max-height: 220px; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; font-family: var(--font-mono, Consolas, monospace); font-size: 12px; }
+.file-results li { padding: 3px 0; }
+.file-results label { display: flex; gap: 8px; align-items: center; cursor: pointer; overflow-wrap: anywhere; }
+.file-kind { color: var(--text-color-muted, #8b949e); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); }
+.attachments { margin-top: 10px; }
+.attachment-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.attachment-list li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border: 1px solid var(--border-color-default, #30363d); border-radius: 999px; font-family: var(--font-mono, Consolas, monospace); font-size: 12px; }
+.attachment-list button { padding: 0 7px; font-size: 12px; }
 .hidden { display: none; }
 .notice { margin-top: 12px; min-height: 20px; }
 .prompt-help { margin-top: -2px; }
@@ -412,17 +422,32 @@ textarea {
     <h2>Suggested next steps</h2>
     <ol id="suggestions" class="suggestions"></ol>
     <h2>Suggested reduced prompt</h2>
-    <p class="muted prompt-help">Edit the prompt, then rescore or continue. Type <code>@</code> to add a file or terminal capture.</p>
+    <p class="muted prompt-help">Edit the prompt, then rescore or continue. Type <code>@</code> to add workspace files, uploaded file contents or a terminal capture.</p>
     <textarea id="suggested-prompt" class="prompt-preview" aria-label="Suggested reduced prompt" spellcheck="false" maxlength="8388608"></textarea>
     <div class="prompt-tools">
       <button id="mention-toggle" type="button">@ Add evidence</button>
-      <span class="muted">Choose a local file or paste terminal output.</span>
+      <span class="muted">Attach workspace source files, or insert logs and terminal output so they can be reduced.</span>
     </div>
     <div id="mention-menu" class="mention-menu hidden" role="menu" aria-label="Add evidence">
-      <button id="add-file" type="button" role="menuitem">Add file</button>
+      <button id="add-file" type="button" role="menuitem">Add workspace files</button>
+      <button id="upload-file" type="button" role="menuitem">Upload file contents</button>
       <button id="add-terminal" type="button" role="menuitem">Add terminal output</button>
     </div>
-    <input id="file-input" class="hidden" type="file" accept=".txt,.log,.out,.json,.xml,.yaml,.yml,.md,.csv,.ts,.tsx,.js,.jsx,.py,.java,.cs,.go,.rs,.cpp,.h">
+    <input id="file-input" class="hidden" type="file" multiple accept=".txt,.log,.out,.json,.xml,.yaml,.yml,.md,.csv,.ts,.tsx,.js,.jsx,.py,.java,.cs,.go,.rs,.cpp,.h">
+    <div id="file-picker" class="file-picker hidden">
+      <label for="file-search"><strong>Workspace files</strong></label>
+      <input id="file-search" type="search" placeholder="Filter by path, for example: src orders" autocomplete="off" spellcheck="false">
+      <ul id="file-results" class="file-results" aria-label="Workspace files"></ul>
+      <p id="file-picker-note" class="muted">Source files are attached to the sent prompt. Logs and other text are inserted inline so they can be reduced.</p>
+      <div class="actions">
+        <button id="insert-files" class="primary" type="button" disabled>Add selected files</button>
+        <button id="cancel-files" type="button">Cancel</button>
+      </div>
+    </div>
+    <div id="attachments" class="attachments hidden">
+      <strong>Attached files</strong>
+      <ul id="attachment-list" class="attachment-list" aria-label="Attached files"></ul>
+    </div>
     <div id="terminal-capture" class="terminal-capture hidden">
       <label for="terminal-input"><strong>Terminal output</strong></label>
       <textarea id="terminal-input" aria-label="Terminal output" spellcheck="false" maxlength="8388608"></textarea>
@@ -476,6 +501,10 @@ let modelView = null;
 let modelSequence = 0;
 let modelPrompt = null;
 let modelBusy = false;
+let attachedFiles = [];
+let attachmentsSeeded = false;
+const pickedPaths = new Set();
+let fileQuerySequence = 0;
 function invalidateModelAdvice() {
   modelSequence++;
   modelView = null;
@@ -555,9 +584,11 @@ async function decideModel(choice) {
     byId("model-message").textContent = error instanceof Error ? error.message : "Model decision could not be confirmed. Check the host selector.";
   } finally {
     modelBusy = false; byId("suggested-prompt").disabled = false;
-    for (const id of ["go-ahead", "go-original", "rescore", "mention-toggle", "add-file", "add-terminal", "insert-terminal", "cancel-terminal"]) {
+    for (const id of ["go-ahead", "go-original", "rescore", "mention-toggle", "add-file", "upload-file", "add-terminal", "insert-terminal", "cancel-terminal", "cancel-files"]) {
       byId(id).disabled = displayedState?.stage !== "awaiting-decision";
     }
+    updateFileSelection();
+    renderAttachments();
   }
 }
 function setHidden(element, hidden) {
@@ -606,6 +637,93 @@ function insertEvidence(label, content) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
   hideMentionMenu();
   setHidden(byId("terminal-capture"), true);
+}
+function keepMentionRange() {
+  const range = captureMentionRange() ? mentionRange : null;
+  hideMentionMenu();
+  mentionRange = range;
+}
+function attachmentPaths() {
+  return attachedFiles.map((file) => file.path);
+}
+function renderAttachments() {
+  const list = byId("attachment-list");
+  list.replaceChildren();
+  const pending = displayedState?.stage === "awaiting-decision";
+  for (const file of attachedFiles) {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = file.path + (Number.isSafeInteger(file.lines) ? " · " + file.lines + " lines" : "");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", "Remove " + file.path);
+    remove.disabled = !pending;
+    remove.addEventListener("click", () => {
+      attachedFiles = attachedFiles.filter((entry) => entry.path !== file.path);
+      renderAttachments();
+      if (modelReviewEnabled) invalidateModelAdvice();
+      byId("notice").textContent = "Attachment removed. Rescore to update the evidence score.";
+    });
+    item.append(name, remove);
+    list.append(item);
+  }
+  setHidden(byId("attachments"), attachedFiles.length === 0);
+}
+function updateFileSelection() {
+  const count = pickedPaths.size;
+  byId("insert-files").textContent = count > 0 ? "Add " + count + " selected file" + (count === 1 ? "" : "s") : "Add selected files";
+  byId("insert-files").disabled = count === 0 || displayedState?.stage !== "awaiting-decision";
+}
+function hideFilePicker() {
+  pickedPaths.clear();
+  updateFileSelection();
+  setHidden(byId("file-picker"), true);
+}
+async function searchWorkspaceFiles() {
+  const sequence = ++fileQuerySequence;
+  const results = byId("file-results");
+  const note = "Source files are attached to the sent prompt. Logs and other text are inserted inline so they can be reduced.";
+  try {
+    const listing = await request("/api/files?q=" + encodeURIComponent(byId("file-search").value));
+    if (sequence !== fileQuerySequence) return;
+    results.replaceChildren();
+    const files = Array.isArray(listing.files) ? listing.files : [];
+    for (const entry of files) {
+      if (!entry || typeof entry.path !== "string") continue;
+      const item = document.createElement("li");
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = entry.path;
+      box.checked = pickedPaths.has(entry.path);
+      box.addEventListener("change", () => {
+        if (box.checked) pickedPaths.add(entry.path);
+        else pickedPaths.delete(entry.path);
+        updateFileSelection();
+      });
+      const name = document.createElement("span");
+      name.textContent = entry.path;
+      const kind = document.createElement("span");
+      kind.className = "file-kind";
+      kind.textContent = entry.attachable ? "attach" : "inline";
+      label.append(box, name, kind);
+      item.append(label);
+      results.append(item);
+    }
+    if (files.length === 0) {
+      const item = document.createElement("li");
+      item.className = "muted";
+      item.textContent = "No matching files.";
+      results.append(item);
+    }
+    byId("file-picker-note").textContent = (listing.truncated ? "Showing the first matches; refine the filter. " : "") + note;
+  } catch (error) {
+    if (sequence !== fileQuerySequence) return;
+    results.replaceChildren();
+    byId("file-picker-note").textContent = error instanceof Error ? error.message : "Workspace files are unavailable.";
+  }
+  updateFileSelection();
 }
 function selectedFinding(signal) {
   if (signal?.id !== "CQ-06") return signal?.finding || "";
@@ -706,13 +824,26 @@ function render(state) {
     suggestions.append(li);
   }
   const pending = state.stage === "awaiting-decision";
+  if (!attachmentsSeeded && pending) {
+    attachmentsSeeded = true;
+    attachedFiles = (Array.isArray(state.canvasAttachments) ? state.canvasAttachments : [])
+      .filter((file) => canvasText(file?.path))
+      .map((file) => ({ path: file.path, lines: file.lines }));
+  }
+  renderAttachments();
   byId("go-original").disabled = !pending;
   byId("rescore").disabled = !pending;
   byId("go-ahead").disabled = !pending;
   byId("mention-toggle").disabled = !pending;
   byId("add-file").disabled = !pending;
+  byId("upload-file").disabled = !pending;
   byId("add-terminal").disabled = !pending;
-  if (!pending) hideMentionMenu();
+  byId("cancel-files").disabled = !pending;
+  updateFileSelection();
+  if (!pending) {
+    hideMentionMenu();
+    hideFilePicker();
+  }
   byId("go-ahead").classList.toggle("primary", pending);
   byId("go-original").classList.toggle("original-option", true);
   if (state.stage === "active") byId("notice").textContent = "Reduced context was sent to the current conversation.";
@@ -747,7 +878,9 @@ async function refresh() {
     byId("go-ahead").disabled = true;
     byId("mention-toggle").disabled = true;
     byId("add-file").disabled = true;
+    byId("upload-file").disabled = true;
     byId("add-terminal").disabled = true;
+    byId("insert-files").disabled = true;
   }
 }
 async function continueReview(path, prompt, message) {
@@ -767,6 +900,7 @@ async function continueReview(path, prompt, message) {
         binding: displayedState.binding,
         projectionDigest: displayedState.pipeline.projectionDigest,
         ...(prompt === undefined ? {} : { prompt }),
+        ...(attachedFiles.length === 0 ? {} : { attachments: attachmentPaths() }),
       }),
     }));
   }
@@ -791,23 +925,62 @@ byId("mention-toggle").addEventListener("click", () => {
   else hideMentionMenu();
 });
 byId("add-file").addEventListener("click", () => {
-  captureMentionRange();
-  hideMentionMenu();
+  keepMentionRange();
+  setHidden(byId("terminal-capture"), true);
+  setHidden(byId("file-picker"), false);
+  byId("file-search").focus();
+  void searchWorkspaceFiles();
+});
+byId("file-search").addEventListener("input", () => {
+  void searchWorkspaceFiles();
+});
+byId("cancel-files").addEventListener("click", () => {
+  hideFilePicker();
+});
+byId("insert-files").addEventListener("click", async () => {
+  const paths = [...pickedPaths];
+  if (paths.length === 0 || displayedState?.stage !== "awaiting-decision") return;
+  byId("insert-files").disabled = true;
+  byId("notice").textContent = "Reading the selected workspace files…";
+  try {
+    const selection = await request("/api/files", { method: "POST", body: JSON.stringify({ paths }) });
+    const inline = Array.isArray(selection.inline) ? selection.inline : [];
+    const attached = Array.isArray(selection.attached) ? selection.attached : [];
+    for (const file of inline) insertEvidence("File: " + file.path, file.content);
+    for (const file of attached) {
+      if (!attachedFiles.some((entry) => entry.path === file.path)) attachedFiles.push({ path: file.path, lines: file.lines });
+    }
+    hideFilePicker();
+    renderAttachments();
+    if (modelReviewEnabled) invalidateModelAdvice();
+    const added = [];
+    if (attached.length > 0) added.push(attached.length + " attached");
+    if (inline.length > 0) added.push(inline.length + " inserted inline");
+    byId("notice").textContent = "Files added (" + added.join(", ") + "). Rescore to update the evidence score.";
+  } catch (error) {
+    byId("notice").textContent = error instanceof Error ? error.message : "The selected files could not be added.";
+    updateFileSelection();
+  }
+});
+byId("upload-file").addEventListener("click", () => {
+  keepMentionRange();
   byId("file-input").click();
 });
 byId("file-input").addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
+  const files = [...(event.target.files || [])];
   event.target.value = "";
-  if (!file) return;
-  try {
-    insertEvidence("File: " + file.name, await file.text());
-  } catch (error) {
-    byId("notice").textContent = error instanceof Error ? error.message : "The selected file could not be read.";
+  for (const file of files) {
+    try {
+      insertEvidence("File: " + file.name, await file.text());
+    } catch (error) {
+      byId("notice").textContent = error instanceof Error ? error.message : "The selected file could not be read.";
+    }
   }
 });
 byId("add-terminal").addEventListener("click", () => {
   captureMentionRange();
   hideMentionMenu();
+  hideFilePicker();
   setHidden(byId("terminal-capture"), false);
   byId("terminal-input").focus();
 });
@@ -835,7 +1008,7 @@ byId("rescore").addEventListener("click", async () => {
   byId("notice").textContent = "Rescoring the edited prompt…";
   for (const button of document.querySelectorAll("button")) button.disabled = true;
   try {
-    await show(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt }) }));
+    await show(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt, attachments: attachmentPaths() }) }));
     byId("notice").textContent = "Prompt rescored. Review the updated receipt before continuing.";
   } catch (error) { byId("notice").textContent = error.message; await refresh(); }
 });
@@ -879,6 +1052,13 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue, modelRev
                 sendJson(response, 200, state ?? { stage: "missing", summary: null }, nonce);
                 return;
             }
+            if (request.method === "GET" && url.pathname === "/api/files") {
+                if (typeof workflow.listWorkspaceFiles !== "function") {
+                    throw new Error("Workspace file selection is unavailable in this host.");
+                }
+                sendJson(response, 200, await workflow.listWorkspaceFiles(url.searchParams.get("q") ?? ""), nonce);
+                return;
+            }
               if (request.method === "POST" && mutation) {
                 sendJson(response, 409, { error: "A review operation is in progress. Wait before trying another decision." }, nonce);
                 return;
@@ -909,12 +1089,24 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue, modelRev
                 sendJson(response, 200, await workflow.addEvidence(body.content), nonce);
                 return;
             }
+            if (request.method === "POST" && url.pathname === "/api/files") {
+                const body = await readJson(request);
+                if (typeof workflow.selectWorkspaceFiles !== "function") {
+                    throw new Error("Workspace file selection is unavailable in this host.");
+                }
+                if (!Array.isArray(body.paths) || body.paths.length === 0) {
+                    throw new Error("Choose at least one workspace file.");
+                }
+                sendJson(response, 200, await workflow.selectWorkspaceFiles(body.paths), nonce);
+                return;
+            }
             if (request.method === "POST" && url.pathname === "/api/rescore") {
                 const body = await readJson(request);
                 if (typeof body.prompt !== "string" || body.prompt.trim().length === 0) {
                     throw new Error("Edit the reduced prompt before rescoring.");
                 }
-                sendJson(response, 200, await workflow.rescoreEditedPrompt(body.prompt), nonce);
+                const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+                sendJson(response, 200, await workflow.rescoreEditedPrompt(body.prompt, attachments), nonce);
                 return;
             }
             if (request.method === "POST" && url.pathname === "/api/continue") {

@@ -235,6 +235,10 @@ workspace file), CQ-01 records the exact match and the reduced prompt names the
 file and its line range, for example `[total.ts lines 1-3: identical to the
 attached file …; pasted copy omitted.]`, instead of repeating it. Rescoring keeps
 those references, and a copy added through "@ Add evidence" becomes one too.
+Files picked with **Add workspace files** in the panel are read from the session
+workspace: source and config files are sent as attachments of the approved
+prompt and scored without being pasted, while logs and other text are inserted
+inline.
 Logs, test output and other diagnostic files stay inline so they can be reduced,
 and files that were not attached, or whose pasted copy differs, are left as
 pasted. Canvas ID `context-overflow-paste-review` opens
@@ -309,11 +313,19 @@ is not a human decision.
 
 The packaged Copilot extension also installs a pre-tool evidence gate. It becomes
 active after an automatic paste, the slash command, a Context Overflow MCP call,
-or the configured-file review canvas is opened. File writes, repository
+or the configured-file review canvas is opened. While an automatic paste awaits a
+decision, every tool call is denied, the turn the host starts for the intercepted
+prompt is aborted, and prompts typed in chat are held rather than forwarded. A
+`pasted-text-<uuid>.txt` attachment that was intercepted or withheld stays
+unreadable to the model afterwards; its content reaches the model only through
+the prompt sent from the panel. Only that exact prompt is released during the
+approved turn, and a later paste is reviewed again. A hook failure withholds a
+paste instead of letting it through, including a paste that arrives before the
+extension has joined the session. After Go ahead, file writes, repository
 mutations, canvas/browser actions, shell commands not proven read-only, unknown
-tools, and scripted calls to decision/evidence endpoints are denied while an
-automatic paste awaits a decision. After Go ahead, incomplete evidence adds a
-caution and sufficient evidence preserves the host's normal permission flow.
+tools, and scripted calls to decision/evidence endpoints follow the recorded
+verdict: incomplete evidence adds a caution and sufficient evidence preserves the
+host's normal permission flow.
 Configured-file cases retain their existing insufficient/partial/sufficient
 enforcement. An explicitly revoked or otherwise missing receipt releases stale
 session-local activation; configuration, integrity, and store failures still

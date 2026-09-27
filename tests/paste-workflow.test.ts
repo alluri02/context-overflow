@@ -3,7 +3,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  AUTOMATIC_PASTE_PROMPT_PREFIX,
   AUTOMATIC_PASTE_MIN_TOKENS,
   createAutomaticPasteWorkflow,
   enforceActiveAutomaticWriteGate,
@@ -42,7 +41,8 @@ test("automatic paste detection requires developer evidence plus forty lines or 
   assert.equal(isAutomaticPaste(shortStructuredLog), false);
   assert.ok(countTokens(prose, utf8EstimateTokenizer).count >= AUTOMATIC_PASTE_MIN_TOKENS);
   assert.equal(isAutomaticPaste(prose), false);
-  assert.equal(isAutomaticPaste(`${AUTOMATIC_PASTE_PROMPT_PREFIX}\n${logs(80)}`), false);
+  // No prefix exempts a paste from review.
+  assert.equal(isAutomaticPaste(`[CONTEXT OVERFLOW - APPROVED PREPARED CONTEXT]\n${logs(80)}`), true);
 });
 
 test("a large paste is withheld until Continue and only the reduced context is released", async (context) => {
@@ -252,6 +252,15 @@ test("rescoring a generated suggestion does not nest its evidence wrapper", asyn
   assert.equal(second.summary.suggestedPrompt, first.summary.suggestedPrompt);
   assert.equal(second.summary.preparedTokens, first.summary.preparedTokens);
   assert.equal(second.summary.suggestedPrompt.match(/^Evidence:$/gm)?.length, 1);
+});
+
+test("an evidence-dense paste with more than 256 evidence spans is prepared for review", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const prompt = await readFile("demo test/demo 1/alternate/prompt-node-v8.txt", "utf8");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "dense"));
+  const result = await workflow.handlePrompt(prompt);
+  assert.equal(result.kind, "review");
+  assert.equal((await workflow.current())?.stage, "awaiting-decision");
 });
 
 test("complex CI capture rescoring stays bounded after one pasted trace continuation", async (context) => {

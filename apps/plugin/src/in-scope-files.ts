@@ -20,6 +20,8 @@ export interface InScopeFileRecord {
   readonly hash: string;
   readonly firstLine: number;
   readonly lastLine: number;
+  /** Set for files picked in the review panel, which are attached rather than pasted. */
+  readonly origin?: "canvas" | undefined;
 }
 
 export interface InScopeFile extends InScopeFileRecord {
@@ -131,7 +133,7 @@ export function findInScopeFileReferences(prompt: string): InScopeFileReference[
   return [...unique.values()].slice(0, MAX_IN_SCOPE_FILES);
 }
 
-function referenceableName(name: string): boolean {
+export function referenceableName(name: string): boolean {
   const base = name.replaceAll("\\", "/").split("/").at(-1)?.toLowerCase() ?? "";
   return REFERENCE_BASENAMES.has(base) || REFERENCE_EXTENSIONS.has(extname(base));
 }
@@ -235,10 +237,32 @@ export async function loadRecordedInScopeFile(
       options,
       async () => options.sourceRoot === undefined ? null : LocalFileScope.open(options.sourceRoot),
     );
-    return file !== null && file.hash === record.hash ? { ...file, displayName: record.displayName } : null;
+    return file !== null && file.hash === record.hash
+      ? { ...file, displayName: record.displayName, ...(record.origin === undefined ? {} : { origin: record.origin }) }
+      : null;
   } catch {
     return null;
   }
+}
+
+export type WorkspaceSelection =
+  | { readonly mode: "attach"; readonly file: InScopeFile }
+  | { readonly mode: "inline"; readonly path: string; readonly content: string };
+
+/**
+ * Reads a workspace file picked in the review panel. Source files are attached to the sent
+ * prompt; diagnostic captures and other text stay inline so the reducer can shrink them.
+ */
+export async function loadWorkspaceSelection(sourceRoot: string, locator: string): Promise<WorkspaceSelection> {
+  const parts = locator.split(/[\\/]/).filter((part) => part.length > 0 && part !== ".");
+  const path = parts.join("/");
+  if (path.length === 0 || isAbsolute(locator) || parts.includes("..")) {
+    throw new Error("Choose a file inside this session's workspace folder.");
+  }
+  const scope = await LocalFileScope.open(sourceRoot);
+  const content = await readScoped(scope, path);
+  const file = referenceableName(path) ? inScopeFile("workspace", resolve(scope.directory, path), path, content) : null;
+  return file === null ? { mode: "inline", path, content } : { mode: "attach", file };
 }
 
 export function inScopeFileRecord(file: InScopeFile): InScopeFileRecord {

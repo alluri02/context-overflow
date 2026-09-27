@@ -20,6 +20,56 @@ const automaticCanvasId = "context-overflow-paste-review";
 let automaticInstanceSequence = 0;
 let activeAutomaticInstanceId;
 const pastedTextHint = /pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt/i;
+const pastedTextNamePattern = /pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt/gi;
+// Pasted-text attachments whose content reaches the model only through a reviewed prompt.
+const withheldPastes = new Set();
+// The prompt hook can replace text but cannot cancel the turn the host starts for it, so an
+// intercepted prompt's turn is aborted as soon as it begins.
+let abortNextUserMessage = false;
+const interactionsToAbort = new Set();
+// Set from a panel send until its prompt reaches the hook, so an earlier turn's idle event
+// cannot end the approved dispatch before the approved prompt has even started.
+let approvedSendPendingSince;
+const approvedSendWaitMs = 60_000;
+
+function report(error, fallback) {
+    const message = error instanceof Error ? error.message : fallback;
+    if (session === undefined) {
+        process.stderr.write(`Context Overflow: ${message}\n`);
+        return;
+    }
+    void session.log(message, { level: "error" });
+}
+
+function pastedTextNames(text) {
+    return [...String(text ?? "").matchAll(pastedTextNamePattern)].map(([name]) => name.toLowerCase());
+}
+
+function withholdPastedText(text) {
+    const names = pastedTextNames(text);
+    if (names.length === 0) return;
+    for (const name of names) withheldPastes.add(name);
+    void automaticWorkflowPromise?.then((workflow) => workflow.withholdAttachments(names))
+        .catch((error) => report(error, "The withheld paste could not be recorded."));
+}
+
+function isPasteLike(prompt) {
+    return pastedTextHint.test(prompt) || isLargeAutomaticPaste(prompt);
+}
+
+function withheldPrompt(message, pasteLike) {
+    return {
+        modifiedPrompt: [
+            "[CONTEXT OVERFLOW - AUTOMATIC PASTE WITHHELD]",
+            pasteLike
+                ? "The large paste could not be prepared safely and was not forwarded to the model."
+                : "Context Overflow could not check this prompt against the open review, so it was not forwarded to the model.",
+            `Preparation failure: ${message}`,
+            "Tell the user that preparation failed, report that reason verbatim, and offer the configured file-based prepare-context workflow.",
+        ].join("\n"),
+        additionalContext: "Do not reconstruct or infer the withheld paste. Report the preparation failure without performing durable actions.",
+    };
+}
 
 async function automaticWorkflow(sourceRoot = automaticSourceRoot) {
     if (sourceRoot) {
@@ -192,8 +242,15 @@ const automaticPasteCanvas = createCanvas({
             const opened = await startAutomaticPasteCanvas({
                 workflow,
                 modelReview: (await runtime()).createAutomaticModelReview(session, workflow),
-                onContinue: async (prompt) => {
-                    await session.send({ prompt });
+                onContinue: async (prompt, attachments = []) => {
+                    abortNextUserMessage = false;
+                    approvedSendPendingSince = Date.now();
+                    try {
+                        await session.send(attachments.length === 0 ? { prompt } : { prompt, attachments });
+                    } catch (error) {
+                        approvedSendPendingSince = undefined;
+                        throw error;
+                    }
                 },
             });
             const status = await pasteReviewStatus(workflow);
@@ -221,19 +278,26 @@ const automaticPasteCanvas = createCanvas({
     },
 });
 
-function openAutomaticReview() {
-    if (activeAutomaticInstanceId !== undefined) return;
+function openAutomaticReview({ replace = false } = {}) {
+    const previous = activeAutomaticInstanceId;
+    // A panel still showing an earlier, already-decided review is replaced by the new review.
+    if (previous !== undefined && !replace) return;
     const instanceId = `${automaticCanvasId}-${++automaticInstanceSequence}`;
     activeAutomaticInstanceId = instanceId;
     setTimeout(() => {
         if (!automaticGateActive || activeAutomaticInstanceId !== instanceId) return;
-        void session.rpc.canvas.open({
-            canvasId: automaticCanvasId,
-            instanceId,
-            input: { mode: "automatic-paste" },
-        }).catch((error) => {
+        void (async () => {
+            if (previous !== undefined) {
+                await session.rpc.canvas.close({ instanceId: previous }).catch(() => undefined);
+            }
+            await session.rpc.canvas.open({
+                canvasId: automaticCanvasId,
+                instanceId,
+                input: { mode: "automatic-paste" },
+            });
+        })().catch((error) => {
             if (activeAutomaticInstanceId === instanceId) activeAutomaticInstanceId = undefined;
-            void session.log(error instanceof Error ? error.message : "The automatic paste review could not be opened.", { level: "error" });
+            report(error, "The automatic paste review could not be opened.");
         });
     }, 0);
 }
@@ -252,55 +316,100 @@ function isLargeAutomaticPaste(prompt) {
     return lineCount(prompt) >= automaticPasteMinLines || estimatedTokens >= automaticPasteMinTokens;
 }
 
+async function reviewSubmittedPrompt(input) {
+    const prompt = String(input?.prompt ?? "");
+    if (/(?:^|\s)\/context-overflow:prepare-context(?:\s|$)/i.test(prompt)) {
+        manualGateActive = true;
+    }
+    const pasteLike = isPasteLike(prompt);
+    // The host can deliver a prompt before joinSession resolves; nothing can be reviewed yet.
+    if (session === undefined) {
+        if (!pasteLike) return undefined;
+        withholdPastedText(prompt);
+        return withheldPrompt("Context Overflow was still starting in this session. Paste it again in a moment.", true);
+    }
+    let extensionRuntime;
+    let workflow;
+    try {
+        extensionRuntime = await runtime();
+        workflow = await automaticWorkflow(input.workingDirectory);
+    } catch (error) {
+        // An unbuilt runtime must not block ordinary prompts while no review is armed.
+        if (!pasteLike && !automaticGateActive) return undefined;
+        throw error;
+    }
+    // The exact prompt sent from the review panel is the only one an active review releases.
+    if (await workflow.admitsDispatchedPrompt(prompt)) {
+        abortNextUserMessage = false;
+        approvedSendPendingSince = undefined;
+        return undefined;
+    }
+    const stageBefore = (await workflow.current())?.stage;
+    const expanded = await extensionRuntime.expandCopilotPastedTextPrompt(prompt, session.sessionId);
+    const result = await workflow.handlePrompt(
+        expanded?.prompt ?? prompt,
+        expanded ?? undefined,
+        { rawPrompt: prompt },
+    );
+    if (result.kind === "pass") {
+        abortNextUserMessage = false;
+        return undefined;
+    }
+    withholdPastedText(prompt);
+    automaticGateActive = true;
+    abortNextUserMessage = true;
+    approvedSendPendingSince = undefined;
+    openAutomaticReview({ replace: stageBefore !== "awaiting-decision" });
+    return {
+        modifiedPrompt: "",
+        suppressOutput: true,
+    };
+}
+
+function deny(permissionDecisionReason) {
+    return { permissionDecision: "deny", permissionDecisionReason };
+}
+
 void joinSession({
     canvases: [reviewCanvas, automaticPasteCanvas],
     hooks: {
         onUserPromptSubmitted: async (input) => {
-            if (/(?:^|\s)\/context-overflow:prepare-context(?:\s|$)/i.test(input.prompt)) {
-                manualGateActive = true;
-            }
-            const attachmentHint = pastedTextHint.test(input.prompt);
             try {
-                const extensionRuntime = await runtime();
-                const workflow = await automaticWorkflow(input.workingDirectory);
-                // An approved prompt re-enters this hook during its active turn, when the
-                // workflow passes every prompt. Expanding it then could only withhold the
-                // approved send when its evidence quotes an attachment reference.
-                const approvedTurn = (await workflow.current())?.stage === "active";
-                const expanded = approvedTurn
-                    ? null
-                    : await extensionRuntime.expandCopilotPastedTextPrompt(input.prompt, session.sessionId);
-                const result = await workflow.handlePrompt(
-                    expanded?.prompt ?? input.prompt,
-                    expanded ?? undefined,
-                    { rawPrompt: input.prompt },
-                );
-                if (result.kind === "pass") return;
-                automaticGateActive = true;
-                openAutomaticReview();
-                return {
-                    modifiedPrompt: "",
-                    suppressOutput: true,
-                };
+                return await reviewSubmittedPrompt(input);
             } catch (error) {
-                if (!attachmentHint && !isLargeAutomaticPaste(input.prompt)) return;
-                const message = error instanceof Error ? error.message : "Automatic paste preparation failed.";
-                void session.log(message, { level: "error" });
-                return {
-                    modifiedPrompt: [
-                        "[CONTEXT OVERFLOW - AUTOMATIC PASTE WITHHELD]",
-                        "The large paste could not be prepared safely and was not forwarded to the model.",
-                        `Preparation failure: ${message}`,
-                        "Tell the user that preparation failed, report that reason verbatim, and offer the configured file-based prepare-context workflow.",
-                    ].join("\n"),
-                    additionalContext: "Do not reconstruct or infer the withheld paste. Report the preparation failure without performing durable actions.",
-                };
+                // The SDK turns a thrown hook into an unmodified prompt, so no failure may escape.
+                const prompt = String(input?.prompt ?? "");
+                const pasteLike = isPasteLike(prompt);
+                if (!pasteLike && !automaticGateActive) return undefined;
+                abortNextUserMessage = false;
+                withholdPastedText(prompt);
+                report(error, "Automatic paste preparation failed.");
+                return withheldPrompt(error instanceof Error ? error.message : "Automatic paste preparation failed.", pasteLike);
             }
         },
         onPreMcpToolCall: (input) => {
             if (isContextOverflowTool(input.serverName, input.toolName)) manualGateActive = true;
         },
         onPreToolUse: async (input) => {
+            let toolArguments = "";
+            try {
+                toolArguments = JSON.stringify(input.toolArgs ?? null) ?? "";
+            } catch {
+                toolArguments = String(input.toolArgs);
+            }
+            if (pastedTextNames(toolArguments).some((name) => withheldPastes.has(name))) {
+                return deny("Context Overflow withheld this paste from model context. It reaches the model only through the prompt the user sends from the review panel.");
+            }
+            if (automaticGateActive) {
+                try {
+                    if ((await (await automaticWorkflow()).current())?.stage === "awaiting-decision") {
+                        return deny("Context Overflow is waiting for the user's decision in the review panel. Stop and wait: do not use tools until the user sends a prompt from the panel.");
+                    }
+                } catch (error) {
+                    report(error, "The automatic paste review could not be read.");
+                    return deny("Context Overflow could not read the open paste review, so this tool call was blocked. Close the review panel to disarm it before retrying.");
+                }
+            }
             if (isContextOverflowTool("", input.toolName)) {
                 return;
             }
@@ -345,7 +454,7 @@ void joinSession({
                 }
             } catch (error) {
                 const message = error instanceof Error ? error.message : "The evidence gate could not be validated.";
-                void session.log(message, { level: "error" });
+                report(error, message);
                 return {
                     permissionDecision: "deny",
                     permissionDecisionReason: `Context Overflow could not validate the armed evidence gate, so this durable write was blocked: ${message} Resolve the open review, or close the review panel to disarm the gate, before retrying.`,
@@ -357,6 +466,7 @@ void joinSession({
     session = activeSession;
     setTimeout(() => {
         void automaticWorkflow().then(async (workflow) => {
+            for (const name of await workflow.withheldAttachments()) withheldPastes.add(name);
             const state = await workflow.current();
             automaticGateActive = state?.stage === "awaiting-decision" || state?.stage === "active";
             if (state?.stage === "awaiting-decision") openAutomaticReview();
@@ -365,12 +475,28 @@ void joinSession({
         });
     }, 0);
 
+    // Only the turn of the intercepted prompt is aborted; its user.message immediately follows
+    // the prompt hook, and the turn that answers it carries the same interaction id.
+    session.on("user.message", (event) => {
+        if (!abortNextUserMessage) return;
+        abortNextUserMessage = false;
+        const interaction = event?.data?.interactionId;
+        interactionsToAbort.add(typeof interaction === "string" && interaction.length > 0 ? interaction : "*");
+    });
+    session.on("assistant.turn_start", (event) => {
+        const interaction = event?.data?.interactionId;
+        if (!interactionsToAbort.delete(interaction) && !interactionsToAbort.delete("*")) return;
+        void session.abort().catch((error) => report(error, "The intercepted turn could not be stopped."));
+    });
+
     session.on("session.idle", () => {
         if (!automaticGateActive) return;
+        if (approvedSendPendingSince !== undefined && Date.now() - approvedSendPendingSince < approvedSendWaitMs) return;
+        approvedSendPendingSince = undefined;
         void automaticWorkflow().then(async (workflow) => {
             const state = await workflow.current();
             if (state?.stage !== "active") return;
-            await workflow.completeActiveTurn();
+            if (!await workflow.completeActiveTurn()) return;
             automaticGateActive = false;
             try {
                 const instanceId = activeAutomaticInstanceId;

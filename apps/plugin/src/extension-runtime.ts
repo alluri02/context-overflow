@@ -35,7 +35,6 @@ export {
 export {
   AUTOMATIC_PASTE_MIN_LINES,
   AUTOMATIC_PASTE_MIN_TOKENS,
-  AUTOMATIC_PASTE_PROMPT_PREFIX,
   PipelineAutomaticPasteStateSchema,
   AutomaticPasteContinueRequestSchema,
   AutomaticPasteWorkflow,
@@ -48,12 +47,16 @@ export type {
   WriteGateStatus,
 } from "./write-gate.js";
 export type {
+  AutomaticPasteAttachment,
   AutomaticPasteCapture,
   AutomaticPasteContinueRequest,
+  AutomaticPasteDispatch,
   AutomaticPastePromptResult,
   AutomaticPasteState,
   AutomaticPasteSummary,
+  WorkspaceFileSelectionResult,
 } from "./paste-workflow.js";
+export type { WorkspaceFileEntry, WorkspaceFileListing } from "./workspace-files.js";
 export type {
   CopilotPastedTextOptions,
   CopilotPastedTextSource,

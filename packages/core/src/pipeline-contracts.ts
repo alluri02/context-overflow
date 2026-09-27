@@ -14,6 +14,7 @@ import {
 } from "./workflow-contracts.js";
 import { DescriptionSchema, HashSchema, IdentifierSchema, TextSchema } from "./source.js";
 import { EvidenceIdSchema, SourceReferenceSchema } from "./contracts.js";
+import { EVIDENCE_LIMITS } from "./evidence.js";
 import {
   OriginalAnalysisProjectionSchema,
   OriginalObservationIdSchema,
@@ -73,15 +74,21 @@ export const FailureBindingSchema = z.strictObject({
 });
 export type FailureBinding = z.infer<typeof FailureBindingSchema>;
 
+const MAX_ANALYSIS_FAILURES = 256;
+const MAX_ANALYSIS_DECLARATIONS = 256;
+
 export const OriginalAnalysisSchema = z.strictObject({
   schemaVersion: z.literal(1),
   analysisVersion: IdentifierSchema,
   task: TaskBindingSchema,
   sources: z.array(WorkflowSourceBindingSchema).max(32),
   routing: z.enum(["ci-failure", "bug-fix"]).optional(),
-  citations: z.array(SourceReferenceSchema).max(256),
-  failures: z.array(FailureBindingSchema).max(256),
-  observationIds: z.array(OriginalObservationIdSchema).max(512),
+  // One citation per extracted evidence span, so it shares the evidence ledger's bound.
+  citations: z.array(SourceReferenceSchema).max(EVIDENCE_LIMITS.maxSpans),
+  failures: z.array(FailureBindingSchema).max(MAX_ANALYSIS_FAILURES),
+  // Evidence span, failure and contradiction declaration IDs.
+  observationIds: z.array(OriginalObservationIdSchema)
+    .max(EVIDENCE_LIMITS.maxSpans + MAX_ANALYSIS_FAILURES + MAX_ANALYSIS_DECLARATIONS),
   authorizedSourceComparisons: z.array(AuthorizedSourceComparisonSchema).max(32).optional(),
   projection: OriginalAnalysisProjectionSchema.optional(),
 }).superRefine((analysis, context) => {

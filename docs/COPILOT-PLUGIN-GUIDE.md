@@ -178,15 +178,28 @@ are local but are not encrypted or redacted.
 5. Choose **Go ahead with original prompt**, **Use edited prompt and rescore**, or
    **Go ahead with edited prompt**.
 
-Type `@` or choose **Add evidence** to insert a local file or terminal capture
-into the edited prompt. Rescoring opens a fresh local evidence review; going
-ahead with the edited prompt sends exactly the text currently shown in the
-editor. The local canonical receipt still retains source provenance and
-reversible omissions.
+Type `@` or choose **Add evidence** to add more context to the edited prompt:
+
+- **Add workspace files** lists files under the session's workspace folder
+  (dependency and VCS folders are skipped). You can select several files at
+  once. Source and config files are attached to the prompt the panel sends,
+  instead of being pasted into it, and still count toward the rescored evidence.
+  Logs, test output and other text are inserted inline so they can be reduced.
+- **Upload file contents** inserts one or more files from anywhere on your
+  computer inline. The browser cannot reveal their paths, so they cannot be
+  attached.
+- **Add terminal output** inserts a pasted terminal capture inline.
+
+Rescoring opens a fresh local evidence review; going ahead with the edited
+prompt sends exactly the text currently shown in the editor, together with the
+listed attachments. The local canonical receipt still retains source provenance
+and reversible omissions.
 The reduced prompt stays focused on the supplied evidence; missing evidence is
-shown in the canvas and enforced by the local gate. Durable tools remain denied
-while the canvas awaits a decision; closing a pending canvas cancels the paste
-without sending it.
+shown in the canvas and enforced by the local gate. While the canvas awaits a
+decision, the turn Copilot starts for the intercepted prompt is stopped, prompts
+typed in chat are held rather than forwarded, and every tool call is denied.
+Only the exact prompt sent from the panel is released; later pastes are reviewed
+again. Closing a pending canvas cancels the paste without sending it.
 
 Ordinary prose and unrecognized text continue normally. If a large paste is
 converted by Copilot into a `pasted-text-<uuid>.txt` attachment, Context Overflow

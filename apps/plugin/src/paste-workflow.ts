@@ -41,15 +41,19 @@ import type { AddedEvidence } from "@context-overflow/review";
 import type { CopilotPastedTextSource, ExpandedCopilotPastedTextPrompt } from "./paste-attachment.js";
 import { defaultCopilotHome, stripCopilotHostContext } from "./paste-attachment.js";
 import {
+  MAX_IN_SCOPE_FILES,
   findInScopeCopies,
   findInScopeFileReferences,
   inScopeFileRecord,
   inScopeReferenceNote,
   loadInScopeFiles,
   loadRecordedInScopeFile,
+  loadWorkspaceSelection,
   removeInScopeCopies,
 } from "./in-scope-files.js";
 import type { InScopeFile, InScopeFileRecord } from "./in-scope-files.js";
+import { listWorkspaceFiles } from "./workspace-files.js";
+import type { WorkspaceFileListing } from "./workspace-files.js";
 import type { WriteGateEnforcement } from "./write-gate.js";
 import {
   createPluginEvidenceCoveragePorts,
@@ -60,7 +64,13 @@ import type { AutomaticPasteAuditOptions, AutomaticPasteAuditRecorder } from "./
 
 export const AUTOMATIC_PASTE_MIN_LINES = 40;
 export const AUTOMATIC_PASTE_MIN_TOKENS = 1_000;
-export const AUTOMATIC_PASTE_PROMPT_PREFIX = "[CONTEXT OVERFLOW - APPROVED PREPARED CONTEXT]";
+
+const PASTED_TEXT_FILE = /^pasted-text-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt$/;
+const MAX_WITHHELD_ATTACHMENTS = 256;
+const WithheldAttachmentsSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  names: z.array(z.string().regex(PASTED_TEXT_FILE)).max(MAX_WITHHELD_ATTACHMENTS),
+});
 
 const DEFAULT_REQUEST = "Diagnose the failure represented by the pasted content.";
 const AUTOMATIC_ARTIFACT_TYPES: ReadonlySet<string> = new Set([
@@ -138,6 +148,18 @@ const InScopeFileRecordSchema = z.strictObject({
   hash: HashSchema,
   firstLine: z.number().int().positive(),
   lastLine: z.number().int().positive(),
+  origin: z.literal("canvas").optional(),
+});
+
+// The exact prompt the user sent from the review panel; nothing else is released while active.
+const DispatchSchema = z.strictObject({
+  promptDigest: HashSchema,
+});
+
+// Files the panel attaches to the next send, as of the latest rescore.
+const CanvasAttachmentSchema = z.strictObject({
+  path: z.string().min(1).max(1024),
+  lines: z.number().int().positive(),
 });
 
 export const PipelineAutomaticPasteStateSchema = z.strictObject({
@@ -152,6 +174,10 @@ export const PipelineAutomaticPasteStateSchema = z.strictObject({
   decisionAt: z.iso.datetime().nullable(),
   // Files the user put in scope with "+"; source `in-scope-file-<n>` stands for entry n.
   inScopeFiles: z.array(InScopeFileRecordSchema).max(INTAKE_LIMITS.maxSources).optional(),
+  canvasAttachments: z.array(CanvasAttachmentSchema).max(MAX_IN_SCOPE_FILES).optional(),
+  // The workspace this review reads files from, restored when the extension restarts.
+  sourceRoot: z.string().min(1).max(4096).optional(),
+  dispatch: DispatchSchema.optional(),
   pipeline: z.strictObject({
     assessmentDigest: HashSchema,
     assessmentVersion: z.literal(1),
@@ -177,8 +203,30 @@ export const AutomaticPasteContinueRequestSchema = z.strictObject({
   binding: ReviewBindingSchema,
   projectionDigest: HashSchema,
   prompt: TextSchema.min(1).max(8 * 1024 * 1024).optional(),
+  /** Workspace-relative source files picked in the review panel, sent as attachments. */
+  attachments: z.array(z.string().min(1).max(1024)).max(MAX_IN_SCOPE_FILES).optional(),
 });
 export type AutomaticPasteContinueRequest = z.infer<typeof AutomaticPasteContinueRequestSchema>;
+
+const WorkspaceLocatorsSchema = z.array(z.string().min(1).max(1024)).max(MAX_IN_SCOPE_FILES);
+
+export interface AutomaticPasteAttachment {
+  readonly type: "file";
+  readonly path: string;
+  readonly displayName: string;
+}
+
+export type AutomaticPasteDispatch = (
+  prompt: string,
+  attachments: readonly AutomaticPasteAttachment[],
+) => Promise<void>;
+
+export interface WorkspaceFileSelectionResult {
+  /** Diagnostic captures and other text, inserted into the prompt so they can be reduced. */
+  readonly inline: Array<{ path: string; content: string }>;
+  /** Source files, attached to the sent prompt instead of being pasted into it. */
+  readonly attached: Array<{ path: string; lines: number }>;
+}
 
 export type AutomaticPasteCapture = Pick<ExpandedCopilotPastedTextPrompt, "request" | "sources">;
 
@@ -307,10 +355,10 @@ function suggestedPromptForData(
       : `${artifact.name}:\n${content}`;
   });
   // The model already has these files through "+", so the prompt names them instead of
-  // repeating the pasted copy.
+  // repeating the pasted copy. Files picked in the review panel travel as attachments.
   const notes = intake.sources.flatMap(({ artifact }) => {
     const record = references.get(artifact.id);
-    return record === undefined ? [] : [inScopeReferenceNote(record)];
+    return record === undefined || record.origin === "canvas" ? [] : [inScopeReferenceNote(record)];
   });
   return [
     intake.request ?? DEFAULT_REQUEST,
@@ -365,7 +413,6 @@ function projectionFactoryFor(
 }
 
 export function isAutomaticPaste(prompt: string): boolean {
-  if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) return false;
   const { content } = splitRequestAndContent(prompt);
   if (countLines(content) < AUTOMATIC_PASTE_MIN_LINES
     && countTokens(content, utf8EstimateTokenizer).count < AUTOMATIC_PASTE_MIN_TOKENS) return false;
@@ -661,10 +708,61 @@ function recordedInScopeFiles(state: AutomaticPasteState): readonly InScopeFileR
 
 function inScopeOptions(intake: IntakeOutput, records: readonly InScopeFileRecord[]) {
   const references = inScopeReferencesFor(intake, records);
+  // Only pasted copies are exact source blocks; files picked in the panel were never pasted.
   const exactSourceBlocks = intake.sources
-    .filter(({ artifact }) => references.has(artifact.id))
+    .filter(({ artifact }) => {
+      const record = references.get(artifact.id);
+      return record !== undefined && record.origin !== "canvas";
+    })
     .map(({ artifact }) => artifact.content);
   return exactSourceBlocks.length === 0 ? {} : { exactSourceBlocks };
+}
+
+// Host context and line endings may differ when an approved send re-enters the prompt hook.
+function dispatchDigest(prompt: string): string {
+  return hashText(stripCopilotHostContext(prompt).replace(/\r\n?/g, "\n"));
+}
+
+function withoutDispatch(state: AutomaticPasteState): AutomaticPasteState {
+  if (state.schemaVersion !== 2 || state.dispatch === undefined) return state;
+  const { dispatch: _dispatch, ...rest } = state;
+  return rest;
+}
+
+// Records exactly the files the panel attaches now; earlier picks the user removed are dropped.
+function withCanvasAttachments(
+  state: AutomaticPasteState,
+  records: readonly InScopeFileRecord[],
+  indices: readonly number[],
+): AutomaticPasteState {
+  if (state.schemaVersion !== 2) return state;
+  const { canvasAttachments: _previous, ...rest } = state;
+  const attachments = indices.flatMap((index) => {
+    const record = records[index];
+    return record === undefined ? [] : [{ path: record.displayName, lines: record.lastLine }];
+  });
+  return attachments.length === 0 ? rest : { ...rest, canvasAttachments: attachments };
+}
+
+function notAttachable(path: string): string {
+  return `${path} cannot be attached: logs, other plain text and very small files are inserted into the prompt so they can be reduced.`;
+}
+
+// Each Copilot attachment expansion numbers its sources from one, so a later paste into the
+// same review is renumbered rather than rejected as a duplicate source.
+function withDistinctIds(sources: readonly AddedEvidence[], present: ReadonlySet<string>): AddedEvidence[] {
+  const taken = new Set(present);
+  let next = 1;
+  return sources.map((source) => {
+    if (!taken.has(source.id)) {
+      taken.add(source.id);
+      return source;
+    }
+    while (taken.has(`chat-paste-${next}`)) next += 1;
+    const id = `chat-paste-${next}`;
+    taken.add(id);
+    return AddedEvidenceSchema.parse({ ...source, id });
+  });
 }
 
 function pipelineStateFor(review: ValidatedReview): NonNullable<z.infer<typeof PipelineAutomaticPasteStateSchema>["pipeline"]> {
@@ -736,9 +834,11 @@ async function addAutomaticEvidenceReview(
 export class AutomaticPasteWorkflow {
   readonly #root: string;
   #sourceRoot: string | undefined;
+  #restoredSourceRoot: string | undefined;
   readonly #storePath: string;
   readonly #statePath: string;
   readonly #originalPromptPath: string;
+  readonly #withheldPath: string;
   #loaded = false;
   #state: AutomaticPasteState | null = null;
   #tail: Promise<void> = Promise.resolve();
@@ -754,6 +854,7 @@ export class AutomaticPasteWorkflow {
     this.#storePath = join(root, "store");
     this.#statePath = join(root, "state.json");
     this.#originalPromptPath = join(root, "original-prompt.txt");
+    this.#withheldPath = join(root, "withheld-attachments.json");
     this.#onTiming = options.onTiming ?? defaultTimingSink;
     this.#telemetry = options.telemetry === undefined
       ? Promise.resolve(null)
@@ -769,6 +870,19 @@ export class AutomaticPasteWorkflow {
     this.#sourceRoot = sourceRoot;
   }
 
+  // A live workspace from the prompt hook wins; the recorded one covers an extension restart.
+  #sourceDirectory(): string | undefined {
+    return this.#sourceRoot ?? this.#restoredSourceRoot;
+  }
+
+  #workspaceRoot(): string {
+    const sourceRoot = this.#sourceDirectory();
+    if (sourceRoot === undefined) {
+      throw new Error("This session has no workspace folder to choose files from.");
+    }
+    return sourceRoot;
+  }
+
   async #observe(operation: (telemetry: AutomaticPasteAuditRecorder) => Promise<void>): Promise<void> {
     const telemetry = await this.#telemetry;
     if (telemetry !== null) await operation(telemetry);
@@ -782,13 +896,16 @@ export class AutomaticPasteWorkflow {
     rawPrompt: string,
     recorded: readonly InScopeFileRecord[],
   ): Promise<{ records: InScopeFileRecord[]; files: Map<number, InScopeFile> }> {
+    const sourceRoot = this.#sourceDirectory();
     const options = {
       copilotHome: this.#copilotHome,
-      ...(this.#sourceRoot === undefined ? {} : { sourceRoot: this.#sourceRoot }),
+      ...(sourceRoot === undefined ? {} : { sourceRoot }),
     };
     const records = [...recorded];
     const files = new Map<number, InScopeFile>();
     for (const [index, record] of records.entries()) {
+      // A file picked in the review panel counts only in a rescore that still attaches it.
+      if (record.origin === "canvas") continue;
       const file = await loadRecordedInScopeFile(record, options);
       if (file !== null) files.set(index, file);
     }
@@ -899,6 +1016,7 @@ export class AutomaticPasteWorkflow {
         && "summary" in stored && typeof stored.summary === "object" && stored.summary !== null
         && !("pipeline" in stored.summary);
       this.#state = StateSchema.parse(stored);
+      this.#restoredSourceRoot = this.#state.schemaVersion === 2 ? this.#state.sourceRoot : undefined;
       if (this.#state.summary.modelSelection !== undefined) assertRecordedProjection(this.#state);
       if (needsSuggestedPrompt || needsWorkflow || needsPipeline) {
         const review = await loadReview(await this.#store(), this.#state.anchor, this.#state.binding);
@@ -933,6 +1051,24 @@ export class AutomaticPasteWorkflow {
     return this.#storeInstance;
   }
 
+  /**
+   * True only for the exact prompt the user sent from the review panel, while that send is
+   * active. Every other prompt, including one quoting the approved text, is reviewed again.
+   */
+  async admitsDispatchedPrompt(prompt: string): Promise<boolean> {
+    return this.#exclusive(async () => {
+      await this.#load();
+      return this.#admit([prompt]);
+    });
+  }
+
+  async #admit(prompts: readonly string[]): Promise<boolean> {
+    const state = this.#state;
+    if (state?.stage !== "active" || state.schemaVersion !== 2 || state.dispatch === undefined) return false;
+    const { promptDigest } = state.dispatch;
+    return prompts.some((prompt) => dispatchDigest(prompt) === promptDigest);
+  }
+
   async handlePrompt(
     prompt: string,
     capture?: AutomaticPasteCapture | readonly CopilotPastedTextSource[],
@@ -953,10 +1089,10 @@ export class AutomaticPasteWorkflow {
         await this.#load();
         // Host context such as <tagged_files> names the files attached with "+".
         const rawPrompt = options.rawPrompt ?? prompt;
-        prompt = stripCopilotHostContext(prompt);
-        if (prompt.startsWith(AUTOMATIC_PASTE_PROMPT_PREFIX)) {
+        if (await this.#admit([rawPrompt, prompt])) {
           return { kind: "pass" };
         }
+        prompt = stripCopilotHostContext(prompt);
       const awaitingState = this.#state?.stage === "awaiting-decision" ? this.#state : null;
       if (awaitingState !== null) {
         const reminder = {
@@ -966,15 +1102,13 @@ export class AutomaticPasteWorkflow {
           summary: awaitingState.summary,
         };
         if (isAutomaticPaste(prompt)) {
-          const pasted = capture === undefined
-            ? [anonymousEvidence(`chat-paste-${awaitingState.sourceCount + 1}`, prompt)]
-            : sourceCapture(prompt, capture).sources;
           const store = await this.#store();
+          const present = new Set((await loadReview(store, awaitingState.anchor, awaitingState.binding))
+            .preparation.root.intake.sources.map(({ artifact }) => artifact.id));
+          const pasted = withDistinctIds(capture === undefined
+            ? [anonymousEvidence(`chat-paste-${awaitingState.sourceCount + 1}`, prompt)]
+            : sourceCapture(prompt, capture).sources, present);
           const inScope = await this.#inScopeFiles(rawPrompt, recordedInScopeFiles(awaitingState));
-          const present = inScope.files.size === 0
-            ? new Set<string>()
-            : new Set((await loadReview(store, awaitingState.anchor, awaitingState.binding))
-              .preparation.root.intake.sources.map(({ artifact }) => artifact.id));
           const captured = separateInScopeCopies(pasted, inScope.files, present);
           const [first, ...rest] = captured;
           if (first === undefined) return reminder;
@@ -984,7 +1118,7 @@ export class AutomaticPasteWorkflow {
                 awaitingState.anchor,
                 awaitingState.binding,
                 first,
-                this.#sourceRoot,
+                this.#sourceDirectory(),
                 inScope.records,
               );
               for (const evidence of rest) {
@@ -993,7 +1127,7 @@ export class AutomaticPasteWorkflow {
                   awaitingState.anchor,
                   current.binding,
                   evidence,
-                  this.#sourceRoot,
+                  this.#sourceDirectory(),
                   inScope.records,
                 );
               }
@@ -1032,9 +1166,8 @@ export class AutomaticPasteWorkflow {
         }
         return reminder;
       }
-      if (this.#state?.stage === "active") {
-        return { kind: "pass" };
-      }
+      // An active dispatch releases only its own prompt (admitted above); anything else is
+      // handled as a new prompt, so a later paste is reviewed rather than passed through.
       if (!isAutomaticPaste(prompt)) {
         return { kind: "pass" };
       }
@@ -1047,12 +1180,13 @@ export class AutomaticPasteWorkflow {
       const review = await mark("prepare-context", () =>
         this.#prepareWithTelemetry(
           "initial",
-          () => prepareAutomaticPipelineReview(store, intake, this.#sourceRoot, inScope.records),
+          () => prepareAutomaticPipelineReview(store, intake, this.#sourceDirectory(), inScope.records),
         ));
       const startedReview = await mark("start-review", async () => review);
       const receipt = createReceiptSummary(startedReview);
       const summary = await mark("model-selection-summary", () =>
         this.#summarize(receipt, startedReview.preparation, countLines(prompt), sources.length));
+      const sourceRoot = this.#sourceDirectory();
       const state = viewFor({
         schemaVersion: 2,
         stage: "awaiting-decision",
@@ -1065,6 +1199,7 @@ export class AutomaticPasteWorkflow {
         decisionAt: null,
         pipeline: pipelineStateFor(startedReview),
         ...(inScope.records.length > 0 ? { inScopeFiles: inScope.records } : {}),
+        ...(sourceRoot === undefined ? {} : { sourceRoot }),
       });
       await writeFile(this.#originalPromptPath, prompt, "utf8");
       await mark("save-state", () => this.#save(state));
@@ -1134,11 +1269,13 @@ export class AutomaticPasteWorkflow {
         content,
       });
       const inScope = await this.#inScopeFiles("", recordedInScopeFiles(state));
-      const present = inScope.files.size === 0
-        ? new Set<string>()
-        : new Set((await loadReview(store, state.anchor, state.binding))
-          .preparation.root.intake.sources.map(({ artifact }) => artifact.id));
-      const evidence = separateInScopeCopies([added], inScope.files, present);
+      const present = new Set((await loadReview(store, state.anchor, state.binding))
+        .preparation.root.intake.sources.map(({ artifact }) => artifact.id));
+      const evidence = separateInScopeCopies(
+        sourceId === undefined ? withDistinctIds([added], present) : [added],
+        inScope.files,
+        present,
+      );
       const [first, ...rest] = evidence;
       if (first === undefined) return viewFor(state);
       const review = await this.#prepareWithTelemetry(
@@ -1149,7 +1286,7 @@ export class AutomaticPasteWorkflow {
             state.anchor,
             state.binding,
             first,
-            this.#sourceRoot,
+            this.#sourceDirectory(),
             inScope.records,
           );
           for (const next of rest) {
@@ -1158,7 +1295,7 @@ export class AutomaticPasteWorkflow {
               state.anchor,
               current.binding,
               next,
-              this.#sourceRoot,
+              this.#sourceDirectory(),
               inScope.records,
             );
           }
@@ -1186,7 +1323,8 @@ export class AutomaticPasteWorkflow {
     });
   }
 
-  async rescoreEditedPrompt(prompt: string): Promise<AutomaticPasteState> {
+  async rescoreEditedPrompt(prompt: string, attachments: readonly string[] = []): Promise<AutomaticPasteState> {
+    const locators = WorkspaceLocatorsSchema.parse(attachments);
     return this.#exclusive(async () => {
       await this.#load();
       prompt = stripCopilotHostContext(prompt);
@@ -1200,6 +1338,7 @@ export class AutomaticPasteWorkflow {
       await this.#readOriginalPrompt(state);
       const store = await this.#store();
       const inScope = await this.#inScopeFiles("", recordedInScopeFiles(state));
+      const attached = await this.#attachWorkspaceFiles(inScope, locators);
       let edited = editedEvidenceFor(prompt, state.request);
       // A reference note kept from the displayed prompt still stands for its in-scope file.
       const restored: number[] = [];
@@ -1216,7 +1355,7 @@ export class AutomaticPasteWorkflow {
       const references = new Map(separated
         .filter(({ id }) => IN_SCOPE_SOURCE_ID.test(id))
         .map((source) => [source.id, source] as const));
-      for (const index of restored) {
+      for (const index of [...restored, ...attached]) {
         const file = inScope.files.get(index);
         const id = inScopeSourceId(index);
         if (file === undefined || references.has(id)) continue;
@@ -1233,7 +1372,7 @@ export class AutomaticPasteWorkflow {
       const intake = await ingestCaptured(state.request, sources);
       const review = await this.#prepareWithTelemetry(
         "reprepared",
-        () => prepareAutomaticPipelineReview(store, intake, this.#sourceRoot, inScope.records),
+        () => prepareAutomaticPipelineReview(store, intake, this.#sourceDirectory(), inScope.records),
       );
       const receipt = createReceiptSummary(review);
       const lineCount = countLines(prompt);
@@ -1241,7 +1380,7 @@ export class AutomaticPasteWorkflow {
       const originalTokens = state.summary.originalTokens;
       const savedTokens = Math.max(0, originalTokens - rescoredSummary.preparedTokens);
       const updated = viewFor({
-        ...state,
+        ...withCanvasAttachments(state, inScope.records, attached),
         anchor: receipt.binding.anchorCaseHandle,
         binding: receipt.binding,
         sourceCount: sources.length,
@@ -1256,10 +1395,102 @@ export class AutomaticPasteWorkflow {
         ...(state.schemaVersion === 2 && "pipeline" in receipt.binding
           ? { pipeline: pipelineStateFor(review) }
           : {}),
+        ...(state.schemaVersion === 2 && inScope.records.length > 0
+          ? { inScopeFiles: inScope.records }
+          : {}),
       });
       await this.#save(updated);
       return updated;
     });
+  }
+
+  async #attachWorkspaceFiles(
+    inScope: { records: InScopeFileRecord[]; files: Map<number, InScopeFile> },
+    locators: readonly string[],
+  ): Promise<number[]> {
+    const indices: number[] = [];
+    for (const locator of locators) {
+      const selection = await loadWorkspaceSelection(this.#workspaceRoot(), locator);
+      if (selection.mode !== "attach") throw new Error(notAttachable(selection.path));
+      const { file } = selection;
+      let index = inScope.records.findIndex((record) => record.path === file.path && record.hash === file.hash);
+      if (index === -1) {
+        if (inScope.records.length >= INTAKE_LIMITS.maxSources) {
+          throw new Error("This review already tracks the maximum number of files.");
+        }
+        inScope.records.push({ ...inScopeFileRecord(file), origin: "canvas" });
+        index = inScope.records.length - 1;
+      }
+      inScope.files.set(index, file);
+      if (!indices.includes(index)) indices.push(index);
+    }
+    return indices;
+  }
+
+  /** Workspace files for the review panel's picker; nothing is read or attached yet. */
+  async listWorkspaceFiles(query = ""): Promise<WorkspaceFileListing> {
+    const root = await this.#exclusive(async () => {
+      await this.#load();
+      return this.#workspaceRoot();
+    });
+    return listWorkspaceFiles(root, query.slice(0, 256));
+  }
+
+  /** Splits picked workspace files into inline evidence text and source attachments. */
+  async selectWorkspaceFiles(locators: readonly string[]): Promise<WorkspaceFileSelectionResult> {
+    const paths = WorkspaceLocatorsSchema.min(1).parse(locators);
+    return this.#exclusive(async () => {
+      await this.#load();
+      if (this.#state?.stage !== "awaiting-decision") {
+        throw new Error("No automatic paste review is awaiting evidence.");
+      }
+      const result: WorkspaceFileSelectionResult = { inline: [], attached: [] };
+      for (const locator of paths) {
+        const selection = await loadWorkspaceSelection(this.#workspaceRoot(), locator);
+        if (selection.mode === "attach") {
+          result.attached.push({ path: selection.file.displayName, lines: selection.file.lastLine });
+        } else {
+          result.inline.push({ path: selection.path, content: selection.content });
+        }
+      }
+      return result;
+    });
+  }
+
+  async #resolveAttachments(locators: readonly string[]): Promise<AutomaticPasteAttachment[]> {
+    const attachments: AutomaticPasteAttachment[] = [];
+    for (const locator of locators) {
+      const selection = await loadWorkspaceSelection(this.#workspaceRoot(), locator);
+      if (selection.mode !== "attach") throw new Error(notAttachable(selection.path));
+      const key = selection.file.displayName.toLowerCase();
+      if (attachments.some(({ displayName }) => displayName.toLowerCase() === key)) continue;
+      attachments.push({ type: "file", path: selection.file.path, displayName: selection.file.displayName });
+    }
+    return attachments;
+  }
+
+  /** Records pasted-text attachments whose content must reach the model only through review. */
+  async withholdAttachments(names: readonly string[]): Promise<void> {
+    const valid = names.map((name) => name.toLowerCase()).filter((name) => PASTED_TEXT_FILE.test(name));
+    if (valid.length === 0) return;
+    await this.#exclusive(async () => {
+      const merged = [...new Set([...await this.#readWithheld(), ...valid])].slice(-MAX_WITHHELD_ATTACHMENTS);
+      await mkdir(this.#root, { recursive: true });
+      await writeFile(this.#withheldPath, `${JSON.stringify({ schemaVersion: 1, names: merged })}\n`, "utf8");
+    });
+  }
+
+  async withheldAttachments(): Promise<string[]> {
+    return this.#exclusive(() => this.#readWithheld());
+  }
+
+  async #readWithheld(): Promise<string[]> {
+    try {
+      return WithheldAttachmentsSchema.parse(JSON.parse(await readFile(this.#withheldPath, "utf8"))).names;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
+      throw error;
+    }
   }
 
   async #validateContinuation(
@@ -1297,7 +1528,7 @@ export class AutomaticPasteWorkflow {
     selectPrompt: (accepted: { state: AutomaticPasteState; prompt: string }) => Promise<string> | string,
     choice: "accepted" | "rejected",
     recordSubmission: boolean,
-    onContinue?: (prompt: string) => Promise<void>,
+    onContinue?: AutomaticPasteDispatch,
   ): Promise<{ prompt: string; state: AutomaticPasteState }> {
     return this.#exclusive(async () => {
       const accepted = await this.#validateContinuation(request, "awaiting-decision");
@@ -1305,15 +1536,21 @@ export class AutomaticPasteWorkflow {
       if (prompt.trim().length === 0) {
         throw new Error("The selected prompt is empty; refresh the review before continuing.");
       }
+      const current = accepted.state;
+      if (current.schemaVersion !== 2) {
+        throw new Error("This automatic paste review has no exact displayed projection binding. Refresh the review before continuing.");
+      }
+      const attachments = await this.#resolveAttachments(request.attachments ?? []);
       const matchesAssessment = hashText(prompt) === request.projectionDigest;
       // This first stage assesses the suggested projection only. Never carry its
       // advice into a different edited/original dispatch as though it were current.
-      const { modelSelection: _advice, ...withoutAdvice } = accepted.state.summary;
+      const { modelSelection: _advice, ...withoutAdvice } = current.summary;
       const state = viewFor({
-        ...accepted.state,
-        summary: prompt === accepted.state.summary.suggestedPrompt ? accepted.state.summary : withoutAdvice,
+        ...current,
+        summary: prompt === current.summary.suggestedPrompt ? current.summary : withoutAdvice,
         stage: "active",
         decisionAt: new Date().toISOString(),
+        dispatch: { promptDigest: dispatchDigest(prompt) },
       });
       await this.#save(state);
       if (recordSubmission && !matchesAssessment) {
@@ -1329,7 +1566,7 @@ export class AutomaticPasteWorkflow {
           await this.#observe((telemetry) => telemetry.submissionStarted(accepted.review, prompt));
         }
         try {
-          await onContinue(prompt);
+          await onContinue(prompt, attachments);
           if (recordingSubmission) {
             await this.#observe((telemetry) => telemetry.submissionFinished("submitted", performance.now() - submittedAt));
           }
@@ -1347,7 +1584,7 @@ export class AutomaticPasteWorkflow {
 
   async continueWithPreparedContext(
     expected: unknown,
-    onContinue?: (prompt: string) => Promise<void>,
+    onContinue?: AutomaticPasteDispatch,
   ): Promise<{ prompt: string; state: AutomaticPasteState }> {
     const request = AutomaticPasteContinueRequestSchema.parse(expected);
     return this.#dispatchContinuation(
@@ -1361,7 +1598,7 @@ export class AutomaticPasteWorkflow {
 
   async continueWithOriginalPrompt(
     expected: unknown,
-    onContinue?: (prompt: string) => Promise<void>,
+    onContinue?: AutomaticPasteDispatch,
   ): Promise<{ prompt: string; state: AutomaticPasteState }> {
     const request = AutomaticPasteContinueRequestSchema.parse(expected);
     return this.#dispatchContinuation(
@@ -1380,7 +1617,7 @@ export class AutomaticPasteWorkflow {
         throw new Error("No automatic paste review is awaiting a decision.");
       }
       const state = viewFor({
-        ...this.#state,
+        ...withoutDispatch(this.#state),
         stage: "cancelled",
         decisionAt: new Date().toISOString(),
       });
@@ -1391,14 +1628,16 @@ export class AutomaticPasteWorkflow {
     });
   }
 
-  async completeActiveTurn(): Promise<void> {
-    await this.#exclusive(async () => {
+  async completeActiveTurn(): Promise<boolean> {
+    return this.#exclusive(async () => {
       await this.#load();
-      if (this.#state?.stage !== "active") return;
+      const state = this.#state;
+      if (state?.stage !== "active") return false;
       await this.#save(viewFor({
-        ...this.#state,
+        ...withoutDispatch(state),
         stage: "completed",
       }));
+      return true;
     });
   }
 
@@ -1410,7 +1649,7 @@ export class AutomaticPasteWorkflow {
       await this.#observe((telemetry) => telemetry.submissionFinished("not-submitted", null));
       await this.#observe((telemetry) => telemetry.reoffer());
       await this.#save(viewFor({
-        ...this.#state,
+        ...withoutDispatch(this.#state),
         stage: "awaiting-decision",
         decisionAt: null,
       }));
