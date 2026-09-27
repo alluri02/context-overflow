@@ -97,7 +97,7 @@ export const BUG_FIX_GATES: readonly EvidenceCoverageV2MandatoryGate[] = Object.
         resolution.candidateCount === 1 && resolution.exists) ? null : failedGate(
         "primary-failure-point-resolved",
         "Primary failure-point resolution",
-        "The derived failure point does not resolve uniquely to an existing source within the authorized repository.",
+        "The derived failure point does not resolve uniquely to a supplied source or an existing artifact in the authorized workspace.",
         "Resolve every primary failure point to exactly one existing source or configuration artifact.",
         );
     },

@@ -9,6 +9,13 @@ export function unique(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
 
+export function elidedStackFrameIds(context: PipelineEvidenceCoverageAdapterContext): ReadonlySet<string> {
+  return new Set(context.input.optimization.noise.preparedContext.context.evidenceManifest
+    .filter((span) => span.category === "stack-frame"
+      && /^\s*(?:(?:\.{3}|\u2026)\s*\d+\s+(?:more|lines?)\b|\[(?:stack\s+)?truncated\]|(?:stack|trace)\s+(?:truncated|elided)\b)/i.test(span.content))
+    .map((span) => span.id));
+}
+
 export function record(
   material: MaterialFailure,
   status: EvidenceCoverageV2FailureCoverageRecord["status"],

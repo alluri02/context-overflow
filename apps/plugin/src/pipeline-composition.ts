@@ -58,9 +58,7 @@ export function createPluginEvidenceCoveragePorts(
 ): EvidenceCoverageV2Ports {
   return {
     runIdentityProviders: pluginRunIdentityProviders,
-    ...(options.sourceScope === undefined
-      ? {}
-      : { primarySourceResolver: createConfiguredSourceResolver(intake, options.sourceScope) }),
+    primarySourceResolver: createConfiguredSourceResolver(intake, options.sourceScope),
     ...(options.retrievalCapability === undefined
       ? {}
       : { retrievalCapability: options.retrievalCapability }),
