@@ -65,6 +65,34 @@ test("one assertion with expected and received is one failure group", () => {
   assert.deepEqual(facts.failures[0]?.causalSignals.map(({ kind }) => kind), ["assertion-symptom"]);
 });
 
+test("a console summary line and its expanded stack are one failure", () => {
+  const content = [
+    "[vite] connected.",
+    "Uncaught TypeError: Cannot read properties of undefined (reading 'items')",
+    "",
+    "Expanded:",
+    "Uncaught TypeError: Cannot read properties of undefined (reading 'items')",
+    "    at OrderTable (src/components/OrderTable.jsx:22:9)",
+    "    at renderWithHooks (node_modules/react-dom/cjs/react-dom.development.js:16305:18)",
+    "The above error occurred in the <OrderTable> component:",
+    "    at OrderTable (src/components/OrderTable.jsx:5:3)",
+    "    at Dashboard (src/Dashboard.jsx:11:7)",
+  ].join("\n");
+  const facts = parseDiagnosticFacts(extractEvidence(intakeOf([{ id: "console", content }])));
+  assert.equal(facts.failures.length, 1);
+  assert.equal(facts.failures[0]?.frames.length, 4);
+  assert.deepEqual(facts.failures[0]?.exceptionTypes, ["TypeError"]);
+});
+
+test("distinct errors without frames stay separate failures", () => {
+  const content = [
+    "Error: connection refused to db:5432",
+    "Error: cache warmup timed out after 30s",
+  ].join("\n");
+  const facts = parseDiagnosticFacts(extractEvidence(intakeOf([{ id: "log", content }])));
+  assert.equal(facts.failures.length, 2);
+});
+
 test("diagnostic groups remain source-local with deterministic IDs", () => {
   const first = "Error: first\n    at first.ts:4:1\n";
   const second = "Error: second\n    at second.ts:8:1\n";

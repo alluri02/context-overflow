@@ -1,4 +1,5 @@
 import type { EvidenceCoverageFactProvider } from "../provider-registry.js";
+import { suppliedSourceCause } from "./causal-chain.js";
 import { unique } from "./support.js";
 
 export const evidenceCompletenessFactProvider = Object.freeze({
@@ -29,12 +30,13 @@ export const evidenceCompletenessFactProvider = Object.freeze({
       if (resolvedPrimarySource) continue;
       const selfContainedCause = finding.requirementId === "causal-chain"
         && finding.failure !== null
-        && context.failureSet.failures.some(({ failure }) =>
-          failure.failureId === finding.failure?.failureId
-          && failure.causalSignals.some(({ kind }) =>
+        && context.failureSet.failures.some((material) =>
+          material.failure.failureId === finding.failure?.failureId
+          && (material.failure.causalSignals.some(({ kind }) =>
             kind === "nested-cause"
             || kind === "compiler-diagnostic"
-            || kind === "infrastructure-cause"));
+            || kind === "infrastructure-cause")
+            || suppliedSourceCause(context, material)?.status === "satisfied"));
       if (selfContainedCause) continue;
       const criticalRequirement = finding.requirementId === "failure-signal"
         || finding.requirementId === "causal-chain"

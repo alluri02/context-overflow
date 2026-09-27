@@ -1,4 +1,5 @@
 import type { EvidenceCoverageFactProvider } from "../provider-registry.js";
+import type { MaterialFailure } from "../failure-set.js";
 import type { PipelineEvidenceCoverageAdapterContext } from "../pipeline-adapter.js";
 import { accessibleEvidence, provenanceForRecords, record, unique } from "./support.js";
 
@@ -34,14 +35,37 @@ function suppliedNames(context: PipelineEvidenceCoverageAdapterContext): Set<str
   return names;
 }
 
+/**
+ * A bug fix is made in the code a failure names. For a failure with no recorded cause, a
+ * failed assertion or a typed exception whose stack frames point into supplied project code
+ * can be traced to that code: "satisfied" when every named project file is supplied,
+ * "partial" when only some are, and null when this rule does not apply.
+ */
+export function suppliedSourceCause(
+  context: PipelineEvidenceCoverageAdapterContext,
+  material: MaterialFailure,
+): { status: "satisfied" | "partial"; evidenceIds: string[] } | null {
+  if (context.input.envelope.routing.kind !== "bug-fix") return null;
+  const files = implicatedFiles(material.failure.frames);
+  if (files.length === 0) return null;
+  const supplied = suppliedNames(context);
+  const present = files.filter((file) => supplied.has(basenameOf(file)));
+  const frameEvidence = accessibleEvidence(context, material.failure, ["stack-frame"]);
+  if (present.length === 0 || frameEvidence.length === 0) return null;
+  const accessible = new Set(material.accessibleEvidenceIds);
+  const assertion = material.failure.causalSignals.some(({ kind, evidenceIds }) =>
+    kind === "assertion-symptom" && evidenceIds.some((id) => accessible.has(id)));
+  const typed = accessibleEvidence(context, material.failure, ["exception-type"]).length > 0;
+  return {
+    status: present.length === files.length && (assertion || typed) ? "satisfied" : "partial",
+    evidenceIds: frameEvidence,
+  };
+}
+
 export const causalChainFactProvider = Object.freeze({
   id: "causal_chain",
   derive(context) {
     let supportedLinkCount = 0;
-    // A bug fix is made in the code a failure names. For a failure with no recorded cause,
-    // supplying that code is what lets the symptom be traced to it.
-    const bugFix = context.input.envelope.routing.kind === "bug-fix";
-    const supplied = bugFix ? suppliedNames(context) : new Set<string>();
     const failures = context.failureSet.failures.map((material) => {
       const accessible = new Set(material.accessibleEvidenceIds);
       const signals = material.failure.causalSignals.map((signal) => ({
@@ -64,19 +88,12 @@ export const causalChainFactProvider = Object.freeze({
       let reason = status === "satisfied"
         ? "causal-links-accessible"
         : status === "partial" ? "causal-links-partially-accessible" : "causal-link-unavailable";
-      if (bugFix && status !== "satisfied") {
-        const files = implicatedFiles(material.failure.frames);
-        const present = files.filter((file) => supplied.has(basenameOf(file)));
-        const symptom = accessibleSignals.some(({ kind }) => kind === "assertion-symptom");
-        const frameEvidence = accessibleEvidence(context, material.failure, ["stack-frame"]);
-        const upgraded = files.length === 0 || present.length === 0 || frameEvidence.length === 0 ? status
-          : present.length === files.length && symptom ? "satisfied" : "partial";
-        if (upgraded !== status) {
-          if (upgraded === "satisfied") supportedLinkCount += 1;
-          status = upgraded;
-          reason = upgraded === "satisfied" ? "implicated-source-supplied" : "implicated-source-partially-supplied";
-          evidenceIds.push(...frameEvidence.filter((id) => !evidenceIds.includes(id)));
-        }
+      const source = status === "satisfied" ? null : suppliedSourceCause(context, material);
+      if (source !== null && (source.status === "satisfied" || status === "absent")) {
+        if (source.status === "satisfied") supportedLinkCount += 1;
+        status = source.status;
+        reason = source.status === "satisfied" ? "implicated-source-supplied" : "implicated-source-partially-supplied";
+        evidenceIds.push(...source.evidenceIds.filter((id) => !evidenceIds.includes(id)));
       }
       return record(material, status, evidenceIds, [reason]);
     });
