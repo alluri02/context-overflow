@@ -1,0 +1,48 @@
+My product list crashes on first load with a blank page. Fix ProductList so it renders while the products are still loading; the list must show every product once the request completes.
+
+Browser console:
+[vite] connecting...
+[vite] connected.
+Download the React DevTools for a better development experience: https://reactjs.org/link/react-devtools
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+[vite] hot updated: /src/components/ProductList.jsx
+Warning: Each child in a list should have a unique "key" prop.
+Uncaught TypeError: Cannot read properties of undefined (reading 'map')
+
+Here is the component:
+src/components/ProductList.jsx
+```jsx
+import { useEffect, useState } from "react";
+import { fetchProducts } from "../api/products";
+
+export default function ProductList({ category }) {
+  const [products, setProducts] = useState();
+
+  useEffect(() => {
+    fetchProducts(category).then((response) => setProducts(response.items));
+  }, [category]);
+
+  return (
+    <ul className="product-list">
+      {/* products is undefined until the request resolves */}
+      {products.map((product) => (
+        <li key={product.id}>
+          {product.name} - ${product.price.toFixed(2)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+```

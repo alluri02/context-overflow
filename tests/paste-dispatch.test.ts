@@ -99,8 +99,8 @@ test("a second pasted-text capture while the review waits is renumbered instead 
   assert.equal((await workflow.current())?.sourceCount, 2);
 });
 
-test("files picked from the workspace attach sources, inline logs and travel with the approved send", async (context) => {
-  const { workspace, tap, workflow } = await workspaceScenario(context);
+test("files picked from the workspace attach sources unchanged and logs as a reduced copy", async (context) => {
+  const { root, workspace, tap, workflow } = await workspaceScenario(context);
 
   const matches = await workflow.listWorkspaceFiles("total");
   assert.deepEqual(matches.files.map(({ path }) => path).sort(), ["src/total.test.ts", "src/total.ts"]);
@@ -109,47 +109,116 @@ test("files picked from the workspace attach sources, inline logs and travel wit
   assert.ok(everything.files.some(({ path, attachable }) => path === "logs/ci.log" && !attachable));
   assert.ok(!everything.files.some(({ path }) => path.startsWith("node_modules/")));
 
-  const selection = await workflow.selectWorkspaceFiles(["src/total.ts", "logs/ci.log"]);
-  assert.deepEqual(selection.attached, [{ path: "src/total.ts", lines: 3 }]);
-  assert.deepEqual(selection.inline, [{ path: "logs/ci.log", content: tap }]);
-  await assert.rejects(workflow.selectWorkspaceFiles(["../outside.ts"]), /inside this session's workspace/);
+  const chips = await workflow.describeAttachments(["src/total.ts", "logs/ci.log"]);
+  assert.deepEqual(chips.map(({ locator, path, mode }) => ({ locator, path, mode })), [
+    { locator: "src/total.ts", path: "src/total.ts", mode: "attach" },
+    { locator: "logs/ci.log", path: "logs/ci.log", mode: "reduce" },
+  ]);
+  await assert.rejects(workflow.describeAttachments(["../outside.ts"]), /inside this session's workspace/);
 
   const pending = await workflow.current();
   assert.ok(pending !== null);
-  await assert.rejects(
-    workflow.rescoreEditedPrompt(pending.summary.suggestedPrompt, ["logs/ci.log"]),
-    /cannot be attached/,
-  );
-  const rescored = await workflow.rescoreEditedPrompt(pending.summary.suggestedPrompt, ["src/total.ts"]);
-  assert.equal(rescored.sourceCount, 2);
-  assert.doesNotMatch(rescored.summary.suggestedPrompt, /return prices\.reduce|pasted copy omitted/);
+  const rescored = await workflow.rescoreEditedPrompt(pending.summary.suggestedPrompt, ["src/total.ts", "logs/ci.log"]);
+  assert.equal(rescored.sourceCount, 3);
+  // Attached files travel as attachments, so neither is repeated in the prompt text.
+  assert.doesNotMatch(rescored.summary.suggestedPrompt, /return prices\.reduce|pasted copy omitted|logs\/ci\.log/);
   assert.match(rescored.summary.suggestedPrompt, /not ok 121 - total adds positive prices/);
   assert.deepEqual(
-    rescored.schemaVersion === 2 ? rescored.inScopeFiles?.map(({ displayName, origin }) => ({ displayName, origin })) : null,
-    [{ displayName: "src/total.ts", origin: "canvas" }],
+    rescored.schemaVersion === 2 ? rescored.canvasAttachments?.map(({ path, mode }) => ({ path, mode })) : null,
+    [{ path: "src/total.ts", mode: "attach" }, { path: "logs/ci.log", mode: "reduce" }],
   );
 
   const sends: Array<{ prompt: string; attachments: readonly AutomaticPasteAttachment[] }> = [];
   await assert.rejects(
-    workflow.continueWithPreparedContext(continueRequest(rescored, { attachments: ["logs/ci.log"] }), async (prompt, attachments) => {
+    workflow.continueWithPreparedContext(continueRequest(rescored, { attachments: ["src/total.ts"] }), async (prompt, attachments) => {
       sends.push({ prompt, attachments });
     }),
-    /cannot be attached/,
+    /changed since the last rescore/,
   );
   assert.equal(sends.length, 0);
   assert.equal((await workflow.current())?.stage, "awaiting-decision");
 
   await workflow.continueWithPreparedContext(
-    continueRequest(rescored, { attachments: ["src/total.ts", "src\\total.ts"] }),
+    continueRequest(rescored, { attachments: ["logs/ci.log", "src\\total.ts"] }),
     async (prompt, attachments) => { sends.push({ prompt, attachments }); },
   );
   assert.equal(sends.length, 1);
   assert.equal(sends[0]?.prompt, rescored.summary.suggestedPrompt);
-  assert.deepEqual(sends[0]?.attachments, [{
-    type: "file",
-    path: await realpath(join(workspace, "src", "total.ts")),
-    displayName: "src/total.ts",
-  }]);
+  const [source, log] = sends[0]?.attachments ?? [];
+  assert.deepEqual(source, { type: "file", path: await realpath(join(workspace, "src", "total.ts")), displayName: "src/total.ts" });
+  assert.equal(log?.displayName, "logs/ci.log (reduced)");
+  assert.ok(log?.path.startsWith(root));
+  const reduced = await readFile(log?.path ?? "", "utf8");
+  assert.match(reduced, /not ok 121 - total adds positive prices/);
+  assert.ok(reduced.length < tap.length);
+});
+
+test("an uploaded source file is attached like + and satisfies the file the failure names", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const prompt = await readFile("demo/demo 1/prompt.txt", "utf8");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "automatic-paste"));
+  assert.equal((await workflow.handlePrompt(prompt)).kind, "review");
+  const pending = await workflow.current();
+  assert.ok(pending !== null);
+  assert.ok(pending.summary.namedButAbsent.includes("src/reservations/clock.ts"));
+
+  const clock = "export function reservationClock(now: number): number {\n  return now - 1200;\n}\n";
+  const chip = await workflow.storeUpload("C:\\snapshots\\clock.ts", clock);
+  assert.equal(chip.path, "clock.ts");
+  assert.equal(chip.mode, "attach");
+  assert.match(chip.locator, /^upload:[0-9a-f-]{36}-clock\.ts$/);
+
+  const rescored = await workflow.rescoreEditedPrompt(pending.summary.suggestedPrompt, [chip.locator]);
+  assert.ok(!rescored.summary.namedButAbsent.includes("src/reservations/clock.ts"));
+  assert.ok(rescored.summary.namedButAbsent.includes("src/orders/calculate-total.ts"));
+  assert.doesNotMatch(rescored.summary.suggestedPrompt, /reservationClock/);
+  const sent: string[] = [];
+  await workflow.continueWithPreparedContext(
+    continueRequest(rescored, { attachments: [chip.locator] }),
+    async (_prompt, attachments) => { sent.push(...attachments.map(({ displayName }) => displayName)); },
+  );
+  assert.deepEqual(sent, ["clock.ts"]);
+  await assert.rejects(workflow.storeUpload("big.log", "x".repeat(1024 * 1024 + 1)), /stage|awaiting|1 MiB/);
+});
+
+test("a pasted source copy of a file attached in the panel is referenced exactly like +", async (context) => {
+  const { workspace, tap, workflow } = await workspaceScenario(context);
+  const implementation = await readFile(join(workspace, "src", "total.ts"), "utf8");
+  const pending = await workflow.current();
+  assert.ok(pending !== null);
+  // The user pastes the file's content into the edited prompt and also attaches the file.
+  const edited = `${pending.summary.suggestedPrompt}\n\nsrc/total.ts\n${implementation}`;
+  const rescored = await workflow.rescoreEditedPrompt(edited, ["src/total.ts"]);
+  assert.doesNotMatch(rescored.summary.suggestedPrompt, /return prices\.reduce/);
+  assert.ok(rescored.summary.suggestedPrompt.includes(
+    "[src/total.ts lines 1-3: identical to the attached workspace file; pasted copy omitted.]",
+  ));
+  assert.equal(rescored.summary.signals.find(({ id }) => id === "CQ-01")?.finding,
+    "1 pasted block exactly matches a supplied source file.");
+  // Rescoring the shown prompt keeps the reference while the file stays attached.
+  const again = await workflow.rescoreEditedPrompt(rescored.summary.suggestedPrompt, ["src/total.ts"]);
+  assert.ok(again.summary.suggestedPrompt.includes("identical to the attached workspace file"));
+  // Attached without a pasted copy, the file is only an attachment.
+  const plain = await workflow.rescoreEditedPrompt(`${task}\n\n${tap}`, ["src/total.ts"]);
+  assert.doesNotMatch(plain.summary.suggestedPrompt, /pasted copy omitted/);
+});
+
+test("attached source code adds no failures to the evidence score", async (context) => {
+  const { workspace, workflow } = await workspaceScenario(context);
+  await writeFile(join(workspace, "src", "guard.ts"), [
+    "export function guard(value: number): number {",
+    "  if (value < 0) throw new Error(\"ERR_NEGATIVE: value must not be negative\");",
+    "  if (Number.isNaN(value)) throw new TypeError(\"ERR_NAN: value is not a number\");",
+    "  return value;",
+    "}",
+    "",
+  ].join("\n"), "utf8");
+  const pending = await workflow.current();
+  assert.ok(pending !== null);
+  const without = await workflow.rescoreEditedPrompt(pending.summary.suggestedPrompt);
+  const withCode = await workflow.rescoreEditedPrompt(pending.summary.suggestedPrompt, ["src/guard.ts"]);
+  assert.ok(withCode.summary.percent >= without.summary.percent,
+    `attaching code lowered coverage from ${without.summary.percent} to ${withCode.summary.percent}`);
 });
 
 test("the panel restores only current attachments and the workspace after a restart", async (context) => {
@@ -161,12 +230,14 @@ test("the panel restores only current attachments and the workspace after a rest
     "src/total.ts",
     "src/total.test.ts",
   ]);
-  const one = await workflow.rescoreEditedPrompt(both.summary.suggestedPrompt, ["src/total.ts"]);
-  assert.equal(one.sourceCount, 2);
-  assert.deepEqual(one.schemaVersion === 2 ? one.canvasAttachments : null, [{ path: "src/total.ts", lines: 3 }]);
-  const none = await workflow.rescoreEditedPrompt(one.summary.suggestedPrompt);
+  const none = await workflow.rescoreEditedPrompt(both.summary.suggestedPrompt);
   assert.equal(none.schemaVersion === 2 ? none.canvasAttachments : "legacy", undefined);
   assert.equal(none.sourceCount, 1);
+  const one = await workflow.rescoreEditedPrompt(none.summary.suggestedPrompt, ["src/total.ts"]);
+  assert.equal(one.sourceCount, 2);
+  assert.deepEqual(one.schemaVersion === 2 ? one.canvasAttachments?.map(({ path, locator, mode }) => ({ path, locator, mode })) : null, [
+    { path: "src/total.ts", locator: "src/total.ts", mode: "attach" },
+  ]);
 
   // A restarted extension creates the workflow before any prompt reports the workspace.
   const restarted = createAutomaticPasteWorkflow(root);

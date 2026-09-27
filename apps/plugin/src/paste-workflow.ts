@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -48,10 +49,10 @@ import {
   inScopeReferenceNote,
   loadInScopeFiles,
   loadRecordedInScopeFile,
-  loadWorkspaceSelection,
+  loadPanelFile,
   removeInScopeCopies,
 } from "./in-scope-files.js";
-import type { InScopeFile, InScopeFileRecord } from "./in-scope-files.js";
+import type { InScopeFile, InScopeFileRecord, PanelFile } from "./in-scope-files.js";
 import { listWorkspaceFiles } from "./workspace-files.js";
 import type { WorkspaceFileListing } from "./workspace-files.js";
 import type { WriteGateEnforcement } from "./write-gate.js";
@@ -149,6 +150,7 @@ const InScopeFileRecordSchema = z.strictObject({
   firstLine: z.number().int().positive(),
   lastLine: z.number().int().positive(),
   origin: z.literal("canvas").optional(),
+  pastedCopy: z.literal(true).optional(),
 });
 
 // The exact prompt the user sent from the review panel; nothing else is released while active.
@@ -156,10 +158,15 @@ const DispatchSchema = z.strictObject({
   promptDigest: HashSchema,
 });
 
-// Files the panel attaches to the next send, as of the latest rescore.
+// Files the panel attaches to the next send, as of the latest rescore. `locator` is a workspace
+// path or `upload:<file>` for a file uploaded into the panel.
 const CanvasAttachmentSchema = z.strictObject({
   path: z.string().min(1).max(1024),
   lines: z.number().int().positive(),
+  locator: z.string().min(1).max(1024).optional(),
+  mode: z.enum(["attach", "reduce"]).optional(),
+  hash: HashSchema.optional(),
+  sourceId: IdentifierSchema.optional(),
 });
 
 export const PipelineAutomaticPasteStateSchema = z.strictObject({
@@ -203,12 +210,14 @@ export const AutomaticPasteContinueRequestSchema = z.strictObject({
   binding: ReviewBindingSchema,
   projectionDigest: HashSchema,
   prompt: TextSchema.min(1).max(8 * 1024 * 1024).optional(),
-  /** Workspace-relative source files picked in the review panel, sent as attachments. */
+  /** Files attached in the review panel: workspace paths or `upload:<file>` locators. */
   attachments: z.array(z.string().min(1).max(1024)).max(MAX_IN_SCOPE_FILES).optional(),
 });
 export type AutomaticPasteContinueRequest = z.infer<typeof AutomaticPasteContinueRequestSchema>;
 
 const WorkspaceLocatorsSchema = z.array(z.string().min(1).max(1024)).max(MAX_IN_SCOPE_FILES);
+const UPLOAD_LOCATOR = /^upload:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-([^\\/:\0]{1,128})$/;
+const MAX_UPLOAD_BYTES = 1024 * 1024;
 
 export interface AutomaticPasteAttachment {
   readonly type: "file";
@@ -221,11 +230,13 @@ export type AutomaticPasteDispatch = (
   attachments: readonly AutomaticPasteAttachment[],
 ) => Promise<void>;
 
-export interface WorkspaceFileSelectionResult {
-  /** Diagnostic captures and other text, inserted into the prompt so they can be reduced. */
-  readonly inline: Array<{ path: string; content: string }>;
-  /** Source files, attached to the sent prompt instead of being pasted into it. */
-  readonly attached: Array<{ path: string; lines: number }>;
+/** One file shown as an attachment chip in the review panel. */
+export interface PanelAttachmentChip {
+  readonly locator: string;
+  readonly path: string;
+  readonly lines: number;
+  /** `attach` sends the file unchanged; `reduce` sends its reduced copy. */
+  readonly mode: "attach" | "reduce";
 }
 
 export type AutomaticPasteCapture = Pick<ExpandedCopilotPastedTextPrompt, "request" | "sources">;
@@ -336,29 +347,41 @@ function inScopeReferencesFor(
   return references;
 }
 
+function reducedSourceText(
+  artifact: IntakeOutput["sources"][number]["artifact"],
+  document: ValidatedPreparation["document"],
+): string {
+  return document.mappings
+    .filter((mapping) => mapping.source.artifactId === artifact.id)
+    .map((mapping) => mapping.kind === "retained"
+      ? sliceSource(artifact.content, mapping.source.range)
+      : omissionNote(document, mapping.transformationId))
+    .join("")
+    .trim();
+}
+
+// Logs and other text attached in the review panel travel as their reduced copy.
+const PANEL_REDUCED_SOURCE_ID = /^attached-file-\d+$/;
+
 function suggestedPromptForData(
   intake: IntakeOutput,
   document: ValidatedPreparation["document"],
   references: ReadonlyMap<string, InScopeFileRecord> = new Map(),
 ): string {
-  const evidence = intake.sources.filter(({ artifact }) => !references.has(artifact.id));
+  const evidence = intake.sources.filter(({ artifact }) =>
+    !references.has(artifact.id) && !PANEL_REDUCED_SOURCE_ID.test(artifact.id));
   const sections = evidence.map(({ artifact }) => {
-    const content = document.mappings
-      .filter((mapping) => mapping.source.artifactId === artifact.id)
-      .map((mapping) => mapping.kind === "retained"
-        ? sliceSource(artifact.content, mapping.source.range)
-        : omissionNote(document, mapping.transformationId))
-      .join("")
-      .trim();
+    const content = reducedSourceText(artifact, document);
     return evidence.length === 1
       ? content
       : `${artifact.name}:\n${content}`;
   });
-  // The model already has these files through "+", so the prompt names them instead of
-  // repeating the pasted copy. Files picked in the review panel travel as attachments.
+  // The model already has these files through "+" or the panel, so the prompt names them
+  // instead of repeating the pasted copy. A panel file that was never pasted is just attached.
   const notes = intake.sources.flatMap(({ artifact }) => {
     const record = references.get(artifact.id);
-    return record === undefined || record.origin === "canvas" ? [] : [inScopeReferenceNote(record)];
+    return record === undefined || (record.origin === "canvas" && record.pastedCopy !== true)
+      ? [] : [inScopeReferenceNote(record)];
   });
   return [
     intake.request ?? DEFAULT_REQUEST,
@@ -708,11 +731,11 @@ function recordedInScopeFiles(state: AutomaticPasteState): readonly InScopeFileR
 
 function inScopeOptions(intake: IntakeOutput, records: readonly InScopeFileRecord[]) {
   const references = inScopeReferencesFor(intake, records);
-  // Only pasted copies are exact source blocks; files picked in the panel were never pasted.
+  // Only pasted copies are exact source blocks; a panel file that was never pasted is not one.
   const exactSourceBlocks = intake.sources
     .filter(({ artifact }) => {
       const record = references.get(artifact.id);
-      return record !== undefined && record.origin !== "canvas";
+      return record !== undefined && (record.origin !== "canvas" || record.pastedCopy === true);
     })
     .map(({ artifact }) => artifact.content);
   return exactSourceBlocks.length === 0 ? {} : { exactSourceBlocks };
@@ -730,22 +753,30 @@ function withoutDispatch(state: AutomaticPasteState): AutomaticPasteState {
 }
 
 // Records exactly the files the panel attaches now; earlier picks the user removed are dropped.
-function withCanvasAttachments(
-  state: AutomaticPasteState,
-  records: readonly InScopeFileRecord[],
-  indices: readonly number[],
-): AutomaticPasteState {
+type CanvasAttachment = z.infer<typeof CanvasAttachmentSchema>;
+
+// Records exactly the files the panel attaches now; earlier picks the user removed are dropped.
+function withCanvasAttachments(state: AutomaticPasteState, attachments: readonly CanvasAttachment[]): AutomaticPasteState {
   if (state.schemaVersion !== 2) return state;
   const { canvasAttachments: _previous, ...rest } = state;
-  const attachments = indices.flatMap((index) => {
-    const record = records[index];
-    return record === undefined ? [] : [{ path: record.displayName, lines: record.lastLine }];
-  });
-  return attachments.length === 0 ? rest : { ...rest, canvasAttachments: attachments };
+  return attachments.length === 0 ? rest : { ...rest, canvasAttachments: [...attachments] };
 }
 
-function notAttachable(path: string): string {
-  return `${path} cannot be attached: logs, other plain text and very small files are inserted into the prompt so they can be reduced.`;
+function sameLocators(left: readonly string[], right: readonly string[]): boolean {
+  const key = (values: readonly string[]) => [...new Set(values.map((value) => value.replaceAll("\\", "/")))].sort().join("\n");
+  return key(left) === key(right);
+}
+
+function uploadFileName(name: string): string {
+  const base = name.split(/[\\/]/).at(-1) ?? "";
+  const safe = base.replace(/[^A-Za-z0-9._ -]/g, "_").replace(/^[. ]+/, "").slice(0, 128).trim();
+  return safe.length === 0 ? "uploaded.txt" : safe;
+}
+
+function chipFor(locator: string, file: PanelFile): PanelAttachmentChip {
+  return file.mode === "attach"
+    ? { locator, path: file.file.displayName, lines: file.file.lastLine, mode: "attach" }
+    : { locator, path: file.displayName, lines: file.lines, mode: "reduce" };
 }
 
 // Each Copilot attachment expansion numbers its sources from one, so a later paste into the
@@ -839,6 +870,7 @@ export class AutomaticPasteWorkflow {
   readonly #statePath: string;
   readonly #originalPromptPath: string;
   readonly #withheldPath: string;
+  readonly #uploadsPath: string;
   #loaded = false;
   #state: AutomaticPasteState | null = null;
   #tail: Promise<void> = Promise.resolve();
@@ -855,6 +887,7 @@ export class AutomaticPasteWorkflow {
     this.#statePath = join(root, "state.json");
     this.#originalPromptPath = join(root, "original-prompt.txt");
     this.#withheldPath = join(root, "withheld-attachments.json");
+    this.#uploadsPath = join(root, "uploads");
     this.#onTiming = options.onTiming ?? defaultTimingSink;
     this.#telemetry = options.telemetry === undefined
       ? Promise.resolve(null)
@@ -1338,7 +1371,8 @@ export class AutomaticPasteWorkflow {
       await this.#readOriginalPrompt(state);
       const store = await this.#store();
       const inScope = await this.#inScopeFiles("", recordedInScopeFiles(state));
-      const attached = await this.#attachWorkspaceFiles(inScope, locators);
+      const panel = await this.#attachPanelFiles(inScope, locators);
+      const attached = panel.indices;
       let edited = editedEvidenceFor(prompt, state.request);
       // A reference note kept from the displayed prompt still stands for its in-scope file.
       const restored: number[] = [];
@@ -1355,6 +1389,13 @@ export class AutomaticPasteWorkflow {
       const references = new Map(separated
         .filter(({ id }) => IN_SCOPE_SOURCE_ID.test(id))
         .map((source) => [source.id, source] as const));
+      // A panel file whose pasted copy was just found is referenced exactly like a "+" file.
+      for (const [index, record] of inScope.records.entries()) {
+        if (record.origin !== "canvas") continue;
+        const { pastedCopy: _previous, ...rest } = record;
+        inScope.records[index] = references.has(inScopeSourceId(index)) || restored.includes(index)
+          ? { ...rest, pastedCopy: true } : rest;
+      }
       for (const index of [...restored, ...attached]) {
         const file = inScope.files.get(index);
         const id = inScopeSourceId(index);
@@ -1363,6 +1404,7 @@ export class AutomaticPasteWorkflow {
       }
       const sources = [
         ...separated.filter(({ id }) => !IN_SCOPE_SOURCE_ID.test(id)),
+        ...panel.reduced,
         ...[...references.values()].sort((left, right) =>
           left.id.localeCompare(right.id, undefined, { numeric: true })),
       ];
@@ -1380,7 +1422,7 @@ export class AutomaticPasteWorkflow {
       const originalTokens = state.summary.originalTokens;
       const savedTokens = Math.max(0, originalTokens - rescoredSummary.preparedTokens);
       const updated = viewFor({
-        ...withCanvasAttachments(state, inScope.records, attached),
+        ...withCanvasAttachments(state, panel.attachments),
         anchor: receipt.binding.anchorCaseHandle,
         binding: receipt.binding,
         sourceCount: sources.length,
@@ -1404,15 +1446,37 @@ export class AutomaticPasteWorkflow {
     });
   }
 
-  async #attachWorkspaceFiles(
+  async #panelFile(locator: string): Promise<PanelFile> {
+    const upload = UPLOAD_LOCATOR.exec(locator);
+    if (upload !== null) {
+      return loadPanelFile(this.#uploadsPath, locator.slice("upload:".length), "attachment", upload[2]);
+    }
+    return loadPanelFile(this.#workspaceRoot(), locator, "workspace");
+  }
+
+  async #attachPanelFiles(
     inScope: { records: InScopeFileRecord[]; files: Map<number, InScopeFile> },
     locators: readonly string[],
-  ): Promise<number[]> {
+  ): Promise<{ indices: number[]; reduced: AddedEvidence[]; attachments: CanvasAttachment[] }> {
     const indices: number[] = [];
+    const reduced: AddedEvidence[] = [];
+    const attachments: CanvasAttachment[] = [];
+    const seen = new Set<string>();
     for (const locator of locators) {
-      const selection = await loadWorkspaceSelection(this.#workspaceRoot(), locator);
-      if (selection.mode !== "attach") throw new Error(notAttachable(selection.path));
-      const { file } = selection;
+      const selected = await this.#panelFile(locator);
+      if (selected.mode === "reduce") {
+        if (seen.has(selected.path)) continue;
+        seen.add(selected.path);
+        const sourceId = `attached-file-${reduced.length + 1}`;
+        reduced.push(AddedEvidenceSchema.parse({ id: sourceId, name: selected.displayName, content: selected.content }));
+        attachments.push({
+          path: selected.displayName, lines: selected.lines, locator, mode: "reduce", hash: selected.hash, sourceId,
+        });
+        continue;
+      }
+      const { file } = selected;
+      if (seen.has(file.path)) continue;
+      seen.add(file.path);
       let index = inScope.records.findIndex((record) => record.path === file.path && record.hash === file.hash);
       if (index === -1) {
         if (inScope.records.length >= INTAKE_LIMITS.maxSources) {
@@ -1422,9 +1486,10 @@ export class AutomaticPasteWorkflow {
         index = inScope.records.length - 1;
       }
       inScope.files.set(index, file);
-      if (!indices.includes(index)) indices.push(index);
+      indices.push(index);
+      attachments.push({ path: file.displayName, lines: file.lastLine, locator, mode: "attach", hash: file.hash });
     }
-    return indices;
+    return { indices, reduced, attachments };
   }
 
   /** Workspace files for the review panel's picker; nothing is read or attached yet. */
@@ -1436,35 +1501,80 @@ export class AutomaticPasteWorkflow {
     return listWorkspaceFiles(root, query.slice(0, 256));
   }
 
-  /** Splits picked workspace files into inline evidence text and source attachments. */
-  async selectWorkspaceFiles(locators: readonly string[]): Promise<WorkspaceFileSelectionResult> {
+  /** Describes picked files as attachment chips; they count after the next rescore. */
+  async describeAttachments(locators: readonly string[]): Promise<PanelAttachmentChip[]> {
     const paths = WorkspaceLocatorsSchema.min(1).parse(locators);
     return this.#exclusive(async () => {
       await this.#load();
       if (this.#state?.stage !== "awaiting-decision") {
         throw new Error("No automatic paste review is awaiting evidence.");
       }
-      const result: WorkspaceFileSelectionResult = { inline: [], attached: [] };
-      for (const locator of paths) {
-        const selection = await loadWorkspaceSelection(this.#workspaceRoot(), locator);
-        if (selection.mode === "attach") {
-          result.attached.push({ path: selection.file.displayName, lines: selection.file.lastLine });
-        } else {
-          result.inline.push({ path: selection.path, content: selection.content });
-        }
-      }
-      return result;
+      const chips: PanelAttachmentChip[] = [];
+      for (const locator of paths) chips.push(chipFor(locator, await this.#panelFile(locator)));
+      return chips;
     });
   }
 
-  async #resolveAttachments(locators: readonly string[]): Promise<AutomaticPasteAttachment[]> {
+  /**
+   * Copies a file uploaded in the panel into the session folder, as Copilot's "+" does, so it
+   * can be attached by path like a workspace file.
+   */
+  async storeUpload(name: string, content: string): Promise<PanelAttachmentChip> {
+    if (typeof content !== "string" || content.length === 0) throw new Error("The uploaded file is empty.");
+    if (Buffer.byteLength(content, "utf8") > MAX_UPLOAD_BYTES) {
+      throw new Error("Uploaded files are limited to 1 MiB each.");
+    }
+    return this.#exclusive(async () => {
+      await this.#load();
+      if (this.#state?.stage !== "awaiting-decision") {
+        throw new Error("No automatic paste review is awaiting evidence.");
+      }
+      const fileName = `${randomUUID()}-${uploadFileName(name)}`;
+      await mkdir(this.#uploadsPath, { recursive: true });
+      await writeFile(join(this.#uploadsPath, fileName), content, { encoding: "utf8", flag: "wx" });
+      const locator = `upload:${fileName}`;
+      return chipFor(locator, await this.#panelFile(locator));
+    });
+  }
+
+  /**
+   * The files sent with a panel decision. They must be the files the latest rescore scored;
+   * each is re-read so a file edited since then is not sent under a stale score.
+   */
+  async #resolveAttachments(
+    state: AutomaticPasteState,
+    locators: readonly string[],
+    review: ValidatedReview,
+    original: boolean,
+  ): Promise<AutomaticPasteAttachment[]> {
+    const recorded = state.schemaVersion === 2 ? state.canvasAttachments ?? [] : [];
+    const scored = recorded.map((entry) => entry.locator ?? entry.path);
+    if (!sameLocators(locators, scored)) {
+      throw new Error("The attached files changed since the last rescore. Rescore before continuing.");
+    }
     const attachments: AutomaticPasteAttachment[] = [];
-    for (const locator of locators) {
-      const selection = await loadWorkspaceSelection(this.#workspaceRoot(), locator);
-      if (selection.mode !== "attach") throw new Error(notAttachable(selection.path));
-      const key = selection.file.displayName.toLowerCase();
-      if (attachments.some(({ displayName }) => displayName.toLowerCase() === key)) continue;
-      attachments.push({ type: "file", path: selection.file.path, displayName: selection.file.displayName });
+    for (const entry of recorded) {
+      const selected = await this.#panelFile(entry.locator ?? entry.path);
+      const current = selected.mode === "attach" ? selected.file.hash : selected.hash;
+      if (entry.hash !== undefined && entry.hash !== current) {
+        throw new Error(`${entry.path} changed since the last rescore. Rescore before continuing.`);
+      }
+      if (selected.mode === "attach" || original) {
+        const path = selected.mode === "attach" ? selected.file.path : selected.path;
+        attachments.push({ type: "file", path, displayName: entry.path });
+        continue;
+      }
+      const artifact = review.preparation.root.intake.sources
+        .map((source) => source.artifact)
+        .find((candidate) => candidate.id === entry.sourceId);
+      if (artifact === undefined) {
+        throw new Error(`${entry.path} is not part of the current review. Rescore before continuing.`);
+      }
+      const directory = join(this.#root, "outgoing", artifact.hash.slice("sha256:".length, "sha256:".length + 16));
+      const path = join(directory, uploadFileName(entry.path.split("/").at(-1) ?? entry.path));
+      await mkdir(directory, { recursive: true });
+      await writeFile(path, `${reducedSourceText(artifact, review.preparation.document)}\n`, "utf8");
+      attachments.push({ type: "file", path, displayName: `${entry.path} (reduced)` });
     }
     return attachments;
   }
@@ -1540,7 +1650,12 @@ export class AutomaticPasteWorkflow {
       if (current.schemaVersion !== 2) {
         throw new Error("This automatic paste review has no exact displayed projection binding. Refresh the review before continuing.");
       }
-      const attachments = await this.#resolveAttachments(request.attachments ?? []);
+      const attachments = await this.#resolveAttachments(
+        current,
+        request.attachments ?? [],
+        accepted.review,
+        choice === "rejected",
+      );
       const matchesAssessment = hashText(prompt) === request.projectionDigest;
       // This first stage assesses the suggested projection only. Never carry its
       // advice into a different edited/original dispatch as though it were current.

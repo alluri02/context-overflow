@@ -180,20 +180,20 @@ are local but are not encrypted or redacted.
 
 Type `@` or choose **Add evidence** to add more context to the edited prompt:
 
-- **Add workspace files** lists files under the session's workspace folder
-  (dependency and VCS folders are skipped). You can select several files at
-  once. Source and config files are attached to the prompt the panel sends,
-  instead of being pasted into it, and still count toward the rescored evidence.
-  Logs, test output and other text are inserted inline so they can be reduced.
-- **Upload file contents** inserts one or more files from anywhere on your
-  computer inline. The browser cannot reveal their paths, so they cannot be
-  attached.
+- **Attach files** works like Copilot's "+". Pick several files from the
+  session's workspace folder at once (dependency and VCS folders are skipped),
+  or choose **Upload from this computer…** for files elsewhere; uploads are
+  copied into the session folder, as "+" does. Every file becomes an attachment
+  chip. Source and config files are attached unchanged; logs, test output and
+  other text are attached as their reduced copy. Attached files count as
+  supplied evidence, including for the named-file check, once you rescore.
 - **Add terminal output** inserts a pasted terminal capture inline.
 
-Rescoring opens a fresh local evidence review; going ahead with the edited
-prompt sends exactly the text currently shown in the editor, together with the
-listed attachments. The local canonical receipt still retains source provenance
-and reversible omissions.
+Rescoring opens a fresh local evidence review; going ahead sends exactly the
+text currently shown in the editor together with the attachments scored by the
+latest rescore. Change the attachments and the panel asks you to rescore first.
+The local canonical receipt still retains source provenance and reversible
+omissions.
 The reduced prompt stays focused on the supplied evidence; missing evidence is
 shown in the canvas and enforced by the local gate. While the canvas awaits a
 decision, the turn Copilot starts for the intercepted prompt is stopped, prompts

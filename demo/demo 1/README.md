@@ -19,8 +19,9 @@ an explicit truncation marker.
   generated prompt; use the bounded attachment for normal rescore.
 - `missing evidence/truncated-trace.txt` - one small trace continuation to
   paste into the review canvas instead of selecting a file.
-- `missing evidence/source snapshots/` - optional source files named by the
-  visible stack frames.
+- `missing evidence/source snapshots/src/` - source files at the paths the
+  stack frames name (`src/orders/calculate-total.ts`,
+  `src/reservations/clock.ts`, `src/delivery/cutoff.ts`, `src/returns/credit.ts`).
 - `alternate/prompt-node-v8.txt` - separate 438-line Node/V8 stress packet
   with four independent failures.
 - `demo-1.json` - machine-readable scenario metadata.
@@ -37,9 +38,15 @@ an explicit truncation marker.
 5. Confirm that the canvas shows a fresh pending review, the trace
    continuation is present, the binding/revision changed, and the send count
    is still zero.
-6. Start again from `prompt.txt` to test file additions. Use `@ Add evidence`
-   -> `Add file` with `missing evidence/missing-failure-blocks.txt` or one
-   source snapshot, then rescore and confirm a fresh review.
+6. Start again from `prompt.txt` to test file additions. Open this folder as
+   the Copilot project, choose `@ Add evidence` -> `Attach files`, tick
+   `missing evidence/source snapshots/src/reservations/clock.ts`,
+   `missing evidence/source snapshots/src/orders/calculate-total.ts` and
+   `missing evidence/missing-failure-blocks.txt`, then rescore. The two source
+   files leave the named-file list; the added failure blocks name
+   `src/delivery/cutoff.ts` and `src/returns/credit.ts`, which you can attach
+   next. **Upload from this computer…** works the same way, because uploads are
+   matched by file name.
 7. Only after reviewing the latest receipt, click **Go ahead with edited
    prompt**. Confirm that exactly one prompt is sent and it matches the latest
    displayed suggested prompt.

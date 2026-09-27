@@ -35,6 +35,13 @@ interface CanvasAttachment {
   displayName: string;
 }
 
+interface CanvasChip {
+  locator: string;
+  path: string;
+  lines: number;
+  mode: "attach" | "reduce";
+}
+
 test("automatic paste canvas asks one decision and drives evidence and Go ahead callbacks", async (context) => {
   const module = await import(new URL("../apps/plugin/copilot-extension/context-overflow/paste-canvas.mjs", import.meta.url).href) as {
     startAutomaticPasteCanvas(options: {
@@ -43,10 +50,8 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
         addEvidence(content: string): Promise<CanvasState>;
         rescoreEditedPrompt(prompt: string, attachments?: string[]): Promise<CanvasState>;
         listWorkspaceFiles(query: string): Promise<{ files: Array<{ path: string; attachable: boolean }>; truncated: boolean }>;
-        selectWorkspaceFiles(paths: string[]): Promise<{
-          inline: Array<{ path: string; content: string }>;
-          attached: Array<{ path: string; lines: number }>;
-        }>;
+        describeAttachments(paths: string[]): Promise<CanvasChip[]>;
+        storeUpload(name: string, content: string): Promise<CanvasChip>;
         continueWithPreparedContext(
           expected: unknown,
           onContinue?: (prompt: string, attachments?: CanvasAttachment[]) => Promise<void>,
@@ -96,6 +101,7 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   let presentedRequest: unknown;
   let listedQuery: string | undefined;
   let selectedPaths: string[] | undefined;
+  let uploaded: { name: string; content: string } | undefined;
   const attachment: CanvasAttachment = { type: "file", path: "C:\\work\\src\\RateTable.cs", displayName: "src/RateTable.cs" };
   const opened = await module.startAutomaticPasteCanvas({
     workflow: {
@@ -118,12 +124,16 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
           truncated: false,
         };
       },
-      async selectWorkspaceFiles(paths) {
+      async describeAttachments(paths) {
         selectedPaths = paths;
-        return {
-          inline: [{ path: "logs/settlement.log", content: "FAIL Settlement" }],
-          attached: [{ path: "src/RateTable.cs", lines: 120 }],
-        };
+        return [
+          { locator: "src/RateTable.cs", path: "src/RateTable.cs", lines: 120, mode: "attach" },
+          { locator: "logs/settlement.log", path: "logs/settlement.log", lines: 900, mode: "reduce" },
+        ];
+      },
+      async storeUpload(name, content) {
+        uploaded = { name, content };
+        return { locator: "upload:00000000-0000-4000-8000-000000000000-notes.log", path: "notes.log", lines: 1, mode: "reduce" };
       },
       async continueWithPreparedContext(expected, dispatch) {
         continueRequest = expected;
@@ -182,8 +192,9 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   assert.match(pageText, /id="cancel-terminal"/);
   assert.match(pageText, /id="mention-menu"/);
   assert.match(pageText, /id="file-input"[^>]*\bmultiple\b/);
-  assert.match(pageText, /Add workspace files/);
-  assert.match(pageText, /Upload file contents/);
+  assert.match(pageText, /Attach files/);
+  assert.match(pageText, /Upload from this computer/);
+  assert.doesNotMatch(pageText, /Upload file contents|Add workspace files/);
   assert.match(pageText, /id="file-picker"/);
   assert.match(pageText, /id="attachment-list"/);
   assert.match(pageText, /id="terminal-input"/);
@@ -237,10 +248,18 @@ test("automatic paste canvas asks one decision and drives evidence and Go ahead 
   });
   assert.equal(picked.status, 200);
   assert.deepEqual(selectedPaths, ["src/RateTable.cs", "logs/settlement.log"]);
-  assert.deepEqual(await picked.json(), {
-    inline: [{ path: "logs/settlement.log", content: "FAIL Settlement" }],
-    attached: [{ path: "src/RateTable.cs", lines: 120 }],
+  assert.deepEqual((await picked.json() as CanvasChip[]).map(({ path, mode }) => ({ path, mode })), [
+    { path: "src/RateTable.cs", mode: "attach" },
+    { path: "logs/settlement.log", mode: "reduce" },
+  ]);
+  const upload = await fetch(`${location.origin}/api/uploads`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: "notes.log", content: "FAIL Settlement" }),
   });
+  assert.equal(upload.status, 200);
+  assert.deepEqual(uploaded, { name: "notes.log", content: "FAIL Settlement" });
+  assert.equal((await upload.json() as CanvasChip).path, "notes.log");
   const nothingPicked = await fetch(`${location.origin}/api/files`, {
     method: "POST",
     headers,

@@ -194,11 +194,22 @@ function parseSourceFacts(
   };
 }
 
+const DIAGNOSTIC_ARTIFACT_TYPES: ReadonlySet<string> = new Set(["test-output", "build-output", "stack-trace", "log"]);
+
+// A source file or diff attached as evidence records code, not a run. Statements in it such
+// as `throw new Error(...)` are not observed failures, so it contributes none.
+function isCodeOnlyArtifact(classification: EvidenceLedger["intake"]["sources"][number]["classification"]): boolean {
+  const types = classification.candidates.map(({ type }) => type);
+  return types.length > 0
+    && types.every((type) => type === "source" || type === "diff")
+    && !types.some((type) => DIAGNOSTIC_ARTIFACT_TYPES.has(type));
+}
+
 export function parseDiagnosticFacts(ledger: EvidenceLedger): DiagnosticFacts {
-  const sourceFacts = ledger.intake.sources.map(({ artifact }) => parseSourceFacts(
+  const sourceFacts = ledger.intake.sources.map(({ artifact, classification }) => parseSourceFacts(
     artifact.id,
     artifact.content,
-    ledger.evidence,
+    isCodeOnlyArtifact(classification) ? [] : ledger.evidence,
     ledger.warnings.filter((warning) => warning.source.artifactId === artifact.id),
   ));
   const targets = [...new Set(sourceFacts.map((facts) => facts.target))];

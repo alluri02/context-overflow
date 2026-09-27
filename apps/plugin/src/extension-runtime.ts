@@ -54,7 +54,7 @@ export type {
   AutomaticPastePromptResult,
   AutomaticPasteState,
   AutomaticPasteSummary,
-  WorkspaceFileSelectionResult,
+  PanelAttachmentChip,
 } from "./paste-workflow.js";
 export type { WorkspaceFileEntry, WorkspaceFileListing } from "./workspace-files.js";
 export type {

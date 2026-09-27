@@ -235,10 +235,10 @@ workspace file), CQ-01 records the exact match and the reduced prompt names the
 file and its line range, for example `[total.ts lines 1-3: identical to the
 attached file …; pasted copy omitted.]`, instead of repeating it. Rescoring keeps
 those references, and a copy added through "@ Add evidence" becomes one too.
-Files picked with **Add workspace files** in the panel are read from the session
-workspace: source and config files are sent as attachments of the approved
-prompt and scored without being pasted, while logs and other text are inserted
-inline.
+Files attached with **Attach files** in the panel (picked from the session
+workspace or uploaded) behave like "+": source and config files are sent
+unchanged as attachments of the approved prompt, logs and other text are sent as
+their reduced copy, and both count as supplied sources when rescored.
 Logs, test output and other diagnostic files stay inline so they can be reduced,
 and files that were not attached, or whose pasted copy differs, are left as
 pasted. Canvas ID `context-overflow-paste-review` opens

@@ -1,0 +1,15 @@
+$ redis-cli -h 10.0.4.12 slowlog get 2
+1) 1) (integer) 4411
+   2) (integer) 1790460018
+   3) (integer) 5230114
+   4) 1) "EVALSHA"
+      2) "9b1f0e2c"
+      3) "1"
+      4) "lease:8841"
+2) 1) (integer) 4410
+   2) (integer) 1790460012
+   3) (integer) 11874
+   4) 1) "BGSAVE"
+$ redis-cli -h 10.0.4.12 config get save
+1) "save"
+2) "60 1"

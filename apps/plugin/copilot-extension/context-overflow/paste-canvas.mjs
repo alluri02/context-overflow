@@ -422,25 +422,25 @@ textarea {
     <h2>Suggested next steps</h2>
     <ol id="suggestions" class="suggestions"></ol>
     <h2>Suggested reduced prompt</h2>
-    <p class="muted prompt-help">Edit the prompt, then rescore or continue. Type <code>@</code> to add workspace files, uploaded file contents or a terminal capture.</p>
+    <p class="muted prompt-help">Edit the prompt, then rescore or continue. Type <code>@</code> to attach files or insert a terminal capture.</p>
     <textarea id="suggested-prompt" class="prompt-preview" aria-label="Suggested reduced prompt" spellcheck="false" maxlength="8388608"></textarea>
     <div class="prompt-tools">
       <button id="mention-toggle" type="button">@ Add evidence</button>
-      <span class="muted">Attach workspace source files, or insert logs and terminal output so they can be reduced.</span>
+      <span class="muted">Attach files like Copilot's +, or insert terminal output.</span>
     </div>
     <div id="mention-menu" class="mention-menu hidden" role="menu" aria-label="Add evidence">
-      <button id="add-file" type="button" role="menuitem">Add workspace files</button>
-      <button id="upload-file" type="button" role="menuitem">Upload file contents</button>
+      <button id="add-file" type="button" role="menuitem">Attach files</button>
       <button id="add-terminal" type="button" role="menuitem">Add terminal output</button>
     </div>
-    <input id="file-input" class="hidden" type="file" multiple accept=".txt,.log,.out,.json,.xml,.yaml,.yml,.md,.csv,.ts,.tsx,.js,.jsx,.py,.java,.cs,.go,.rs,.cpp,.h">
+    <input id="file-input" class="hidden" type="file" multiple>
     <div id="file-picker" class="file-picker hidden">
-      <label for="file-search"><strong>Workspace files</strong></label>
-      <input id="file-search" type="search" placeholder="Filter by path, for example: src orders" autocomplete="off" spellcheck="false">
+      <label for="file-search"><strong>Attach files</strong></label>
+      <input id="file-search" type="search" placeholder="Filter workspace files, for example: src orders" autocomplete="off" spellcheck="false">
       <ul id="file-results" class="file-results" aria-label="Workspace files"></ul>
-      <p id="file-picker-note" class="muted">Source files are attached to the sent prompt. Logs and other text are inserted inline so they can be reduced.</p>
+      <p id="file-picker-note" class="muted">Source files are attached unchanged. Logs and other text are attached as a reduced copy.</p>
       <div class="actions">
-        <button id="insert-files" class="primary" type="button" disabled>Add selected files</button>
+        <button id="insert-files" class="primary" type="button" disabled>Attach selected files</button>
+        <button id="upload-file" type="button">Upload from this computer…</button>
         <button id="cancel-files" type="button">Cancel</button>
       </div>
     </div>
@@ -503,6 +503,7 @@ let modelPrompt = null;
 let modelBusy = false;
 let attachedFiles = [];
 let attachmentsSeeded = false;
+let attachmentsDirty = false;
 const pickedPaths = new Set();
 let fileQuerySequence = 0;
 function invalidateModelAdvice() {
@@ -644,7 +645,22 @@ function keepMentionRange() {
   mentionRange = range;
 }
 function attachmentPaths() {
-  return attachedFiles.map((file) => file.path);
+  return attachedFiles.map((file) => file.locator);
+}
+function addChips(chips) {
+  let added = 0;
+  for (const chip of Array.isArray(chips) ? chips : []) {
+    if (!chip || !canvasText(chip.locator) || !canvasText(chip.path)) continue;
+    if (attachedFiles.some((entry) => entry.locator === chip.locator)) continue;
+    attachedFiles.push({ locator: chip.locator, path: chip.path, lines: chip.lines, mode: chip.mode === "reduce" ? "reduce" : "attach" });
+    added++;
+  }
+  if (added > 0) {
+    attachmentsDirty = true;
+    if (modelReviewEnabled) invalidateModelAdvice();
+  }
+  renderAttachments();
+  return added;
 }
 function renderAttachments() {
   const list = byId("attachment-list");
@@ -654,25 +670,29 @@ function renderAttachments() {
     const item = document.createElement("li");
     const name = document.createElement("span");
     name.textContent = file.path + (Number.isSafeInteger(file.lines) ? " · " + file.lines + " lines" : "");
+    const kind = document.createElement("span");
+    kind.className = "file-kind";
+    kind.textContent = file.mode === "reduce" ? "reduced copy" : "attached";
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "Remove";
     remove.setAttribute("aria-label", "Remove " + file.path);
     remove.disabled = !pending;
     remove.addEventListener("click", () => {
-      attachedFiles = attachedFiles.filter((entry) => entry.path !== file.path);
+      attachedFiles = attachedFiles.filter((entry) => entry.locator !== file.locator);
+      attachmentsDirty = true;
       renderAttachments();
       if (modelReviewEnabled) invalidateModelAdvice();
       byId("notice").textContent = "Attachment removed. Rescore to update the evidence score.";
     });
-    item.append(name, remove);
+    item.append(name, kind, remove);
     list.append(item);
   }
   setHidden(byId("attachments"), attachedFiles.length === 0);
 }
 function updateFileSelection() {
   const count = pickedPaths.size;
-  byId("insert-files").textContent = count > 0 ? "Add " + count + " selected file" + (count === 1 ? "" : "s") : "Add selected files";
+  byId("insert-files").textContent = count > 0 ? "Attach " + count + " selected file" + (count === 1 ? "" : "s") : "Attach selected files";
   byId("insert-files").disabled = count === 0 || displayedState?.stage !== "awaiting-decision";
 }
 function hideFilePicker() {
@@ -683,7 +703,7 @@ function hideFilePicker() {
 async function searchWorkspaceFiles() {
   const sequence = ++fileQuerySequence;
   const results = byId("file-results");
-  const note = "Source files are attached to the sent prompt. Logs and other text are inserted inline so they can be reduced.";
+  const note = "Source files are attached unchanged. Logs and other text are attached as a reduced copy.";
   try {
     const listing = await request("/api/files?q=" + encodeURIComponent(byId("file-search").value));
     if (sequence !== fileQuerySequence) return;
@@ -706,7 +726,7 @@ async function searchWorkspaceFiles() {
       name.textContent = entry.path;
       const kind = document.createElement("span");
       kind.className = "file-kind";
-      kind.textContent = entry.attachable ? "attach" : "inline";
+      kind.textContent = entry.attachable ? "attach" : "reduced copy";
       label.append(box, name, kind);
       item.append(label);
       results.append(item);
@@ -828,7 +848,12 @@ function render(state) {
     attachmentsSeeded = true;
     attachedFiles = (Array.isArray(state.canvasAttachments) ? state.canvasAttachments : [])
       .filter((file) => canvasText(file?.path))
-      .map((file) => ({ path: file.path, lines: file.lines }));
+      .map((file) => ({
+        locator: canvasText(file.locator) ? file.locator : file.path,
+        path: file.path,
+        lines: file.lines,
+        mode: file.mode === "reduce" ? "reduce" : "attach",
+      }));
   }
   renderAttachments();
   byId("go-original").disabled = !pending;
@@ -885,6 +910,10 @@ async function refresh() {
 }
 async function continueReview(path, prompt, message) {
   if (modelBusy) return;
+  if (attachmentsDirty) {
+    byId("notice").textContent = "The attached files changed. Rescore so the evidence score includes them before continuing.";
+    return;
+  }
   modelSequence++;
   byId("notice").textContent = message;
   for (const button of document.querySelectorAll("button")) button.disabled = true;
@@ -941,40 +970,35 @@ byId("insert-files").addEventListener("click", async () => {
   const paths = [...pickedPaths];
   if (paths.length === 0 || displayedState?.stage !== "awaiting-decision") return;
   byId("insert-files").disabled = true;
-  byId("notice").textContent = "Reading the selected workspace files…";
+  byId("notice").textContent = "Reading the selected files…";
   try {
-    const selection = await request("/api/files", { method: "POST", body: JSON.stringify({ paths }) });
-    const inline = Array.isArray(selection.inline) ? selection.inline : [];
-    const attached = Array.isArray(selection.attached) ? selection.attached : [];
-    for (const file of inline) insertEvidence("File: " + file.path, file.content);
-    for (const file of attached) {
-      if (!attachedFiles.some((entry) => entry.path === file.path)) attachedFiles.push({ path: file.path, lines: file.lines });
-    }
+    const added = addChips(await request("/api/files", { method: "POST", body: JSON.stringify({ paths }) }));
     hideFilePicker();
-    renderAttachments();
-    if (modelReviewEnabled) invalidateModelAdvice();
-    const added = [];
-    if (attached.length > 0) added.push(attached.length + " attached");
-    if (inline.length > 0) added.push(inline.length + " inserted inline");
-    byId("notice").textContent = "Files added (" + added.join(", ") + "). Rescore to update the evidence score.";
+    byId("notice").textContent = added + " file" + (added === 1 ? "" : "s") + " attached. Rescore to update the evidence score.";
   } catch (error) {
-    byId("notice").textContent = error instanceof Error ? error.message : "The selected files could not be added.";
+    byId("notice").textContent = error instanceof Error ? error.message : "The selected files could not be attached.";
     updateFileSelection();
   }
 });
 byId("upload-file").addEventListener("click", () => {
-  keepMentionRange();
   byId("file-input").click();
 });
 byId("file-input").addEventListener("change", async (event) => {
   const files = [...(event.target.files || [])];
   event.target.value = "";
+  let added = 0;
   for (const file of files) {
     try {
-      insertEvidence("File: " + file.name, await file.text());
+      const chip = await request("/api/uploads", { method: "POST", body: JSON.stringify({ name: file.name, content: await file.text() }) });
+      added += addChips([chip]);
     } catch (error) {
-      byId("notice").textContent = error instanceof Error ? error.message : "The selected file could not be read.";
+      byId("notice").textContent = (error instanceof Error ? error.message : "The selected file could not be read.") + " (" + file.name + ")";
+      return;
     }
+  }
+  if (added > 0) {
+    hideFilePicker();
+    byId("notice").textContent = added + " file" + (added === 1 ? "" : "s") + " attached. Rescore to update the evidence score.";
   }
 });
 byId("add-terminal").addEventListener("click", () => {
@@ -1009,6 +1033,8 @@ byId("rescore").addEventListener("click", async () => {
   for (const button of document.querySelectorAll("button")) button.disabled = true;
   try {
     await show(await request("/api/rescore", { method: "POST", body: JSON.stringify({ prompt, attachments: attachmentPaths() }) }));
+    attachmentsDirty = false;
+    renderAttachments();
     byId("notice").textContent = "Prompt rescored. Review the updated receipt before continuing.";
   } catch (error) { byId("notice").textContent = error.message; await refresh(); }
 });
@@ -1091,13 +1117,24 @@ export async function startAutomaticPasteCanvas({ workflow, onContinue, modelRev
             }
             if (request.method === "POST" && url.pathname === "/api/files") {
                 const body = await readJson(request);
-                if (typeof workflow.selectWorkspaceFiles !== "function") {
-                    throw new Error("Workspace file selection is unavailable in this host.");
+                if (typeof workflow.describeAttachments !== "function") {
+                    throw new Error("Attaching files is unavailable in this host.");
                 }
                 if (!Array.isArray(body.paths) || body.paths.length === 0) {
                     throw new Error("Choose at least one workspace file.");
                 }
-                sendJson(response, 200, await workflow.selectWorkspaceFiles(body.paths), nonce);
+                sendJson(response, 200, await workflow.describeAttachments(body.paths), nonce);
+                return;
+            }
+            if (request.method === "POST" && url.pathname === "/api/uploads") {
+                const body = await readJson(request);
+                if (typeof workflow.storeUpload !== "function") {
+                    throw new Error("Uploading files is unavailable in this host.");
+                }
+                if (typeof body.name !== "string" || typeof body.content !== "string") {
+                    throw new Error("Choose a text file to upload.");
+                }
+                sendJson(response, 200, await workflow.storeUpload(body.name, body.content), nonce);
                 return;
             }
             if (request.method === "POST" && url.pathname === "/api/rescore") {

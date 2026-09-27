@@ -1,0 +1,13 @@
+{
+  "name": "pricing-service",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:ci": "vitest run --reporter=tap-flat --reporter=default"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.4"
+  }
+}

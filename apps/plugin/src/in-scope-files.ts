@@ -22,6 +22,8 @@ export interface InScopeFileRecord {
   readonly lastLine: number;
   /** Set for files picked in the review panel, which are attached rather than pasted. */
   readonly origin?: "canvas" | undefined;
+  /** A panel file whose whole content was also pasted; the copy became a reference, as with "+". */
+  readonly pastedCopy?: true | undefined;
 }
 
 export interface InScopeFile extends InScopeFileRecord {
@@ -245,24 +247,48 @@ export async function loadRecordedInScopeFile(
   }
 }
 
-export type WorkspaceSelection =
+/**
+ * A file attached in the review panel. Source and config files are attached unchanged, like
+ * Copilot's "+"; diagnostic captures and other text are attached as their reduced copy.
+ */
+export type PanelFile =
   | { readonly mode: "attach"; readonly file: InScopeFile }
-  | { readonly mode: "inline"; readonly path: string; readonly content: string };
+  | {
+    readonly mode: "reduce";
+    readonly path: string;
+    readonly displayName: string;
+    readonly content: string;
+    readonly hash: string;
+    readonly lines: number;
+  };
 
 /**
- * Reads a workspace file picked in the review panel. Source files are attached to the sent
- * prompt; diagnostic captures and other text stay inline so the reducer can shrink them.
+ * Reads one file from a confined directory: the session workspace (display name = its
+ * workspace path) or the panel's upload folder (display name = the uploaded file name).
  */
-export async function loadWorkspaceSelection(sourceRoot: string, locator: string): Promise<WorkspaceSelection> {
+export async function loadPanelFile(
+  root: string,
+  locator: string,
+  kind: InScopeFileKind,
+  displayName?: string,
+): Promise<PanelFile> {
   const parts = locator.split(/[\\/]/).filter((part) => part.length > 0 && part !== ".");
   const path = parts.join("/");
   if (path.length === 0 || isAbsolute(locator) || parts.includes("..")) {
     throw new Error("Choose a file inside this session's workspace folder.");
   }
-  const scope = await LocalFileScope.open(sourceRoot);
+  const scope = await LocalFileScope.open(root);
   const content = await readScoped(scope, path);
-  const file = referenceableName(path) ? inScopeFile("workspace", resolve(scope.directory, path), path, content) : null;
-  return file === null ? { mode: "inline", path, content } : { mode: "attach", file };
+  const name = displayName ?? path;
+  const absolute = resolve(scope.directory, path);
+  const file = referenceableName(name) ? inScopeFile(kind, absolute, name, content) : null;
+  if (file !== null) return { mode: "attach", file };
+  if (content.trim().length === 0) throw new Error(`${name} is empty.`);
+  return { mode: "reduce", path: absolute, displayName: name, content, hash: hashText(content), lines: countLines(content) };
+}
+
+function countLines(text: string): number {
+  return text.length === 0 ? 0 : text.split(/\r\n|\n|\r/).length;
 }
 
 export function inScopeFileRecord(file: InScopeFile): InScopeFileRecord {
