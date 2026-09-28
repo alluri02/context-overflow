@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { AuditError, AuditFilterSchema, AUDIT_LIMITS } from "./contracts.js";
-import type { AuditEvent, AuditFilter, AuditManifest, EventOf } from "./contracts.js";
+import type { AuditEvent, AuditEvidenceCoverage, AuditFilter, AuditManifest, EventOf } from "./contracts.js";
 import type {
   AuditAssessmentMetrics, AuditDashboardData, AuditIssue, AuditMetrics, AuditOfferView,
+  AuditEvidenceCoverageMetrics, AuditEvidenceCoverageParameterMetric, AuditEvidenceCoverageView,
   AuditModelSelectionMetrics, AuditModelSelectionView, AuditPreparationView, AuditReason,
-  AuditSessionDetail, AuditSessionSummary, AuditTrendPoint, ContextSignalId,
+  AuditSessionDetail, AuditSessionSummary, AuditTrendPoint, ContextSignalId, CoverageWorkflow,
 } from "./dashboard.js";
 import type { AuditDataset, AuditSessionRecords } from "./reader.js";
 import { auditIssue, logicalEvent } from "./reader.js";
@@ -17,6 +18,31 @@ const METRIC_COUNTS = [
   "unknownSubmissions", "excludedWorkflows",
 ] as const;
 const CONTEXT_SIGNAL_IDS: ContextSignalId[] = ["CQ-01", "CQ-02", "CQ-03", "CQ-04", "CQ-05", "CQ-06", "CQ-07"];
+const COVERAGE_WORKFLOWS: CoverageWorkflow[] = ["ci-failure", "bug-fix"];
+
+function coverageView(coverage: AuditEvidenceCoverage | null): AuditEvidenceCoverageView | null {
+  return coverage === null ? null : {
+    workflow: coverage.workflow,
+    status: coverage.status,
+    coverage: coverage.coverage,
+    verdict: coverage.verdict,
+    action: coverage.action,
+    hasConflicts: coverage.hasConflicts,
+    thresholds: { ...coverage.thresholds },
+    evaluatedEvidence: coverage.evidenceSet.evaluatedOccurrenceCount,
+    totalEvidence: coverage.evidenceSet.totalOccurrenceCount,
+    evidenceTruncated: coverage.evidenceSet.truncated,
+    parameters: coverage.parameters.map((parameter) => ({
+      id: parameter.id,
+      status: parameter.status,
+      normalizedWeight: parameter.normalizedWeight,
+      earnedPoints: parameter.earnedPoints,
+      conflict: parameter.conflict,
+    })),
+    failedGateIds: [...coverage.failedGateIds],
+    reportDigest: coverage.reportDigest,
+  };
+}
 
 function add(left: number, right: number): number {
   const sum = left + right;
@@ -75,6 +101,8 @@ interface SessionAnalysis {
   latencies: number[];
   reasons: Map<string, number>;
   latestAssessments: AuditPreparationView[];
+  /** Write gates that recorded the exact Evidence Coverage report they enforced. */
+  explainedGates: number;
 }
 
 function reconcileDataset(dataset: AuditDataset, asOf: string): AuditDataset {
@@ -391,6 +419,7 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
       reason: assessment.reason, reasonTruncated: assessment.reasonTruncated,
       signals: assessment.signals,
       missingOrIncompleteEvidence: assessment.missingOrIncompleteEvidence,
+      evidenceCoverage: coverageView(snapshot.evidenceCoverage),
       pipeline: snapshot.pipeline,
     });
   }
@@ -419,11 +448,13 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
     if (end?.payload.outcome === "cancelled") metrics.cancelledSubmissions += 1;
   }
   const reasons = new Map<string, number>();
+  let explainedGates = 0;
   for (const event of events) {
     if (!valid(event)) continue;
     if (event.eventType === "evidence.updated") metrics.evidenceUpdates += 1;
     if (event.eventType === "gate.evaluated") {
       metrics.gates[event.payload.effectivePermission] += 1;
+      if (event.payload.evidenceCoverage !== null) explainedGates += 1;
       for (const reason of event.payload.reasonCodes) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
     } else if (event.eventType === "operation.failed") {
       reasons.set(event.payload.reasonCode, (reasons.get(event.payload.reasonCode) ?? 0) + 1);
@@ -463,6 +494,13 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
         signalHits: latest.signals.filter((signal) => signal.hit).length,
         missingEvidence: latest.missingOrIncompleteEvidence.length,
       },
+      latestEvidenceCoverage: latest?.evidenceCoverage === undefined || latest.evidenceCoverage === null ? null : {
+        workflow: latest.evidenceCoverage.workflow,
+        coverage: latest.evidenceCoverage.coverage,
+        verdict: latest.evidenceCoverage.verdict,
+        action: latest.evidenceCoverage.action,
+        failedGates: latest.evidenceCoverage.failedGateIds.length,
+      },
       latestModelSelection: latestModelSelection === undefined ? null : {
         status: latestModelSelection.status,
         action: latestModelSelection.action,
@@ -474,7 +512,7 @@ function analyzeSession(records: AuditSessionRecords, manifest: AuditManifest, a
     },
     events, preparations: preparationViews, offers, modelSelections: modelSelectionViews,
     issues: issues.slice(0, AUDIT_LIMITS.maxIssues),
-    latencies, reasons, latestAssessments,
+    latencies, reasons, latestAssessments, explainedGates,
   };
 }
 
@@ -507,6 +545,115 @@ function assessmentMetrics(analyses: readonly SessionAnalysis[]): AuditAssessmen
     missingEvidence: [...missing.values()].sort((left, right) =>
       right.count - left.count || left.requirement.localeCompare(right.requirement) || left.status.localeCompare(right.status)),
   };
+}
+
+function averageOf(values: readonly number[]): number | null {
+  return values.length === 0 ? null : values.reduce((total, value) => total + value, 0) / values.length;
+}
+
+/**
+ * Evidence Coverage is reported per preparation, not per workflow: every revision is a real
+ * measurement, and a workflow's first and last scored revisions show whether adding evidence
+ * actually moved the score. A preparation with no recorded report is counted as unscored
+ * rather than as a zero, because an absent measurement is not a low one.
+ */
+function evidenceCoverageMetrics(analyses: readonly SessionAnalysis[]): AuditEvidenceCoverageMetrics {
+  const preparations = analyses.flatMap((analysis) => analysis.preparations);
+  const reports = preparations.flatMap((preparation) =>
+    preparation.evidenceCoverage === null ? [] : [{ preparation, coverage: preparation.evidenceCoverage }]);
+  const metrics: AuditEvidenceCoverageMetrics = {
+    assessments: reports.length,
+    scored: 0,
+    unscored: preparations.length - reports.length,
+    averageCoverage: null,
+    acceptedAverageCoverage: null,
+    verdicts: { sufficient: 0, partial: 0, insufficient: 0, invalid: 0 },
+    actions: { proceed: 0, caution: 0, block: 0 },
+    workflows: COVERAGE_WORKFLOWS.map((workflow) => ({ workflow, count: 0 })),
+    conflicted: 0,
+    truncatedEvidenceSets: 0,
+    integrityFailures: 0,
+    improvedWorkflows: 0,
+    unchangedWorkflows: 0,
+    regressedWorkflows: 0,
+    averageCoverageGain: null,
+    parameters: [],
+    failedGates: [],
+    gates: {
+      evaluated: analyses.reduce((total, analysis) =>
+        total + analysis.summary.metrics.gates.allow + analysis.summary.metrics.gates.caution
+        + analysis.summary.metrics.gates.deny, 0),
+      explained: analyses.reduce((total, analysis) => total + analysis.explainedGates, 0),
+      allow: analyses.reduce((total, analysis) => total + analysis.summary.metrics.gates.allow, 0),
+      caution: analyses.reduce((total, analysis) => total + analysis.summary.metrics.gates.caution, 0),
+      deny: analyses.reduce((total, analysis) => total + analysis.summary.metrics.gates.deny, 0),
+    },
+  };
+  const scores: number[] = [];
+  const acceptedScores: number[] = [];
+  const parameters = new Map<string, AuditEvidenceCoverageParameterMetric & { earned: number[] }>();
+  const gateFailures = new Map<string, number>();
+  const byWorkflow = new Map<string, { first: number; last: number }>();
+  for (const { preparation, coverage } of reports) {
+    metrics.verdicts[coverage.verdict] += 1;
+    metrics.actions[coverage.action] += 1;
+    const workflow = metrics.workflows.find((entry) => entry.workflow === coverage.workflow);
+    if (workflow !== undefined) workflow.count += 1;
+    if (coverage.hasConflicts) metrics.conflicted += 1;
+    if (coverage.evidenceTruncated) metrics.truncatedEvidenceSets += 1;
+    if (coverage.status === "invalid") metrics.integrityFailures += 1;
+    if (coverage.coverage !== null) {
+      metrics.scored += 1;
+      scores.push(coverage.coverage);
+      if (preparation.contributesToSavings) acceptedScores.push(coverage.coverage);
+      const trend = byWorkflow.get(preparation.workflowId);
+      if (trend === undefined) byWorkflow.set(preparation.workflowId, { first: coverage.coverage, last: coverage.coverage });
+      else trend.last = coverage.coverage;
+    }
+    for (const parameter of coverage.parameters) {
+      const row = parameters.get(parameter.id) ?? {
+        id: parameter.id,
+        assessments: 0,
+        satisfied: 0,
+        partial: 0,
+        absent: 0,
+        conflicting: 0,
+        notApplicable: 0,
+        averageEarnedPercent: null,
+        earned: [],
+      };
+      row.assessments += 1;
+      if (parameter.status === "satisfied") row.satisfied += 1;
+      else if (parameter.status === "partial") row.partial += 1;
+      else if (parameter.status === "absent") row.absent += 1;
+      else if (parameter.status === "conflicting") row.conflicting += 1;
+      else row.notApplicable += 1;
+      if (parameter.status !== "not-applicable" && parameter.normalizedWeight > 0) {
+        row.earned.push(parameter.earnedPoints / parameter.normalizedWeight * 100);
+      }
+      parameters.set(parameter.id, row);
+    }
+    for (const id of coverage.failedGateIds) gateFailures.set(id, (gateFailures.get(id) ?? 0) + 1);
+  }
+  const gains: number[] = [];
+  for (const { first, last } of byWorkflow.values()) {
+    gains.push(last - first);
+    if (last > first) metrics.improvedWorkflows += 1;
+    else if (last < first) metrics.regressedWorkflows += 1;
+    else metrics.unchangedWorkflows += 1;
+  }
+  metrics.averageCoverage = averageOf(scores);
+  metrics.acceptedAverageCoverage = averageOf(acceptedScores);
+  metrics.averageCoverageGain = averageOf(gains);
+  metrics.parameters = [...parameters.values()]
+    .map(({ earned, ...row }) => ({ ...row, averageEarnedPercent: averageOf(earned) }))
+    .sort((left, right) =>
+      (right.absent + right.conflicting) - (left.absent + left.conflicting)
+      || left.id.localeCompare(right.id));
+  metrics.failedGates = [...gateFailures.entries()]
+    .map(([id, count]) => ({ id, count }))
+    .sort((left, right) => right.count - left.count || left.id.localeCompare(right.id));
+  return metrics;
 }
 
 function modelSelectionMetrics(analyses: readonly SessionAnalysis[]): AuditModelSelectionMetrics {
@@ -580,7 +727,7 @@ export function aggregateAudit(dataset: AuditDataset, input: unknown = {}): Audi
   const included = new Set(analyses.map((analysis) => analysis.summary.id));
   const reasonRows: AuditReason[] = [...reasons].map(([code, count]) => ({ code, count })).sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
   return {
-    schemaVersion: 1, metricDefinitionVersion: "context-overflow-metrics-v3",
+    schemaVersion: 1, metricDefinitionVersion: "context-overflow-metrics-v4",
     generatedAt: dataset.observedAt, asOf,
     counting: { basis: "context-assessment-v1", method: "estimate" },
     source: { kind: "local-files", readOnly: true, label: "Pinned local session files" },
@@ -592,7 +739,9 @@ export function aggregateAudit(dataset: AuditDataset, input: unknown = {}): Audi
       fromTime: filter.fromTime ?? null,
       toTime: filter.toTime ?? null,
     },
-    metrics, assessment: assessmentMetrics(analyses), modelSelection: modelSelectionMetrics(analyses),
+    metrics, assessment: assessmentMetrics(analyses),
+    evidenceCoverage: evidenceCoverageMetrics(analyses),
+    modelSelection: modelSelectionMetrics(analyses),
     sessions: analyses.map((analysis) => analysis.summary).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || a.id.localeCompare(b.id)),
     trend: continuousTrend(days), reasons: reasonRows,
     quality: {

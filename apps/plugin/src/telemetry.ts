@@ -7,13 +7,14 @@ import {
   LocalAuditWriter,
   ReasonCodeSchema,
   createPreparationSnapshot,
+  projectEvidenceCoverageGateFact,
   projectModelSelectionResult,
   readAuditDirectory,
 } from "@context-overflow/observability";
-import type { AuditEvent, AuditManifest } from "@context-overflow/observability";
+import type { AuditEvent, AuditEvidenceCoverageGateFact, AuditManifest } from "@context-overflow/observability";
 import type { ModelReviewView } from "@context-overflow/model-selection";
 import { PipelineReviewBindingSchema } from "@context-overflow/review";
-import type { ValidatedReview } from "@context-overflow/review";
+import type { EvidenceCoverageReceipt, ValidatedReview } from "@context-overflow/review";
 
 interface ActiveAudit {
   workflowId: string;
@@ -514,10 +515,20 @@ export class AutomaticPasteAuditRecorder {
     verdict: "invalid" | "insufficient" | "partial" | "sufficient",
     readiness: "unvalidated" | "ready" | "needs-evidence" | "blocked",
     awaitingDecision = false,
+    coverage?: EvidenceCoverageReceipt,
   ): Promise<void> {
     await this.#record(async () => {
       const current = this.#current;
       if (current === null) return;
+      let evidenceCoverage: AuditEvidenceCoverageGateFact | null = null;
+      if (coverage !== undefined) {
+        const fact = projectEvidenceCoverageGateFact(coverage);
+        // The gate is only explained by the score it actually enforced.
+        if (fact.verdict !== verdict) {
+          throw new TelemetryGuardError("The gated verdict does not match its Evidence Coverage report.");
+        }
+        evidenceCoverage = fact;
+      }
       await this.#writer.emit("gate.evaluated", {
         preparationId: current.preparationId,
         policy: "automatic-write-gate",
@@ -525,6 +536,7 @@ export class AutomaticPasteAuditRecorder {
         effectivePermission: decision,
         authorizationKind: decision === "deny" ? "none" : "automatic-go-ahead",
         reasonCodes: gateReasonCodes(decision, verdict, readiness, awaitingDecision),
+        evidenceCoverage,
       }, {
         workflowId: current.workflowId,
         causedByEventId: current.decisionEventId ?? current.presentedEventId ?? current.preparationCompletedEventId,

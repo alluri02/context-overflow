@@ -1,12 +1,20 @@
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { ContextAssessmentSchema, hashText, utf8EstimateTokenizer } from "@context-overflow/core";
+import {
+  ContextAssessmentSchema, evidenceCoverageV2Registry, hashText, utf8EstimateTokenizer,
+} from "@context-overflow/core";
 import { LocalFileScope } from "@context-overflow/intake";
 import { ModelSelectionResultSchema } from "@context-overflow/model-selection";
 import { PipelineReviewBindingSchema } from "@context-overflow/review";
-import { AuditError, AuditEventSchema, AuditManifestSchema, PreparationSnapshotSchema } from "./contracts.js";
-import type { AuditEvent, AuditEventType, AuditManifest, EventOf, PreparationSnapshot } from "./contracts.js";
-import type { AuditFlow, ContextClassification } from "./dashboard.js";
+import {
+  AuditError, AuditEventSchema, AuditEvidenceCoverageSchema, AuditManifestSchema,
+  PreparationSnapshotSchema,
+} from "./contracts.js";
+import type {
+  AuditEvent, AuditEventType, AuditEvidenceCoverage, AuditEvidenceCoverageGateFact, AuditManifest,
+  EventOf, PreparationSnapshot,
+} from "./contracts.js";
+import type { AuditFlow, ContextClassification, CoverageWorkflow } from "./dashboard.js";
 import type { AuditDataset } from "./reader.js";
 import { projectModelSelectionResult } from "./model-selection.js";
 import { projectContextAssessment } from "./snapshot.js";
@@ -27,6 +35,105 @@ const REFERENCE_DATE = "2026-09-16T08:00:00.000Z";
 const SIGNAL_IDS = ["CQ-01", "CQ-02", "CQ-03", "CQ-04", "CQ-05", "CQ-06", "CQ-07"] as const;
 type RequirementId = "failure-signal" | "failure-type" | "failure-location" | "causal-chain" | "implicated-source" | "reproduction";
 type EvidenceStatus = "present" | "partial" | "absent";
+
+// Requirement gaps in this manufactured session map onto the Evidence Coverage parameters that
+// would carry them, so the demo dashboard shows a score derived from the same evidence story
+// the rest of the fixture tells, at the registry's real weights.
+const COVERAGE_PARAMETER_BY_REQUIREMENT: Readonly<Record<RequirementId, string>> = Object.freeze({
+  "failure-signal": "observed_failure",
+  "failure-type": "evidence_completeness",
+  "failure-location": "failure_locus",
+  "causal-chain": "causal_chain",
+  "implicated-source": "primary_failure_point_resolution",
+  reproduction: "run_relevance",
+});
+const COVERAGE_GATE_BY_PARAMETER: Readonly<Record<string, string>> = Object.freeze({
+  observed_failure: "observed-failure-present",
+  failure_locus: "failure-locus-identified",
+  causal_chain: "causal-connection-supported",
+  evidence_completeness: "critical-evidence-complete",
+  event_sequence: "failure-sequence-reconstructable",
+  primary_failure_point_resolution: "primary-failure-point-derived",
+});
+
+function roundToTwo(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function syntheticEvidenceCoverage(
+  workflow: CoverageWorkflow,
+  states: Partial<Record<RequirementId, EvidenceStatus>>,
+  digestSeed: string,
+): AuditEvidenceCoverage {
+  const profile = evidenceCoverageV2Registry.profile(workflow);
+  const statusByParameter = new Map<string, "satisfied" | "partial" | "absent">();
+  for (const [requirement, status] of Object.entries(states)) {
+    if (status === undefined) continue;
+    const parameter = COVERAGE_PARAMETER_BY_REQUIREMENT[requirement as RequirementId];
+    statusByParameter.set(parameter, status === "present" ? "satisfied" : status === "partial" ? "partial" : "absent");
+  }
+  const units = { satisfied: 2, partial: 1, absent: 0 } as const;
+  const applicableWeight = profile.parameters.reduce((total, parameter) => total + parameter.weight, 0);
+  const possibleUnits = applicableWeight * 2;
+  let earnedUnits = 0;
+  const parameters = profile.parameters.map((configured) => {
+    const status = statusByParameter.get(configured.id) ?? "satisfied";
+    earnedUnits += configured.weight * units[status];
+    return {
+      id: configured.id,
+      status,
+      baseWeight: configured.weight,
+      normalizedWeight: roundToTwo(configured.weight / applicableWeight * 100),
+      earnedPoints: roundToTwo(configured.weight * units[status] / possibleUnits * 100),
+      conflict: false,
+    };
+  });
+  const failedGateIds = parameters.flatMap((parameter) => {
+    const gate = COVERAGE_GATE_BY_PARAMETER[parameter.id];
+    return parameter.status === "absent" && gate !== undefined ? [gate] : [];
+  });
+  const coverage = roundToTwo(earnedUnits / possibleUnits * 100);
+  const verdict = failedGateIds.length > 0 ? "insufficient"
+    : parameters.some((parameter) => parameter.status !== "satisfied") ? "partial"
+      : coverage >= profile.thresholds.sufficient ? "sufficient"
+        : coverage >= profile.thresholds.partial ? "partial" : "insufficient";
+  const action = verdict === "sufficient" ? "proceed" : verdict === "partial" ? "caution" : "block";
+  const evaluated = 24 + parameters.filter(({ status }) => status === "satisfied").length * 3;
+  return AuditEvidenceCoverageSchema.parse({
+    method: "evidence-coverage-v2",
+    schemaVersion: 2,
+    status: "available",
+    workflow,
+    integrity: "validated",
+    coverage,
+    verdict,
+    action,
+    proposedExitCode: verdict === "insufficient" ? 2 : 0,
+    hasConflicts: false,
+    thresholds: profile.thresholds,
+    evidenceSet: { totalOccurrenceCount: evaluated, evaluatedOccurrenceCount: evaluated, truncated: false },
+    parameters,
+    failedGateIds,
+    gate: {
+      requestedAction: "read",
+      decision: "proceed",
+      enforcement: "advisory",
+      exitCode: 0,
+    },
+    assessmentDigest: hashText(`manufactured-coverage-assessment:${digestSeed}`),
+    reportDigest: hashText(`manufactured-coverage-report:${digestSeed}`),
+  });
+}
+
+function coverageGateFact(coverage: AuditEvidenceCoverage): AuditEvidenceCoverageGateFact {
+  return {
+    workflow: coverage.workflow,
+    coverage: coverage.coverage,
+    verdict: coverage.verdict,
+    action: coverage.action,
+    reportDigest: coverage.reportDigest,
+  };
+}
 
 class SyntheticRecorder {
   readonly session: SyntheticAuditSession;
@@ -132,10 +239,16 @@ class SyntheticRecorder {
     });
     const assessmentDigest = hashText(`manufactured-assessment:${preparationId}`);
     const projectionDigest = hashText(`manufactured-projection:${preparationId}`);
+    const evidenceCoverage = syntheticEvidenceCoverage(
+      this.#classification === "ci_failure" ? "ci-failure" : "bug-fix",
+      states,
+      preparationId,
+    );
     const snapshot = PreparationSnapshotSchema.parse({
       preparationId, revision, previousPreparationId: previous?.snapshot.preparationId ?? null, trigger, caseHandle,
       sourceCount,
       contextAssessment: projectContextAssessment(contextAssessment),
+      evidenceCoverage,
       pipeline: {
         assessmentDigest,
         projectionDigest,
@@ -176,6 +289,13 @@ class SyntheticRecorder {
           classifierVersion: snapshot.pipeline.classifierVersion,
           analysisVersion: snapshot.pipeline.analysisVersion,
           reductionPolicyVersion: snapshot.pipeline.reductionPolicyVersion,
+        },
+        evidenceCoverage: {
+          handle: `blob:${hashText(`manufactured-coverage-sidecar:${preparationId}`)}`,
+          digest: hashText(`manufactured-coverage-sidecar-body:${preparationId}`),
+          schemaVersion: 2,
+          reportDigest: evidenceCoverage.reportDigest,
+          deliveryDigest: hashText(`manufactured-coverage-delivery:${preparationId}`),
         },
       },
     });
@@ -256,15 +376,23 @@ class SyntheticRecorder {
   }
 
   gate(offer: OfferedFixture, accepted: boolean): void {
-    const permission = accepted
-      ? offer.preparation.snapshot.contextAssessment.missingOrIncompleteEvidence.length === 0 ? "allow" : "caution"
-      : "deny";
+    const coverage = offer.preparation.snapshot.evidenceCoverage;
+    const verdict = coverage?.verdict ?? "sufficient";
+    const permission = !accepted || verdict === "insufficient" || verdict === "invalid" ? "deny"
+      : verdict === "partial" || offer.preparation.snapshot.contextAssessment.missingOrIncompleteEvidence.length > 0
+        ? "caution" : "allow";
+    const reasonCodes = permission === "allow" ? []
+      : accepted ? ["evidence-gap" as const]
+        : verdict === "sufficient" ? ["awaiting-decision" as const]
+          : ["awaiting-decision" as const, "evidence-gap" as const];
     this.emit("gate.evaluated", {
       preparationId: offer.preparation.snapshot.preparationId,
       policy: this.#flow === "automatic-paste" ? "automatic-write-gate" : "configured-write-gate",
       requestedAction: "write", effectivePermission: permission,
-      authorizationKind: accepted ? this.#flow === "automatic-paste" ? "automatic-go-ahead" : "journal-approval" : "none",
-      reasonCodes: permission === "allow" ? [] : accepted ? ["evidence-gap"] : ["awaiting-decision"],
+      authorizationKind: permission === "deny" ? "none"
+        : this.#flow === "automatic-paste" ? "automatic-go-ahead" : "journal-approval",
+      reasonCodes,
+      evidenceCoverage: coverage === null ? null : coverageGateFact(coverage),
     }, offer.workflowId, this.id());
   }
 

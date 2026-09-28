@@ -294,10 +294,21 @@ async function startPackagedExtension(
   await writeFile(fakeSdk, fakeExtensionSdk, "utf8");
   await writeFile(driver, extensionDriver, "utf8");
   await writeFile(guard, extensionGuard, "utf8");
+  // The packaged extension resolves the machine's own telemetry configuration. Point it at
+  // this test's directory so a developer with local telemetry enabled does not accumulate
+  // real recordings in their configured audit root every time the suite runs.
+  const isolatedConfigHome = join(directory, "telemetry config home");
+  await mkdir(isolatedConfigHome, { recursive: true });
   const child = spawn(process.execPath, ["--import", pathToFileURL(guard).href, driver], {
     cwd: directory,
     env: {
       ...process.env,
+      HOME: isolatedConfigHome,
+      USERPROFILE: isolatedConfigHome,
+      LOCALAPPDATA: isolatedConfigHome,
+      XDG_CONFIG_HOME: join(isolatedConfigHome, "config"),
+      XDG_STATE_HOME: join(isolatedConfigHome, "state"),
+      CONTEXT_OVERFLOW_AUDIT_ROOT: "",
       CONTEXT_OVERFLOW_TEST_BUNDLE: bundle,
       CONTEXT_OVERFLOW_EXTENSION: join(bundle, "com.github.copilot", "extensions", "context-overflow", "extension.mjs"),
       CONTEXT_OVERFLOW_HOST_WORKSPACE: join(directory, "host workspace"),

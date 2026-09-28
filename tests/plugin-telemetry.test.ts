@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { aggregateAudit, projectContextAssessment, readAuditDirectory } from "@context-overflow/observability";
+import {
+  aggregateAudit, projectContextAssessment, projectEvidenceCoverage, readAuditDirectory,
+} from "@context-overflow/observability";
 import { countTokens, utf8EstimateTokenizer } from "@context-overflow/core";
 import { ModelReviewViewSchema } from "@context-overflow/model-selection";
 import { FileSystemStore } from "@context-overflow/retrieval";
@@ -249,6 +251,70 @@ test("every production preparation revision persists its exact ContextAssessment
     && snapshot.contextAssessment.signals.every((signal) =>
       signal.hit === (signal.outcome === "detected"))));
   assert.notEqual(snapshots[0]?.pipeline.assessmentDigest, snapshots[1]?.pipeline.assessmentDigest);
+  assert.deepEqual(snapshots[0]?.evidenceCoverage, projectEvidenceCoverage(firstReview.evidenceCoverage!));
+  assert.deepEqual(snapshots[1]?.evidenceCoverage, projectEvidenceCoverage(secondReview.evidenceCoverage!));
+  assert.equal(snapshots[0]?.evidenceCoverage?.reportDigest, firstReview.evidenceCoverage?.body.result.reportDigest);
+  assert.equal(snapshots[1]?.evidenceCoverage?.reportDigest, secondReview.evidenceCoverage?.body.result.reportDigest);
+  assert.equal(snapshots[1]?.evidenceCoverage?.coverage, secondState.summary.percent);
+  assert.equal(snapshots[1]?.evidenceCoverage?.verdict, secondState.summary.verdict);
+  assert.notEqual(snapshots[0]?.evidenceCoverage?.reportDigest, snapshots[1]?.evidenceCoverage?.reportDigest);
+});
+
+test("a write gate records the exact Evidence Coverage report it enforced, and a rescore records the evidence it gained", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const auditRoot = join(directory, "telemetry");
+  const workflowRoot = join(directory, "automatic-paste");
+  const workspace = join(directory, "workspace");
+  await mkdir(workspace, { recursive: true });
+  await writeFile(
+    join(workspace, "total.ts"),
+    "export function total(values: number[]): number {\n  return values.length;\n}\n",
+    "utf8",
+  );
+  const workflow = createAutomaticPasteWorkflow(workflowRoot, {
+    sourceRoot: workspace,
+    telemetry: { auditRoot, appVersion: "0.3.0", host: "copilot" },
+  });
+  const source = await readFile("fixtures/ask/missing-the-cause.tap", "utf8");
+  await workflow.handlePrompt(`Fix this failing test\n\n${source}`);
+  const pending = await workflow.current();
+  assert.ok(pending?.schemaVersion === 2 && pending.pipeline !== null);
+  assert.equal((await workflow.writeGate())?.decision, "deny");
+
+  const rescored = await workflow.rescoreEditedPrompt(pending.summary.suggestedPrompt, ["total.ts"]);
+  assert.ok(rescored.schemaVersion === 2 && rescored.pipeline !== null);
+  assert.ok(rescored.sourceCount > pending.sourceCount);
+  await workflow.writeGate();
+  await workflow.closeTelemetry(true);
+
+  const dataset = await readAuditDirectory(auditRoot);
+  const events = dataset.sessions[0]?.events ?? [];
+  const gates = events.filter((event) => event.eventType === "gate.evaluated");
+  assert.equal(gates.length, 2);
+  assert.ok(gates.every((gate) => gate.payload.evidenceCoverage !== null));
+  assert.equal(gates[0]?.payload.evidenceCoverage?.verdict, pending.summary.verdict);
+  assert.equal(gates[0]?.payload.evidenceCoverage?.coverage, pending.summary.percent);
+  assert.equal(gates[1]?.payload.evidenceCoverage?.verdict, rescored.summary.verdict);
+  assert.ok("pipeline" in pending.binding && "pipeline" in rescored.binding);
+  assert.equal(
+    gates[0]?.payload.evidenceCoverage?.reportDigest,
+    pending.binding.pipeline.evidenceCoverage?.reportDigest,
+  );
+  assert.equal(
+    gates[1]?.payload.evidenceCoverage?.reportDigest,
+    rescored.binding.pipeline.evidenceCoverage?.reportDigest,
+  );
+  // An attached workspace file is real added evidence, not an unexplained reprepare.
+  const updates = events.filter((event) => event.eventType === "evidence.updated");
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0]?.payload.change, "reprepared");
+  assert.equal(updates[0]?.payload.addedSourceCount, rescored.sourceCount - pending.sourceCount);
+  const report = aggregateAudit(dataset);
+  assert.equal(report.quality.issues.length, 0);
+  assert.equal(report.evidenceCoverage.assessments, 2);
+  assert.equal(report.evidenceCoverage.gates.explained, 2);
+  assert.equal(report.evidenceCoverage.gates.evaluated, 2);
+  assert.ok(report.evidenceCoverage.parameters.length > 0);
 });
 
 test("a failed host send finishes the submission honestly and leaves no dangling attempt", async (context) => {

@@ -36,6 +36,7 @@ export function timelineEvent(event: AuditEvent): AuditTimelineEvent {
     case "preparation.completed": {
       const snapshot = event.payload.snapshot;
       const assessment = snapshot.contextAssessment;
+      const coverage = snapshot.evidenceCoverage;
       result.title = "Context assessed";
       result.tone = assessment.missingOrIncompleteEvidence.length === 0 ? "positive" : "warning";
       result.preparationId = snapshot.preparationId;
@@ -46,6 +47,19 @@ export function timelineEvent(event: AuditEvent): AuditTimelineEvent {
         { label: "Intent confidence", value: `${(assessment.intentConfidence * 100).toFixed(0)}%` },
         { label: "CQ signals hit", value: `${assessment.signals.filter((signal) => signal.hit).length}/7` },
         { label: "Missing/incomplete", value: count(assessment.missingOrIncompleteEvidence.length) },
+        {
+          label: "Evidence Coverage",
+          value: coverage === null ? "Not recorded"
+            : coverage.coverage === null ? `Invalid (${words(coverage.workflow)})`
+              : `${coverage.coverage}% ${coverage.verdict} (${words(coverage.workflow)})`,
+        },
+        ...(coverage === null ? [] : [{
+          label: "Coverage parameters met",
+          value: `${coverage.parameters.filter(({ status }) => status === "satisfied").length}/${coverage.parameters.filter(({ status }) => status !== "not-applicable").length}`,
+        }, {
+          label: "Failed mandatory gates",
+          value: coverage.failedGateIds.length === 0 ? "None" : coverage.failedGateIds.map(words).join(", "),
+        }]),
         { label: "Duration", value: event.payload.duration.milliseconds === null ? "Unavailable" : `${event.payload.duration.milliseconds.toFixed(0)} ms` },
       ];
       break;
@@ -134,6 +148,13 @@ export function timelineEvent(event: AuditEvent): AuditTimelineEvent {
         { label: "Policy", value: words(event.payload.policy) },
         { label: "Action", value: event.payload.requestedAction },
         { label: "Authorization", value: words(event.payload.authorizationKind) },
+        {
+          label: "Evidence Coverage",
+          value: event.payload.evidenceCoverage === null ? "Not recorded"
+            : event.payload.evidenceCoverage.coverage === null
+              ? `Invalid (${words(event.payload.evidenceCoverage.workflow)})`
+              : `${event.payload.evidenceCoverage.coverage}% ${event.payload.evidenceCoverage.verdict}`,
+        },
       ];
       break;
     case "submission.started":

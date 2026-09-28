@@ -235,11 +235,6 @@ select { border: 1px solid #e7eaf2; background: #fff; color: #667087; padding: 7
 .table-toolbar select { padding-block: 9px; }
 .table-footer { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: 1px solid #eef1f6; padding: 15px 23px; font-size: 10px; color: #a2abbb; }
 .table-footer > span:last-child { display: inline-flex; align-items: center; gap: 6px; }
-.flow-explainer { display: flex; gap: 10px; justify-content: space-between; border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 24px; margin-top: 23px; }
-.flow-explainer > div { display: flex; gap: 9px; align-items: center; font-size: 10px; color: #8f99ac; }
-.flow-explainer strong { font-weight: 500; color: #717e97; }
-.flow-explainer > div > span { color: #aca0d6; font-family: Consolas,monospace; font-size: 10px; }
-.flow-explainer svg { margin-left: 15px; color: #c9cfda; }
 .health-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; margin-bottom: 24px; }
 .health-card { border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 21px; }
 .health-card > span { font-size: 10px; color: #909aae; }
@@ -398,7 +393,6 @@ select { border: 1px solid #e7eaf2; background: #fff; color: #667087; padding: 7
   .metric-top { font-size: 11px; }
   .metric-icon { width: 25px; height: 25px; }
   .metric-value { margin-block: 12px; }
-  .flow-explainer { flex-wrap: wrap; }
 }
 @media (max-width: 1000px) {
   .sidebar { transform: translateX(-100%); transition: transform .2s ease-out; }
@@ -456,9 +450,6 @@ select { border: 1px solid #e7eaf2; background: #fff; color: #667087; padding: 7
   .table-toolbar { padding-inline: 17px; }
   .search-field { flex-basis: 100%; }
   .table-toolbar select { flex: 1; max-width: 49%; font-size: 10px; }
-  .flow-explainer { gap: 18px; padding: 20px; }
-  .flow-explainer > div { flex: 1 1 40%; }
-  .flow-explainer svg { margin-left: auto; }
   .health-card { padding: 17px; }
   .health-card strong { font-size: 27px; }
   .issue-list { padding-inline: 17px; }

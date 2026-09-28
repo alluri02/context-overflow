@@ -127,6 +127,55 @@ Mock data is stored in:
 fixtures\audit\sessions
 ```
 
+## Seed a populated dashboard from the demo scenarios
+
+To fill the dashboard without pasting anything by hand, replay the three
+scenarios in `demo\` through the real plugin with the recorder attached:
+
+```powershell
+npm run build
+npm run telemetry:demo
+npm run dashboard
+```
+
+The first command enables local telemetry, points it at `.telemetry-demo\` in
+the repository, and records 27 sessions containing 31 reviewed pastes across an
+eight-day range. The mix covers evidence added until the score reaches 100%,
+partial captures sent with caution, named files attached on a rescore, failed
+host sends that are re-offered, kept original prompts, cancelled reviews,
+sessions holding more than one paste, and one interrupted recording so the
+data-health view has a real unclosed producer to explain.
+
+These are real recordings. Classification, reduction, Evidence Coverage, gate
+decisions and token counts are produced by the shipped engine reading the demo
+files. Three things are staged, and the command states each one when it
+finishes:
+
+- the choices a person would otherwise make by hand: which paste is sent, which
+  evidence is attached, and which button is clicked;
+- model advice, because there is no host model catalog offline, so its proposals
+  say they come from a scripted selector in their own reasons;
+- the recording timestamps, shifted by a constant per session so the sessions
+  land on the requested date range instead of all landing in the minute the
+  command ran. Durations, ordering, causality and every measured value are
+  exactly as the engine produced them.
+
+Options: `--from` and `--to` to choose the date range (default `2026-09-21` to
+`2026-09-28`; anything scheduled in the future is skipped), `--audit-root
+<absolute path>` to write elsewhere, `--force` to replace existing seeded
+recordings, and `--keep-config` to leave `telemetry.json` untouched and print an
+explicit `--audit-root` dashboard command instead.
+
+To undo:
+
+```powershell
+npm run --silent cli -- telemetry disable
+Remove-Item -Recurse -Force .telemetry-demo
+```
+
+If the command backed up an existing configuration it prints that path; restore
+it over `telemetry.json` to return to your previous setup.
+
 ## Disable telemetry
 
 ```powershell
@@ -169,5 +218,17 @@ distinguish that from a genuinely empty population.
   two suggested next-evidence items.
 - Every assessment revision stores all seven CQ outcomes and hit flags plus the
   bounded workflow-classification reason.
+- Every pipeline preparation also stores its Evidence Coverage v2 report: the
+  scored profile (`ci-failure` or `bug-fix`), the score, verdict, action,
+  thresholds, per-parameter status and weights, the IDs of any failed mandatory
+  gate, the evaluated evidence-set counts, and the report digest bound to the
+  reviewed identity. Parameter findings and next actions quote the user's own
+  evidence and are never stored.
+- Write gates additionally store the exact Evidence Coverage report they
+  enforced, so a withheld action can be explained by the score that withheld it.
+  A gate can never record unrestricted permission alongside a verdict that is
+  not sufficient.
+- A preparation recorded before Evidence Coverage existed stays readable and is
+  reported as unscored. An absent measurement is never counted as a low score.
 - Model-selection assessments and explicit accept/reject outcomes are stored
   separately from context approval and prompt submission.
