@@ -39,7 +39,7 @@
     "cli": "node apps/cli/bin/context-overflow.js",
     "demo": "node apps/cli/bin/context-overflow.js demo",
     "demo:video": "node scripts/demo-video.mjs",
-    "eval": "node apps/cli/bin/context-overflow.js eval",
+    "telemetry:demo": "node scripts/seed-demo-telemetry.mjs",    "eval": "node apps/cli/bin/context-overflow.js eval",
     "goldens:workflow": "node scripts/workflow-goldens.mjs",
     "dashboard": "node apps/cli/bin/context-overflow.js dashboard"
   },

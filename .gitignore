@@ -6,3 +6,4 @@ coverage/
 .playwright-mcp/
 .demo-out/
 demo-run/
+.telemetry-demo/
