@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AuditDashboardData, AuditModeFilter } from "@context-overflow/observability/dashboard";
 import { initialMode } from "./api.js";
 import type { Filters } from "./api.js";
@@ -7,11 +7,11 @@ import { Badge, DecisionMix, EmptyState, Icon, ReasonList, SIGNALS, SessionTable
 import type { IconName } from "./components.js";
 import { SessionDrawer } from "./SessionDrawer.js";
 
-type View = "overview" | "sessions" | "trail" | "health";
+type View = "overview" | "sessions" | "health";
 type Contribution = "all" | "accepted" | "offers" | "issues";
 const NAV: { id: View; label: string; icon: IconName }[] = [
   { id: "overview", label: "Overview", icon: "grid" }, { id: "sessions", label: "Sessions", icon: "sessions" },
-  { id: "trail", label: "Audit trail", icon: "activity" }, { id: "health", label: "Data health", icon: "shield" },
+  { id: "health", label: "Data health", icon: "shield" },
 ];
 const MODES: { value: AuditModeFilter; label: string }[] = [
   { value: "simulated-test", label: "Demo / simulated" }, { value: "interactive", label: "Interactive sessions" },
@@ -22,7 +22,8 @@ function exportMetrics(data: AuditDashboardData): void {
   const report = {
     metricDefinitionVersion: data.metricDefinitionVersion, asOf: data.asOf, generatedAt: data.generatedAt, filters: data.filters,
     source: data.source, counting: data.counting, availableModes: data.availableModes,
-    metrics: data.metrics, assessment: data.assessment, modelSelection: data.modelSelection,
+    metrics: data.metrics, assessment: data.assessment, evidenceCoverage: data.evidenceCoverage,
+    modelSelection: data.modelSelection,
     reasons: data.reasons, trend: data.trend, quality: data.quality,
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
@@ -67,6 +68,41 @@ function AssessmentOverview({ data }: { data: AuditDashboardData }) {
         </div>
       </div>
       {assessment.missingEvidence.length > 0 && <div className="panel-footnote"><Icon name="alert" size={14}/> Most frequent current gap: {humanize(assessment.missingEvidence[0]?.requirement ?? "unknown")} ({assessment.missingEvidence[0]?.status}, {assessment.missingEvidence[0]?.count})</div>}
+    </>}
+  </section>;
+}
+
+function EvidenceCoverageOverview({ data }: { data: AuditDashboardData }) {
+  const coverage = data.evidenceCoverage;
+  const worst = coverage.parameters.find((row) => row.absent + row.conflicting > 0);
+  return <section className="panel assessment-panel">
+    <div className="panel-heading"><div><h2>Evidence Coverage</h2><p>Evidence Coverage v2 measures required evidence availability, not model success, change correctness, or regression safety.</p></div><Badge>{number(coverage.assessments)} reports</Badge></div>
+    {coverage.assessments === 0 ? <EmptyState title="No Evidence Coverage reports">{coverage.unscored === 0 ? "A completed pipeline preparation will record its Evidence Coverage score, verdict, and parameter statuses." : `${number(coverage.unscored)} preparation(s) recorded no Evidence Coverage report. An absent measurement is not counted as a low score.`}</EmptyState> : <>
+      <div className="assessment-content">
+        <div className="assessment-summary-grid">
+          <div className="health-card"><span>Average coverage</span><strong>{percent(coverage.averageCoverage)}</strong><small>{number(coverage.scored)} scored &middot; {number(coverage.unscored)} without a report</small></div>
+          <div className="health-card"><span>Accepted average</span><strong>{percent(coverage.acceptedAverageCoverage)}</strong><small>contexts a user actually accepted</small></div>
+          <div className="health-card"><span>Sufficient</span><strong>{number(coverage.verdicts.sufficient)}</strong><small>{number(coverage.verdicts.partial)} partial &middot; {number(coverage.verdicts.insufficient)} insufficient &middot; {number(coverage.verdicts.invalid)} invalid</small></div>
+          <div className="health-card"><span>Blocking actions</span><strong>{number(coverage.actions.block)}</strong><small>{number(coverage.actions.caution)} caution &middot; {number(coverage.actions.proceed)} proceed</small></div>
+          {coverage.workflows.map((row) => <div className="health-card" key={row.workflow}><span>{humanize(row.workflow)} profile</span><strong>{number(row.count)}</strong><small>reports scored against this profile</small></div>)}
+          <div className="health-card"><span>Coverage after more evidence</span><strong>{coverage.averageCoverageGain === null ? "--" : `${coverage.averageCoverageGain > 0 ? "+" : ""}${coverage.averageCoverageGain.toFixed(1)}`}</strong><small>{number(coverage.improvedWorkflows)} improved &middot; {number(coverage.unchangedWorkflows)} unchanged &middot; {number(coverage.regressedWorkflows)} regressed</small></div>
+          <div className="health-card"><span>Gates explained by a report</span><strong>{number(coverage.gates.explained)}</strong><small>of {number(coverage.gates.evaluated)} recorded write gates</small></div>
+          <div className="health-card"><span>Conflicting evidence</span><strong>{number(coverage.conflicted)}</strong><small>{number(coverage.integrityFailures)} invalid &middot; {number(coverage.truncatedEvidenceSets)} truncated evidence set(s)</small></div>
+        </div>
+        <div className="assessment-signals">
+          <div className="assessment-subheading"><div><h3>Coverage parameters</h3><p>Status of every scored parameter across the recorded reports.</p></div><span>{coverage.parameters.length} parameters</span></div>
+          <div className="assessment-table-scroll"><table className="assessment-signal-table"><thead><tr><th>Parameter</th><th>Satisfied</th><th>Average earned</th></tr></thead><tbody>{coverage.parameters.map((row) => <tr key={row.id}>
+            <td><span className="signal-name"><span>{humanize(row.id)}</span><small>{number(row.partial)} partial &middot; {number(row.absent)} absent &middot; {number(row.conflicting)} conflicting &middot; {number(row.notApplicable)} n/a</small></span></td>
+            <td><strong>{number(row.satisfied)}</strong><span> / {number(row.assessments)}</span></td>
+            <td><span className="signal-coverage"><span className="signal-track"><i style={{ width: `${row.averageEarnedPercent ?? 0}%` }}/></span><strong>{percent(row.averageEarnedPercent)}</strong></span></td>
+          </tr>)}</tbody></table></div>
+        </div>
+      </div>
+      {coverage.failedGates.length > 0
+        ? <div className="panel-footnote"><Icon name="alert" size={14}/> Most frequent failed mandatory gate: {humanize(coverage.failedGates[0]?.id ?? "unknown")} ({number(coverage.failedGates[0]?.count ?? 0)} report(s))</div>
+        : worst !== undefined
+          ? <div className="panel-footnote"><Icon name="alert" size={14}/> Weakest parameter: {humanize(worst.id)} ({number(worst.absent)} absent, {number(worst.conflicting)} conflicting)</div>
+          : <div className="panel-footnote"><Icon name="shield" size={14}/> No mandatory Evidence Coverage gate failed in this population.</div>}
     </>}
   </section>;
 }
@@ -152,6 +188,9 @@ export default function App() {
   const [menu, setMenu] = useState(false);
   const [selection, setSelection] = useState<{ id: string; asOf: string } | null>(null);
   const { data, revalidating, error, refresh } = useDashboard(filters);
+  // Each view is a separate page, so it opens at its own beginning rather than inheriting
+  // how far the previous one was scrolled.
+  useEffect(() => { window.scrollTo({ top: 0, left: 0 }); }, [view]);
   const closeSelection = useCallback(() => setSelection(null), []);
   const openSession = (id: string) => { if (data !== null) setSelection({ id, asOf: data.asOf }); };
   const navigate = (next: View) => { setView(next); setMenu(false); };
@@ -165,11 +204,10 @@ export default function App() {
     return result.sort((a, b) => sort === "reduction" ? b.metrics.reducedTokens - a.metrics.reducedTokens
       : sort === "acceptances" ? b.metrics.acceptances - a.metrics.acceptances : Date.parse(b.startedAt) - Date.parse(a.startedAt));
   }, [data, search, contribution, sort]);
-  const title = view === "overview" ? "Session observatory" : view === "sessions" ? "Session explorer" : view === "trail" ? "Evidence & decision trail" : "Data health";
+  const title = view === "overview" ? "Session observatory" : view === "sessions" ? "Session explorer" : "Data health";
   const description = view === "overview" ? null
     : view === "sessions" ? "Every recorded interaction, with the numbers behind it."
-      : view === "trail" ? "From a prepared context to an explicit human choice."
-        : "A clear view of what is known, missing, and excluded.";
+      : "A clear view of what is known, missing, and excluded.";
   const simulated = filters.mode === "simulated-test";
   const mixed = filters.mode === "all" && data?.sessions.some((session) => session.runMode !== "interactive");
   const ready = data !== null && error === null;
@@ -198,15 +236,15 @@ export default function App() {
             <QualityStrip data={data} go={() => navigate("health")}/>
             <div className="chart-grid"><section className="panel trend-panel"><div className="panel-heading"><div><h2>Context footprint</h2><p>Canonical assessment tokens for accepted contexts, by session start date</p></div><span className="chart-period"><Icon name="clock" size={14}/> UTC</span></div><div className="chart-legend"><span><i className="legend-original"/> Original</span><span><i className="legend-prepared"/> Final</span><strong>{data.metrics.reductionPercent === null ? "No accepted contexts" : `${percent(data.metrics.reductionPercent)} reduction`}</strong></div><TrendChart points={data.trend}/><div className="panel-footnote"><Icon name="file" size={14}/> ContextAssessment v1 estimates. Not provider usage or billing.</div></section><section className="panel decision-panel"><div className="panel-heading"><div><h2>Offer outcomes</h2><p>{number(data.metrics.suggestions)} shown suggestions</p></div><Icon name="activity" size={19}/></div><DecisionMix metrics={data.metrics}/><div className="panel-footnote">Human choices, not automatic tool permissions.</div></section></div>
             <AssessmentOverview data={data}/>
+            <EvidenceCoverageOverview data={data}/>
             <ModelSelectionOverview data={data}/>
             <OperationsOverview data={data}/>
             <ReasonsPanel data={data}/>
             <section className="panel"><div className="panel-heading"><div><h2>Recent sessions <span className="heading-count">{data.metrics.sessions}</span></h2><p>The evidence, the choice, and what happened next.</p></div><button className="text-button" onClick={() => { setContribution("all"); navigate("sessions"); }}>View all sessions <Icon name="arrow" size={16}/></button></div><SessionTable sessions={data.sessions.slice(0, 6)} onOpen={openSession}/></section>
-            <div className="insight-grid"><section className="panel insight-panel"><div className="insight-icon"><Icon name="shield" size={24}/></div><div><h3>Findings are not permissions.</h3><p><strong>{data.metrics.gates.allow}</strong> allowed, <strong>{data.metrics.gates.caution}</strong> with caution, <strong>{data.metrics.gates.deny}</strong> withheld. These decisions do not count as user acceptances.</p><button className="text-button" onClick={() => navigate("trail")}>Follow the decision trail <Icon name="arrow" size={15}/></button></div></section><section className="panel insight-panel"><div className="insight-icon amber"><Icon name="activity" size={24}/></div><div><h3>{data.quality.issues.length === 0 ? "The recording is readable." : `${data.quality.affectedSessions} recordings need context.`}</h3><p>{data.quality.issues.length === 0 ? "No structural or correlation issues were detected in this population." : `${data.quality.unclosedSessions} unclosed recording(s), ${data.metrics.unknownSubmissions} unknown submission(s). Missing outcomes are never filled in.`}</p><button className="text-button" onClick={() => navigate("health")}>Inspect data health <Icon name="arrow" size={15}/></button></div></section></div>
+            <div className="insight-grid"><section className="panel insight-panel"><div className="insight-icon"><Icon name="shield" size={24}/></div><div><h3>Findings are not permissions.</h3><p><strong>{data.metrics.gates.allow}</strong> allowed, <strong>{data.metrics.gates.caution}</strong> with caution, <strong>{data.metrics.gates.deny}</strong> withheld. These decisions do not count as user acceptances.</p><button className="text-button" onClick={() => { setContribution("all"); navigate("sessions"); }}>Open a session to follow its decisions <Icon name="arrow" size={15}/></button></div></section><section className="panel insight-panel"><div className="insight-icon amber"><Icon name="activity" size={24}/></div><div><h3>{data.quality.issues.length === 0 ? "The recording is readable." : `${data.quality.affectedSessions} recordings need context.`}</h3><p>{data.quality.issues.length === 0 ? "No structural or correlation issues were detected in this population." : `${data.quality.unclosedSessions} unclosed recording(s), ${data.metrics.unknownSubmissions} unknown submission(s). Missing outcomes are never filled in.`}</p><button className="text-button" onClick={() => navigate("health")}>Inspect data health <Icon name="arrow" size={15}/></button></div></section></div>
           </>}
-          {(view === "sessions" || view === "trail") && <section className="panel session-browser"><div className="panel-heading"><div><h2>{view === "trail" ? "Choose a session to follow" : "Recorded sessions"} <span className="heading-count">{sessions.length}</span></h2><p>{view === "trail" ? "Open the evidence snapshots, human decisions, and event-by-event history." : "All values come from the same correlated audit snapshot."}</p></div></div><div className="table-toolbar"><label className="search-field"><Icon name="search" size={17}/><input type="search" placeholder="Search sessions, host, or ID..." value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search sessions"/></label><select aria-label="Session contribution filter" value={contribution} onChange={(event) => { const value = event.target.value; if (value === "all" || value === "accepted" || value === "offers" || value === "issues") setContribution(value); }}><option value="all">All sessions</option><option value="accepted">Accepted contexts</option><option value="offers">Offers shown</option><option value="issues">Recording notices</option></select><select aria-label="Sort sessions" value={sort} onChange={(event) => { const value = event.target.value; if (value === "recent" || value === "reduction" || value === "acceptances") setSort(value); }}><option value="recent">Most recent</option><option value="reduction">Most tokens reduced</option><option value="acceptances">Most acceptances</option></select></div><SessionTable sessions={sessions} onOpen={openSession}/><div className="table-footer"><span>{sessions.length} of {data.sessions.length} sessions in this population</span><span>Click a session to inspect its audit trail <Icon name="arrow" size={14}/></span></div></section>}
+          {view === "sessions" && <section className="panel session-browser"><div className="panel-heading"><div><h2>Recorded sessions <span className="heading-count">{sessions.length}</span></h2><p>All values come from the same correlated audit snapshot.</p></div></div><div className="table-toolbar"><label className="search-field"><Icon name="search" size={17}/><input type="search" placeholder="Search sessions, host, or ID..." value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search sessions"/></label><select aria-label="Session contribution filter" value={contribution} onChange={(event) => { const value = event.target.value; if (value === "all" || value === "accepted" || value === "offers" || value === "issues") setContribution(value); }}><option value="all">All sessions</option><option value="accepted">Accepted contexts</option><option value="offers">Offers shown</option><option value="issues">Recording notices</option></select><select aria-label="Sort sessions" value={sort} onChange={(event) => { const value = event.target.value; if (value === "recent" || value === "reduction" || value === "acceptances") setSort(value); }}><option value="recent">Most recent</option><option value="reduction">Most tokens reduced</option><option value="acceptances">Most acceptances</option></select></div><SessionTable sessions={sessions} onOpen={openSession}/><div className="table-footer"><span>{sessions.length} of {data.sessions.length} sessions in this population</span><span>Click a session to inspect its audit trail <Icon name="arrow" size={14}/></span></div></section>}
           {view === "health" && <HealthView data={data} open={openSession}/>}
-          {view === "trail" && <div className="flow-explainer">{(["Prepared", "Shown", "Human decision", "Submission", "Observed outcome"] as const).map((step, index) => <div key={step}><span>{String(index + 1).padStart(2, "0")}</span><strong>{step}</strong>{index < 4 && <Icon name="arrow" size={16}/>}</div>)}</div>}
           <footer className="page-footer"><span><Icon name="shield" size={14}/> Powered by your local audit files</span><span>{revalidating ? "Refreshing snapshot..." : `Snapshot: ${date(data.asOf, true)} UTC`} <span className="dot-separator">&middot;</span> {data.metricDefinitionVersion}</span></footer>
         </>}
       </main>

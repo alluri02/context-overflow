@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
-  ContextAssessmentSchema, EvaluationOutcomeSchema, HashSchema, RetrievalHandleSchema,
+  ContextAssessmentSchema, EVIDENCE_COVERAGE_V2_LIMITS, EvaluationOutcomeSchema, HashSchema,
+  IdentifierSchema, RetrievalHandleSchema,
 } from "@context-overflow/core";
 import { PipelineReviewBindingSchema } from "@context-overflow/review";
 import { AuditModelSelectionSchema } from "./model-selection.js";
@@ -97,6 +98,117 @@ export const AuditContextAssessmentSchema = z.strictObject({
   }
 });
 
+const CoverageStatusSchema = z.enum(["satisfied", "partial", "absent", "conflicting", "not-applicable"]);
+const CoverageVerdictSchema = z.enum(["invalid", "insufficient", "partial", "sufficient"]);
+const CoverageActionSchema = z.enum(["block", "caution", "proceed"]);
+const CoverageWorkflowSchema = z.enum(["ci-failure", "bug-fix"]);
+const CoverageExitCodeSchema = z.union([z.literal(0), z.literal(2), z.literal(3)]);
+
+function expectedCoverageAction(verdict: z.infer<typeof CoverageVerdictSchema>) {
+  return verdict === "sufficient" ? "proceed" : verdict === "partial" ? "caution" : "block";
+}
+
+/**
+ * Evidence Coverage v2 as an audit fact. Only identifiers, statuses, weights and digests are
+ * recorded: the report's findings and next actions quote the user's own evidence, which the
+ * local-metadata capture policy keeps out of the audit.
+ */
+export const AuditEvidenceCoverageSchema = z.strictObject({
+  method: z.literal("evidence-coverage-v2"),
+  schemaVersion: z.literal(2),
+  status: z.enum(["available", "invalid"]),
+  workflow: CoverageWorkflowSchema,
+  integrity: z.enum(["validated", "failed"]),
+  coverage: z.number().min(0).max(100).nullable(),
+  verdict: CoverageVerdictSchema,
+  action: CoverageActionSchema,
+  proposedExitCode: CoverageExitCodeSchema,
+  hasConflicts: z.boolean(),
+  thresholds: z.strictObject({
+    sufficient: z.number().int().min(1).max(100),
+    partial: z.number().int().min(0).max(99),
+  }),
+  evidenceSet: z.strictObject({
+    totalOccurrenceCount: Count.max(65_536),
+    evaluatedOccurrenceCount: Count.max(65_536),
+    truncated: z.boolean(),
+  }),
+  parameters: z.array(z.strictObject({
+    id: IdentifierSchema,
+    status: CoverageStatusSchema,
+    baseWeight: z.number().int().positive().max(100),
+    normalizedWeight: z.number().min(0).max(100),
+    earnedPoints: z.number().min(0).max(100),
+    conflict: z.boolean(),
+  })).max(EVIDENCE_COVERAGE_V2_LIMITS.maxParameters)
+    .refine((items) => new Set(items.map(({ id }) => id)).size === items.length,
+      "Evidence coverage parameter IDs must be unique."),
+  failedGateIds: z.array(IdentifierSchema).max(EVIDENCE_COVERAGE_V2_LIMITS.maxGateFailures)
+    .refine((items) => new Set(items).size === items.length, "Failed gate IDs must be unique."),
+  gate: z.strictObject({
+    requestedAction: z.enum(["read", "write"]),
+    decision: z.enum(["proceed", "gather-more-evidence"]),
+    enforcement: z.enum(["advisory", "caution", "blocking"]),
+    exitCode: CoverageExitCodeSchema,
+  }),
+  assessmentDigest: HashSchema,
+  reportDigest: HashSchema,
+}).superRefine((coverage, context) => {
+  const invalid = coverage.status === "invalid";
+  if (invalid !== (coverage.verdict === "invalid") || invalid !== (coverage.coverage === null)) {
+    context.addIssue({ code: "custom", message: "An invalid Evidence Coverage report has no score and an invalid verdict." });
+  }
+  if (invalid && (coverage.integrity !== "failed" || coverage.parameters.length > 0
+    || coverage.failedGateIds.length > 0 || coverage.hasConflicts || coverage.proposedExitCode !== 3)) {
+    context.addIssue({ code: "custom", message: "An invalid Evidence Coverage report scores no parameters." });
+  }
+  if (coverage.action !== expectedCoverageAction(coverage.verdict)) {
+    context.addIssue({ code: "custom", path: ["action"], message: "The Evidence Coverage action must follow its verdict." });
+  }
+  const expectedExitCode = coverage.verdict === "invalid" ? 3 : coverage.verdict === "insufficient" ? 2 : 0;
+  if (coverage.proposedExitCode !== expectedExitCode) {
+    context.addIssue({ code: "custom", path: ["proposedExitCode"], message: "The proposed exit code must follow the Evidence Coverage verdict." });
+  }
+  if (coverage.thresholds.partial >= coverage.thresholds.sufficient) {
+    context.addIssue({ code: "custom", path: ["thresholds"], message: "The partial threshold must stay below the sufficient threshold." });
+  }
+  if (coverage.evidenceSet.evaluatedOccurrenceCount > coverage.evidenceSet.totalOccurrenceCount
+    || (!coverage.evidenceSet.truncated
+      && coverage.evidenceSet.evaluatedOccurrenceCount !== coverage.evidenceSet.totalOccurrenceCount)) {
+    context.addIssue({ code: "custom", path: ["evidenceSet"], message: "A complete evidence-set evaluation must account for every occurrence." });
+  }
+  if (coverage.failedGateIds.length > 0 && coverage.verdict !== "insufficient") {
+    context.addIssue({ code: "custom", path: ["failedGateIds"], message: "A failed mandatory gate cannot report a passing verdict." });
+  }
+  const blocking = coverage.gate.requestedAction === "write"
+    && (coverage.verdict === "insufficient" || coverage.verdict === "invalid");
+  const expectedEnforcement = coverage.gate.requestedAction === "read" || coverage.verdict === "sufficient"
+    ? "advisory"
+    : coverage.verdict === "partial" ? "caution" : "blocking";
+  if (coverage.gate.decision !== (blocking ? "gather-more-evidence" : "proceed")
+    || coverage.gate.enforcement !== expectedEnforcement
+    || coverage.gate.exitCode !== (blocking ? coverage.proposedExitCode : 0)) {
+    context.addIssue({ code: "custom", path: ["gate"], message: "The recorded Evidence Coverage gate must match its bound report." });
+  }
+});
+export type AuditEvidenceCoverage = z.infer<typeof AuditEvidenceCoverageSchema>;
+
+export const AuditEvidenceCoverageGateFactSchema = z.strictObject({
+  workflow: CoverageWorkflowSchema,
+  coverage: z.number().min(0).max(100).nullable(),
+  verdict: CoverageVerdictSchema,
+  action: CoverageActionSchema,
+  reportDigest: HashSchema,
+}).superRefine((fact, context) => {
+  if ((fact.coverage === null) !== (fact.verdict === "invalid")) {
+    context.addIssue({ code: "custom", message: "Only an invalid Evidence Coverage report has no score." });
+  }
+  if (fact.action !== expectedCoverageAction(fact.verdict)) {
+    context.addIssue({ code: "custom", path: ["action"], message: "The Evidence Coverage action must follow its verdict." });
+  }
+});
+export type AuditEvidenceCoverageGateFact = z.infer<typeof AuditEvidenceCoverageGateFactSchema>;
+
 export const PreparationSnapshotSchema = z.strictObject({
   preparationId: Id,
   revision: Count.min(1),
@@ -105,6 +217,7 @@ export const PreparationSnapshotSchema = z.strictObject({
   caseHandle: RetrievalHandleSchema,
   sourceCount: Count.max(32),
   contextAssessment: AuditContextAssessmentSchema,
+  evidenceCoverage: AuditEvidenceCoverageSchema.nullable().default(null),
   pipeline: z.strictObject({
     assessmentDigest: HashSchema,
     projectionDigest: HashSchema,
@@ -190,6 +303,7 @@ export const AuditEventSchema = z.discriminatedUnion("eventType", [
     effectivePermission: z.enum(["allow", "caution", "deny"]),
     authorizationKind: z.enum(["none", "automatic-go-ahead", "journal-approval", "cli-override"]),
     reasonCodes: Reasons,
+    evidenceCoverage: AuditEvidenceCoverageGateFactSchema.nullable().default(null),
   })),
   event("submission.started", z.strictObject({
     attemptId: Id, suggestionId: Id, preparationId: Id, decisionId: Id,
@@ -232,6 +346,24 @@ export const AuditEventSchema = z.discriminatedUnion("eventType", [
     && ((value.payload.outcome === "completed" && (value.payload.deliveryState !== "submitted" || value.payload.reasonCode !== null))
       || (value.payload.outcome !== "completed" && value.payload.reasonCode === null))) {
     context.addIssue({ code: "custom", message: "Submission outcomes require an honest delivery state and failure reason." });
+  }
+  if (value.eventType === "gate.evaluated" && value.payload.evidenceCoverage !== null) {
+    const coverage = value.payload.evidenceCoverage;
+    if (coverage.verdict !== "sufficient" && value.payload.effectivePermission === "allow") {
+      context.addIssue({
+        code: "custom",
+        path: ["payload", "effectivePermission"],
+        message: "A gate cannot report unrestricted permission while its Evidence Coverage verdict is not sufficient.",
+      });
+    }
+    if (coverage.verdict !== "sufficient" && value.payload.effectivePermission !== "allow"
+      && !value.payload.reasonCodes.includes("evidence-gap")) {
+      context.addIssue({
+        code: "custom",
+        path: ["payload", "reasonCodes"],
+        message: "A restricted gate carrying an unsatisfied Evidence Coverage verdict must record the evidence gap.",
+      });
+    }
   }
 });
 

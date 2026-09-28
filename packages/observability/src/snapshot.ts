@@ -1,8 +1,15 @@
 import { PipelineReviewBindingSchema } from "@context-overflow/review";
-import type { ValidatedReview } from "@context-overflow/review";
+import type {
+  EvidenceCoverageReceipt, EvidenceCoverageRecord, ValidatedReview,
+} from "@context-overflow/review";
 import type { ContextAssessment } from "@context-overflow/core";
-import { AuditContextAssessmentSchema, AuditError, PreparationSnapshotSchema } from "./contracts.js";
-import type { PreparationSnapshot } from "./contracts.js";
+import {
+  AuditContextAssessmentSchema, AuditError, AuditEvidenceCoverageGateFactSchema,
+  AuditEvidenceCoverageSchema, PreparationSnapshotSchema,
+} from "./contracts.js";
+import type {
+  AuditEvidenceCoverage, AuditEvidenceCoverageGateFact, PreparationSnapshot,
+} from "./contracts.js";
 
 export interface CreatePreparationSnapshotInput {
   review: ValidatedReview;
@@ -53,6 +60,57 @@ export function projectContextAssessment(assessment: ContextAssessment) {
   });
 }
 
+export function projectEvidenceCoverage(record: EvidenceCoverageRecord): AuditEvidenceCoverage {
+  const report = record.body.result;
+  return AuditEvidenceCoverageSchema.parse({
+    method: report.method,
+    schemaVersion: report.schemaVersion,
+    status: report.status,
+    workflow: report.workflow,
+    integrity: report.integrity.status,
+    coverage: report.coverage,
+    verdict: report.verdict,
+    action: report.action,
+    proposedExitCode: report.proposedExitCode,
+    hasConflicts: report.hasConflicts,
+    thresholds: report.thresholds,
+    evidenceSet: {
+      totalOccurrenceCount: report.evidenceSet.totalOccurrenceCount,
+      evaluatedOccurrenceCount: report.evidenceSet.evaluatedOccurrenceCount,
+      truncated: report.evidenceSet.truncated,
+    },
+    parameters: report.parameters.map((parameter) => ({
+      id: parameter.id,
+      status: parameter.status,
+      baseWeight: parameter.baseWeight,
+      normalizedWeight: parameter.normalizedWeight,
+      earnedPoints: parameter.earnedPoints,
+      conflict: parameter.conflict,
+    })),
+    failedGateIds: report.failedGates.map(({ id }) => id),
+    gate: {
+      requestedAction: record.body.gate.requestedAction,
+      decision: record.body.gate.decision,
+      enforcement: record.body.gate.enforcement,
+      exitCode: record.body.gate.exitCode,
+    },
+    assessmentDigest: report.assessmentDigest,
+    reportDigest: report.reportDigest,
+  });
+}
+
+export function projectEvidenceCoverageGateFact(
+  receipt: EvidenceCoverageReceipt,
+): AuditEvidenceCoverageGateFact {
+  return AuditEvidenceCoverageGateFactSchema.parse({
+    workflow: receipt.workflow,
+    coverage: receipt.coverage,
+    verdict: receipt.verdict,
+    action: receipt.action,
+    reportDigest: receipt.reportDigest,
+  });
+}
+
 export function createPreparationSnapshot(input: CreatePreparationSnapshotInput): PreparationSnapshot {
   const binding = PipelineReviewBindingSchema.safeParse(input.review.binding);
   const assessment = input.review.pipeline;
@@ -68,6 +126,20 @@ export function createPreparationSnapshot(input: CreatePreparationSnapshotInput)
     || classification.label !== contextAssessment.classification) {
     throw new AuditError("invalid-audit", "The pipeline review identity does not match its context assessment.");
   }
+  const coverageIdentity = binding.data.pipeline.evidenceCoverage;
+  const coverageRecord = input.review.evidenceCoverage;
+  if ((coverageIdentity === undefined) !== (coverageRecord === undefined)) {
+    throw new AuditError("invalid-audit", "A bound Evidence Coverage identity requires its exact sidecar, and vice versa.");
+  }
+  if (coverageIdentity !== undefined && coverageRecord !== undefined
+    && (coverageRecord.digest !== coverageIdentity.digest
+      || coverageRecord.body.result.reportDigest !== coverageIdentity.reportDigest
+      || coverageRecord.body.deliveryDigest !== coverageIdentity.deliveryDigest
+      || coverageRecord.body.assessmentDigest !== assessment.digest
+      || coverageRecord.body.caseHandle !== binding.data.caseHandle
+      || coverageRecord.body.preparedTextHash !== binding.data.payloadDigest)) {
+    throw new AuditError("invalid-audit", "The Evidence Coverage sidecar does not match the reviewed pipeline identity.");
+  }
   return PreparationSnapshotSchema.parse({
     preparationId: input.preparationId,
     revision: input.revision,
@@ -76,6 +148,7 @@ export function createPreparationSnapshot(input: CreatePreparationSnapshotInput)
     caseHandle: binding.data.caseHandle,
     sourceCount: assessment.body.sources.length,
     contextAssessment: projectContextAssessment(contextAssessment),
+    evidenceCoverage: coverageRecord === undefined ? null : projectEvidenceCoverage(coverageRecord),
     pipeline: {
       assessmentDigest: assessment.digest,
       projectionDigest: assessment.body.projection.textHash,

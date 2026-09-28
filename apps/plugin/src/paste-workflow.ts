@@ -37,7 +37,7 @@ import {
   projectPipelineSummary,
 } from "@context-overflow/review";
 import type { DeveloperSignal, IntakeOutput, SufficiencyReport } from "@context-overflow/core";
-import type { ContextPipelineProjectionContext, ReceiptSummary, ReviewBinding, ValidatedReview } from "@context-overflow/review";
+import type { ContextPipelineProjectionContext, EvidenceCoverageReceipt, ReceiptSummary, ReviewBinding, ValidatedReview } from "@context-overflow/review";
 import type { AddedEvidence } from "@context-overflow/review";
 import type { CopilotPastedTextSource, ExpandedCopilotPastedTextPrompt } from "./paste-attachment.js";
 import { defaultCopilotHome, stripCopilotHostContext } from "./paste-attachment.js";
@@ -284,6 +284,18 @@ export function enforceActiveAutomaticWriteGate(
     };
   }
   return { decision: "allow" };
+}
+
+/**
+ * The exact Evidence Coverage report this state's gate enforced, for telemetry only. It is
+ * read from the saved state rather than the store, so gating stays free of extra reads, and
+ * it is withheld unless the displayed score and the reviewed binding cite the same report.
+ */
+function gatedEvidenceCoverage(state: AutomaticPasteState): EvidenceCoverageReceipt | undefined {
+  const coverage = state.summary.pipeline?.evidenceCoverage;
+  if (coverage === undefined || !("pipeline" in state.binding)) return undefined;
+  const bound = state.binding.pipeline.evidenceCoverage;
+  return bound?.reportDigest === coverage.reportDigest ? coverage : undefined;
 }
 
 function defaultTimingSink(timing: AutomaticPasteTiming): void {
@@ -1412,9 +1424,12 @@ export class AutomaticPasteWorkflow {
         throw new Error("Edit the reduced prompt before rescoring.");
       }
       const intake = await ingestCaptured(state.request, sources);
+      // A rescore rebuilds the source set from the edited prompt and the panel's attachments,
+      // so the sources this revision genuinely gained are the ones it carries beyond the last.
       const review = await this.#prepareWithTelemetry(
         "reprepared",
         () => prepareAutomaticPipelineReview(store, intake, this.#sourceDirectory(), inScope.records),
+        Math.max(0, sources.length - state.sourceCount),
       );
       const receipt = createReceiptSummary(review);
       const lineCount = countLines(prompt);
@@ -1778,9 +1793,10 @@ export class AutomaticPasteWorkflow {
         return null;
       }
       const summary = this.#state.summary;
+      const coverage = gatedEvidenceCoverage(this.#state);
       if (this.#state.stage !== "active") {
         await this.#observe((telemetry) =>
-          telemetry.gate("deny", summary.verdict, summary.readiness, true));
+          telemetry.gate("deny", summary.verdict, summary.readiness, true, coverage));
         return {
           decision: "deny",
           message: `Context Overflow is waiting for the user's decision in its review panel. Stop here and end your turn: do not use tools, open Context Overflow canvases or tools, or read session files. The user will send the reviewed prompt when ready.`,
@@ -1788,7 +1804,7 @@ export class AutomaticPasteWorkflow {
       }
       const enforcement = enforceActiveAutomaticWriteGate(summary);
       await this.#observe((telemetry) =>
-        telemetry.gate(enforcement.decision, summary.verdict, summary.readiness));
+        telemetry.gate(enforcement.decision, summary.verdict, summary.readiness, false, coverage));
       return enforcement;
     });
   }

@@ -5,9 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import {
-  AuditError, AuditEventSchema, AuditManifestSchema, aggregateAudit, auditSessionDetail,
-  createPreparationSnapshot, parseAuditStream, projectContextAssessment,
-  projectModelSelectionResult, readAuditDirectory,
+  AuditError, AuditEventSchema, AuditEvidenceCoverageSchema, AuditManifestSchema, aggregateAudit,
+  auditSessionDetail, createPreparationSnapshot, parseAuditStream, projectContextAssessment,
+  projectEvidenceCoverage, projectModelSelectionResult, readAuditDirectory,
 } from "@context-overflow/observability";
 import type { AuditEvent, AuditEventType, EventOf } from "@context-overflow/observability";
 import { ContextAssessmentSchema, countTokens, hashText, utf8EstimateTokenizer } from "@context-overflow/core";
@@ -113,6 +113,185 @@ test("a validated plugin review projects its exact ContextAssessment into teleme
     finding.description.length > 0
     && finding.suggestedNextEvidence.length > 0
     && typeof finding.detailsTruncated === "boolean"));
+});
+
+test("a validated plugin review records the exact Evidence Coverage report bound to its review", async () => {
+  const store = new MemoryReviewStore();
+  const intake = await ingest({
+    request: "Fix the failing total calculation.",
+    sources: [{
+      kind: "text",
+      id: "test-output",
+      content: [
+        "FAIL total.test.ts",
+        "Expected: 4",
+        "Received: 3",
+        "at total (total.ts:7:3)",
+      ].join("\n"),
+    }],
+  });
+  const review = await preparePipelineReview({
+    store,
+    intake,
+    options: {
+      projectionFactory: ({ optimization }) => {
+        const text = optimization.noise.preparedContext.context.preparedText;
+        return { kind: "manual", policyVersion: "projection-v1", text, textHash: hashText(text) };
+      },
+    },
+  });
+  const snapshot = createPreparationSnapshot({
+    review,
+    preparationId: "abc00019-0000-4000-8000-000000000000",
+    revision: 1,
+    previousPreparationId: null,
+    trigger: "initial",
+  });
+  assert.ok(review.evidenceCoverage);
+  const report = review.evidenceCoverage.body.result;
+  const coverage = snapshot.evidenceCoverage;
+  assert.ok(coverage);
+  assert.deepEqual(coverage, projectEvidenceCoverage(review.evidenceCoverage));
+  assert.equal(coverage.coverage, report.coverage);
+  assert.equal(coverage.verdict, report.verdict);
+  assert.equal(coverage.action, report.action);
+  assert.equal(coverage.workflow, report.workflow);
+  assert.equal(coverage.reportDigest, report.reportDigest);
+  assert.deepEqual(coverage.parameters.map(({ id }) => id), report.parameters.map(({ id }) => id));
+  assert.deepEqual(coverage.failedGateIds, report.failedGates.map(({ id }) => id));
+  // The findings and next actions quote the user's own evidence and stay out of the audit.
+  const recorded = JSON.stringify(coverage);
+  for (const parameter of report.parameters) assert.ok(!recorded.includes(parameter.finding));
+  assert.equal(AuditEvidenceCoverageSchema.safeParse({ ...coverage, verdict: "sufficient" }).success, false);
+  assert.equal(AuditEvidenceCoverageSchema.safeParse({ ...coverage, action: "proceed" }).success, false);
+  assert.equal(AuditEvidenceCoverageSchema.safeParse({
+    ...coverage,
+    parameters: coverage.parameters.map((parameter) => ({ ...parameter, finding: "PRIVATE_SENTINEL" })),
+  }).success, false);
+  // A bound sidecar identity without its exact record is never projected as "no coverage".
+  const { evidenceCoverage: _sidecar, ...withoutCoverage } = review;
+  assert.throws(() => createPreparationSnapshot({
+    review: withoutCoverage,
+    preparationId: "abc00019-0000-4000-8000-000000000000",
+    revision: 1,
+    previousPreparationId: null,
+    trigger: "initial",
+  }), AuditError);
+});
+
+test("Evidence Coverage cannot report a passing gate, a failed mandatory gate with a passing verdict, or an unscored valid report", () => {
+  const fixture = createWorkedExampleAudit();
+  const prepared = findEvent(fixture, "preparation.completed");
+  const coverage = prepared.payload.snapshot.evidenceCoverage;
+  assert.ok(coverage);
+  assert.equal(AuditEvidenceCoverageSchema.safeParse({ ...coverage, coverage: null }).success, false);
+  assert.equal(AuditEvidenceCoverageSchema.safeParse({ ...coverage, status: "invalid" }).success, false);
+  assert.equal(AuditEvidenceCoverageSchema.safeParse({
+    ...coverage, failedGateIds: ["critical-evidence-complete"], verdict: "sufficient", action: "proceed", proposedExitCode: 0,
+  }).success, false);
+  assert.equal(AuditEvidenceCoverageSchema.safeParse({
+    ...coverage,
+    evidenceSet: { ...coverage.evidenceSet, evaluatedOccurrenceCount: coverage.evidenceSet.totalOccurrenceCount + 1 },
+  }).success, false);
+  assert.equal(AuditEvidenceCoverageSchema.safeParse({
+    ...coverage, gate: { ...coverage.gate, decision: "gather-more-evidence", enforcement: "blocking", exitCode: 2 },
+  }).success, false);
+  const gate = findEvent(fixture, "gate.evaluated");
+  assert.ok(gate.payload.evidenceCoverage);
+  assert.equal(AuditEventSchema.safeParse({
+    ...gate,
+    payload: {
+      ...gate.payload,
+      effectivePermission: "allow",
+      authorizationKind: "automatic-go-ahead",
+      reasonCodes: [],
+      evidenceCoverage: { ...gate.payload.evidenceCoverage, coverage: 41, verdict: "insufficient", action: "block" },
+    },
+  }).success, false);
+  assert.equal(AuditEventSchema.safeParse({
+    ...gate,
+    payload: {
+      ...gate.payload,
+      effectivePermission: "caution",
+      authorizationKind: "automatic-go-ahead",
+      reasonCodes: ["awaiting-decision"],
+      evidenceCoverage: { ...gate.payload.evidenceCoverage, coverage: 71, verdict: "partial", action: "caution" },
+    },
+  }).success, false);
+});
+
+test("recordings made before Evidence Coverage stay readable and are counted as unscored, not as zero", () => {
+  const fixture = createWorkedExampleAudit();
+  const legacy = fixture.events.map((event) => {
+    if (event.eventType === "preparation.completed") {
+      const { evidenceCoverage: _coverage, ...snapshot } = event.payload.snapshot;
+      return { ...event, payload: { ...event.payload, snapshot } };
+    }
+    if (event.eventType === "gate.evaluated") {
+      const { evidenceCoverage: _fact, ...payload } = event.payload;
+      return { ...event, payload };
+    }
+    return event;
+  });
+  const parsed = legacy.map((event) => AuditEventSchema.parse(event));
+  assert.ok(parsed.every((event) => event.eventType !== "preparation.completed"
+    || event.payload.snapshot.evidenceCoverage === null));
+  const report = aggregateAudit({
+    sessions: [{
+      id: fixture.manifest.auditSessionId,
+      manifest: fixture.manifest,
+      events: parsed,
+      issues: [],
+      totalRecords: parsed.length,
+      validRecords: parsed.length,
+      duplicateEvents: 0,
+      excludedWorkflowIds: [],
+      excludeAllWorkflows: false,
+    }],
+    issues: [],
+    observedAt: new Date(Date.parse(fixture.manifest.startedAt) + 86_400_000).toISOString(),
+  }, { mode: "simulated-test" });
+  assert.equal(report.evidenceCoverage.assessments, 0);
+  assert.equal(report.evidenceCoverage.scored, 0);
+  assert.equal(report.evidenceCoverage.averageCoverage, null);
+  assert.ok(report.evidenceCoverage.unscored > 0);
+  assert.equal(report.evidenceCoverage.gates.explained, 0);
+  assert.ok(report.evidenceCoverage.gates.evaluated > 0);
+  assert.equal(report.quality.issues.length, 0);
+});
+
+test("Evidence Coverage metrics report verdicts, parameter gaps and score movement without inventing values", () => {
+  const dataset = syntheticDataset(createDemoAuditSessions());
+  const report = aggregateAudit(dataset, { mode: "simulated-test" });
+  const coverage = report.evidenceCoverage;
+  assert.ok(coverage.assessments > 0);
+  assert.equal(coverage.assessments, report.metrics.assessments);
+  assert.equal(
+    coverage.verdicts.sufficient + coverage.verdicts.partial + coverage.verdicts.insufficient + coverage.verdicts.invalid,
+    coverage.assessments,
+  );
+  assert.equal(
+    coverage.actions.proceed + coverage.actions.caution + coverage.actions.block,
+    coverage.assessments,
+  );
+  assert.equal(coverage.workflows.reduce((sum, row) => sum + row.count, 0), coverage.assessments);
+  assert.equal(
+    coverage.improvedWorkflows + coverage.unchangedWorkflows + coverage.regressedWorkflows,
+    report.metrics.workflows,
+  );
+  assert.ok(coverage.averageCoverage !== null && coverage.averageCoverage >= 0 && coverage.averageCoverage <= 100);
+  assert.ok(coverage.improvedWorkflows > 0, "adding evidence must be observable as a coverage gain");
+  assert.ok(coverage.parameters.length > 0);
+  assert.ok(coverage.parameters.every((row) =>
+    row.satisfied + row.partial + row.absent + row.conflicting + row.notApplicable === row.assessments));
+  assert.equal(coverage.gates.allow + coverage.gates.caution + coverage.gates.deny, coverage.gates.evaluated);
+  assert.equal(coverage.gates.explained, coverage.gates.evaluated);
+  const detail = auditSessionDetail(dataset, dataset.sessions[0]?.id ?? "");
+  const scored = detail.preparations.find((preparation) => preparation.evidenceCoverage !== null);
+  assert.ok(scored?.evidenceCoverage);
+  assert.equal(detail.session.latestEvidenceCoverage?.verdict, detail.preparations.at(-1)?.evidenceCoverage?.verdict);
+  const timeline = detail.timeline.events.find((event) => event.type === "preparation.completed");
+  assert.ok(timeline?.details.some((item) => item.label === "Evidence Coverage" && item.value !== "Not recorded"));
 });
 
 test("missing evidence descriptions and next steps survive the bounded telemetry projection", () => {

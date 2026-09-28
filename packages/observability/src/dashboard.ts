@@ -1,4 +1,5 @@
 import type { ContextAssessment } from "@context-overflow/core";
+import type { AuditEvidenceCoverage } from "./contracts.js";
 import type { AuditModelSelection } from "./model-selection.js";
 
 export type AuditRunMode = "interactive" | "offline-eval" | "live-eval" | "simulated-test";
@@ -8,6 +9,10 @@ export type OfferState = "accepted" | "rejected" | "cancelled" | "invalidated" |
 export type ContextClassification = ContextAssessment["classification"];
 export type ContextSignalId = ContextAssessment["signals"][number]["id"];
 export type MissingEvidenceStatus = ContextAssessment["missingOrIncompleteEvidence"][number]["status"];
+export type CoverageWorkflow = AuditEvidenceCoverage["workflow"];
+export type CoverageVerdict = AuditEvidenceCoverage["verdict"];
+export type CoverageAction = AuditEvidenceCoverage["action"];
+export type CoverageParameterStatus = AuditEvidenceCoverage["parameters"][number]["status"];
 
 export interface AuditIssue {
   code: string;
@@ -50,6 +55,65 @@ export interface AuditAssessmentMetrics {
   classifications: { classification: ContextClassification; count: number }[];
   signals: { id: ContextSignalId; hits: number; workflows: number }[];
   missingEvidence: { requirement: string; status: MissingEvidenceStatus; count: number }[];
+}
+
+export interface AuditEvidenceCoverageParameterMetric {
+  id: string;
+  assessments: number;
+  satisfied: number;
+  partial: number;
+  absent: number;
+  conflicting: number;
+  notApplicable: number;
+  averageEarnedPercent: number | null;
+}
+
+export interface AuditEvidenceCoverageMetrics {
+  /** Preparations that recorded an Evidence Coverage v2 report. */
+  assessments: number;
+  /** Preparations whose report produced a score; an invalid report has none. */
+  scored: number;
+  /** Preparations that carry no Evidence Coverage report at all. */
+  unscored: number;
+  averageCoverage: number | null;
+  acceptedAverageCoverage: number | null;
+  verdicts: { sufficient: number; partial: number; insufficient: number; invalid: number };
+  actions: { proceed: number; caution: number; block: number };
+  workflows: { workflow: CoverageWorkflow; count: number }[];
+  conflicted: number;
+  truncatedEvidenceSets: number;
+  integrityFailures: number;
+  /** Workflows whose last scored revision beat, matched or fell below its first. */
+  improvedWorkflows: number;
+  unchangedWorkflows: number;
+  regressedWorkflows: number;
+  averageCoverageGain: number | null;
+  parameters: AuditEvidenceCoverageParameterMetric[];
+  failedGates: { id: string; count: number }[];
+  /** Write gates that recorded the exact Evidence Coverage report they enforced. */
+  gates: { evaluated: number; explained: number; allow: number; caution: number; deny: number };
+}
+
+export interface AuditEvidenceCoverageView {
+  workflow: CoverageWorkflow;
+  status: AuditEvidenceCoverage["status"];
+  coverage: number | null;
+  verdict: CoverageVerdict;
+  action: CoverageAction;
+  hasConflicts: boolean;
+  thresholds: { sufficient: number; partial: number };
+  evaluatedEvidence: number;
+  totalEvidence: number;
+  evidenceTruncated: boolean;
+  parameters: {
+    id: string;
+    status: CoverageParameterStatus;
+    normalizedWeight: number;
+    earnedPoints: number;
+    conflict: boolean;
+  }[];
+  failedGateIds: string[];
+  reportDigest: string;
 }
 
 export interface AuditModelSelectionMetrics {
@@ -95,6 +159,13 @@ export interface AuditSessionSummary {
     signalHits: number;
     missingEvidence: number;
   } | null;
+  latestEvidenceCoverage: {
+    workflow: CoverageWorkflow;
+    coverage: number | null;
+    verdict: CoverageVerdict;
+    action: CoverageAction;
+    failedGates: number;
+  } | null;
   latestModelSelection: {
     status: AuditModelSelection["status"];
     action: AuditModelSelection["action"];
@@ -129,6 +200,7 @@ export interface AuditPreparationView {
     ContextAssessment["missingOrIncompleteEvidence"][number],
     "findingId" | "detectorId" | "requirement" | "status" | "description" | "suggestedNextEvidence"
   > & { detailsTruncated: boolean }>;
+  evidenceCoverage: AuditEvidenceCoverageView | null;
   pipeline: {
     assessmentDigest: string;
     projectionDigest: string;
@@ -179,7 +251,7 @@ export interface AuditTimelineEvent {
 
 export interface AuditDashboardData {
   schemaVersion: 1;
-  metricDefinitionVersion: "context-overflow-metrics-v3";
+  metricDefinitionVersion: "context-overflow-metrics-v4";
   generatedAt: string;
   asOf: string;
   counting: { basis: "context-assessment-v1"; method: "estimate" };
@@ -194,6 +266,7 @@ export interface AuditDashboardData {
   };
   metrics: AuditMetrics;
   assessment: AuditAssessmentMetrics;
+  evidenceCoverage: AuditEvidenceCoverageMetrics;
   modelSelection: AuditModelSelectionMetrics;
   sessions: AuditSessionSummary[];
   trend: AuditTrendPoint[];
