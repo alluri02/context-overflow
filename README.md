@@ -677,6 +677,20 @@ This repository includes a local development marketplace at
 `.github\plugin\marketplace.json`. Build the Agent Plugins 1.0 artifact, register
 that marketplace, and install the plugin from the repository root:
 
+For Bash, Git Bash, or another Bash-compatible shell, the complete setup can be
+run with:
+
+```bash
+chmod +x install.sh
+./install.sh
+```
+
+The installer runs `npm install`, builds `dist/context-overflow`, installs the
+plugin into GitHub Copilot CLI and/or Agency when the corresponding command is
+available, and creates the Agency extension bridge when Agency is available. It
+fails if neither supported host is installed. Restart the host after the script
+completes.
+
 ```powershell
 npm run build
 copilot --no-auto-update plugin marketplace add .
@@ -803,7 +817,14 @@ physical lines. Ordinary prose and prompts below that threshold continue
 normally. App-generated pasted-text attachments must be ordinary UTF-8 files
 directly inside one of Copilot's own attachment directories —
 `.copilot/attachments` or `.copilot/workspaces/<session>/attachments` — and all
-attachments in a single prompt must share one such directory. The workspace
+attachments in a single prompt must share one such directory. Copilot may place
+the `Attached file: … (…)` reference anywhere on a line, even touching the text
+typed before or after it; that text becomes the task. A reference whose shape
+is not recognized is withheld rather than passed through. When a paste contains
+a whole copy of a source or config file that is also attached with "+", CQ-01
+replaces the copy in the reduced prompt with that file's name, line range and
+location; files are read only from Copilot's attachment directories or the
+session workspace, and diagnostic captures stay inline. The workspace
 directory is named with Copilot's session identifier, which is not the project
 session identifier an extension receives, so the two are deliberately not
 compared. Each pasted source

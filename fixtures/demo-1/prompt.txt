@@ -1,0 +1,158 @@
+Investigate this CI run. Explain each independent broken behavior and which observed values distinguish it from the others.
+Keep failure identities, expected values, actual values, nested causes, and source frames separate.
+$ npm exec vitest run --reporter=verbose
+command: npm exec vitest run --reporter=verbose
+exit code: 1
+environment: node=v22.18.0; platform=win32; CI=true; TZ=UTC
+run_id=nightly-20260927-0800 job=fulfillment-tests worker_pool=4
+workspace=C:\ci\work\fulfillment-service revision=synthetic-revision-9270
+cache=restored package-store=local transport=in-process storage=isolated
+database=fulfillment_fixture clock=2026-09-27T08:00:00.000Z scheduler=manual
+tenant-north partition=1 tenant-south partition=2
+trace_root=trace-nightly-9270 span_sampling=full request_budget_ms=800
+bootstrap migration=017_receipt_revision appliedRows=0 transaction=boot-017
+bootstrap migration=018_outbox_lease_epoch appliedRows=0 transaction=boot-018
+bootstrap migration=019_stock_partition appliedRows=0 transaction=boot-019
+bootstrap fixture_seed=20260927 rows=1248 transactions=6
+# reporter: ci-v8 raw exception headers assertion values and cause stacks
+stdout | suite=inventory
+[setup] module=inventory worker=pool-1 fixtures=40 tenant=tenant-north partition=1
+[setup] module=inventory transaction=fixture-200 clock=2026-09-27T08:00:00Z
+ok suite=inventory case=seeded-record duration_ms=3
+ok suite=inventory case=preserves-observed-values duration_ms=5
+[cleanup] module=inventory rolledBack=40 pendingWrites=0 remainingRows=0 closedConnections=4
+stdout | suite=catalog
+[setup] module=catalog worker=pool-2 fixtures=47 tenant=tenant-south partition=2
+[setup] module=catalog transaction=fixture-201 clock=2026-09-27T08:01:00Z
+ok suite=catalog case=seeded-record duration_ms=4
+ok suite=catalog case=preserves-observed-values duration_ms=6
+[cleanup] module=catalog rolledBack=47 pendingWrites=0 remainingRows=0 closedConnections=5
+stdout | suite=pricing
+[setup] module=pricing worker=pool-3 fixtures=54 tenant=tenant-north partition=3
+[setup] module=pricing transaction=fixture-202 clock=2026-09-27T08:02:00Z
+ok suite=pricing case=seeded-record duration_ms=5
+ok suite=pricing case=preserves-observed-values duration_ms=7
+[cleanup] module=pricing rolledBack=54 pendingWrites=0 remainingRows=0 closedConnections=6
+stdout | suite=reservations
+[setup] module=reservations worker=pool-4 fixtures=61 tenant=tenant-south partition=4
+[setup] module=reservations transaction=fixture-203 clock=2026-09-27T08:03:00Z
+ok suite=reservations case=seeded-record duration_ms=6
+ok suite=reservations case=preserves-observed-values duration_ms=8
+[cleanup] module=reservations rolledBack=61 pendingWrites=0 remainingRows=0 closedConnections=4
+stdout | suite=payments
+[setup] module=payments worker=pool-1 fixtures=68 tenant=tenant-north partition=5
+[setup] module=payments transaction=fixture-204 clock=2026-09-27T08:04:00Z
+ok suite=payments case=seeded-record duration_ms=7
+ok suite=payments case=preserves-observed-values duration_ms=9
+[cleanup] module=payments rolledBack=68 pendingWrites=0 remainingRows=0 closedConnections=5
+stdout | suite=shipping
+[setup] module=shipping worker=pool-2 fixtures=75 tenant=tenant-south partition=6
+[setup] module=shipping transaction=fixture-205 clock=2026-09-27T08:05:00Z
+ok suite=shipping case=seeded-record duration_ms=8
+ok suite=shipping case=preserves-observed-values duration_ms=10
+[cleanup] module=shipping rolledBack=75 pendingWrites=0 remainingRows=0 closedConnections=6
+[progress] worker=pool-2 checkpoint=1 queue=fulfillment event=completed elapsed_ms=13
+[progress] worker=pool-3 checkpoint=2 queue=fulfillment event=completed elapsed_ms=26
+[progress] worker=pool-4 checkpoint=3 queue=fulfillment event=completed elapsed_ms=39
+[progress] worker=pool-1 checkpoint=4 queue=fulfillment event=completed elapsed_ms=52
+[progress] worker=pool-2 checkpoint=5 queue=fulfillment event=completed elapsed_ms=65
+[progress] worker=pool-3 checkpoint=6 queue=fulfillment event=completed elapsed_ms=78
+[progress] worker=pool-4 checkpoint=7 queue=fulfillment event=completed elapsed_ms=91
+[progress] worker=pool-1 checkpoint=8 queue=fulfillment event=completed elapsed_ms=104
+[progress] worker=pool-2 checkpoint=9 queue=fulfillment event=completed elapsed_ms=117
+[progress] worker=pool-3 checkpoint=10 queue=fulfillment event=completed elapsed_ms=130
+[progress] worker=pool-4 checkpoint=11 queue=fulfillment event=completed elapsed_ms=143
+[progress] worker=pool-1 checkpoint=12 queue=fulfillment event=completed elapsed_ms=156
+[progress] worker=pool-2 checkpoint=13 queue=fulfillment event=completed elapsed_ms=169
+[progress] worker=pool-3 checkpoint=14 queue=fulfillment event=completed elapsed_ms=182
+[progress] worker=pool-4 checkpoint=15 queue=fulfillment event=completed elapsed_ms=195
+[progress] worker=pool-1 checkpoint=16 queue=fulfillment event=completed elapsed_ms=208
+[progress] worker=pool-2 checkpoint=17 queue=fulfillment event=completed elapsed_ms=221
+[progress] worker=pool-3 checkpoint=18 queue=fulfillment event=completed elapsed_ms=234
+[progress] worker=pool-4 checkpoint=19 queue=fulfillment event=completed elapsed_ms=247
+[progress] worker=pool-1 checkpoint=20 queue=fulfillment event=completed elapsed_ms=260
+[progress] worker=pool-2 checkpoint=21 queue=fulfillment event=completed elapsed_ms=273
+[progress] worker=pool-3 checkpoint=22 queue=fulfillment event=completed elapsed_ms=286
+[progress] worker=pool-4 checkpoint=23 queue=fulfillment event=completed elapsed_ms=299
+[progress] worker=pool-1 checkpoint=24 queue=fulfillment event=completed elapsed_ms=312
+[progress] worker=pool-2 checkpoint=25 queue=fulfillment event=completed elapsed_ms=325
+[progress] worker=pool-3 checkpoint=26 queue=fulfillment event=completed elapsed_ms=338
+[progress] worker=pool-4 checkpoint=27 queue=fulfillment event=completed elapsed_ms=351
+[progress] worker=pool-1 checkpoint=28 queue=fulfillment event=completed elapsed_ms=364
+[progress] worker=pool-2 checkpoint=29 queue=fulfillment event=completed elapsed_ms=377
+[progress] worker=pool-3 checkpoint=30 queue=fulfillment event=completed elapsed_ms=390
+[progress] worker=pool-4 checkpoint=31 queue=fulfillment event=completed elapsed_ms=403
+[progress] worker=pool-1 checkpoint=32 queue=fulfillment event=completed elapsed_ms=416
+[progress] worker=pool-2 checkpoint=33 queue=fulfillment event=completed elapsed_ms=429
+[progress] worker=pool-3 checkpoint=34 queue=fulfillment event=completed elapsed_ms=442
+[progress] worker=pool-4 checkpoint=35 queue=fulfillment event=completed elapsed_ms=455
+[progress] worker=pool-1 checkpoint=36 queue=fulfillment event=completed elapsed_ms=468
+[progress] worker=pool-2 checkpoint=37 queue=fulfillment event=completed elapsed_ms=481
+[progress] worker=pool-3 checkpoint=38 queue=fulfillment event=completed elapsed_ms=494
+[progress] worker=pool-4 checkpoint=39 queue=fulfillment event=completed elapsed_ms=507
+[progress] worker=pool-1 checkpoint=40 queue=fulfillment event=completed elapsed_ms=520
+[progress] worker=pool-2 checkpoint=41 queue=fulfillment event=completed elapsed_ms=533
+[progress] worker=pool-3 checkpoint=42 queue=fulfillment event=completed elapsed_ms=546
+[progress] worker=pool-4 checkpoint=43 queue=fulfillment event=completed elapsed_ms=559
+[progress] worker=pool-1 checkpoint=44 queue=fulfillment event=completed elapsed_ms=572
+[progress] worker=pool-2 checkpoint=45 queue=fulfillment event=completed elapsed_ms=585
+[progress] worker=pool-3 checkpoint=46 queue=fulfillment event=completed elapsed_ms=598
+[progress] worker=pool-4 checkpoint=47 queue=fulfillment event=completed elapsed_ms=611
+[progress] worker=pool-1 checkpoint=48 queue=fulfillment event=completed elapsed_ms=624
+[progress] worker=pool-2 checkpoint=49 queue=fulfillment event=completed elapsed_ms=637
+[progress] worker=pool-3 checkpoint=50 queue=fulfillment event=completed elapsed_ms=650
+[progress] worker=pool-4 checkpoint=51 queue=fulfillment event=completed elapsed_ms=663
+[progress] worker=pool-1 checkpoint=52 queue=fulfillment event=completed elapsed_ms=676
+[progress] worker=pool-2 checkpoint=53 queue=fulfillment event=completed elapsed_ms=689
+[progress] worker=pool-3 checkpoint=54 queue=fulfillment event=completed elapsed_ms=702
+[progress] worker=pool-4 checkpoint=55 queue=fulfillment event=completed elapsed_ms=715
+[progress] worker=pool-1 checkpoint=56 queue=fulfillment event=completed elapsed_ms=728
+[progress] worker=pool-2 checkpoint=57 queue=fulfillment event=completed elapsed_ms=741
+[progress] worker=pool-3 checkpoint=58 queue=fulfillment event=completed elapsed_ms=754
+[progress] worker=pool-4 checkpoint=59 queue=fulfillment event=completed elapsed_ms=767
+[progress] worker=pool-1 checkpoint=60 queue=fulfillment event=completed elapsed_ms=780
+[progress] worker=pool-2 checkpoint=61 queue=fulfillment event=completed elapsed_ms=793
+[progress] worker=pool-3 checkpoint=62 queue=fulfillment event=completed elapsed_ms=806
+[progress] worker=pool-4 checkpoint=63 queue=fulfillment event=completed elapsed_ms=819
+[progress] worker=pool-1 checkpoint=64 queue=fulfillment event=completed elapsed_ms=832
+[progress] worker=pool-2 checkpoint=65 queue=fulfillment event=completed elapsed_ms=845
+[progress] worker=pool-3 checkpoint=66 queue=fulfillment event=completed elapsed_ms=858
+[progress] worker=pool-4 checkpoint=67 queue=fulfillment event=completed elapsed_ms=871
+[progress] worker=pool-1 checkpoint=68 queue=fulfillment event=completed elapsed_ms=884
+[progress] worker=pool-2 checkpoint=69 queue=fulfillment event=completed elapsed_ms=897
+[progress] worker=pool-3 checkpoint=70 queue=fulfillment event=completed elapsed_ms=910
+[progress] worker=pool-4 checkpoint=71 queue=fulfillment event=completed elapsed_ms=923
+[progress] worker=pool-1 checkpoint=72 queue=fulfillment event=completed elapsed_ms=936
+[progress] worker=pool-2 checkpoint=73 queue=fulfillment event=completed elapsed_ms=949
+[progress] worker=pool-3 checkpoint=74 queue=fulfillment event=completed elapsed_ms=962
+[progress] worker=pool-4 checkpoint=75 queue=fulfillment event=completed elapsed_ms=975
+[progress] worker=pool-1 checkpoint=76 queue=fulfillment event=completed elapsed_ms=988
+[progress] worker=pool-2 checkpoint=77 queue=fulfillment event=completed elapsed_ms=1001
+[progress] worker=pool-3 checkpoint=78 queue=fulfillment event=completed elapsed_ms=1014
+[progress] worker=pool-4 checkpoint=79 queue=fulfillment event=completed elapsed_ms=1027
+[progress] worker=pool-1 checkpoint=80 queue=fulfillment event=completed elapsed_ms=1040
+FAIL suite=inventory case=reservation-expiry request=req-hold-1842
+AssertionError [ERR_RESERVATION_EXPIRED]: expected active to be expired
+Expected: expired
+Received: active
+request-id: req-hold-1842
+correlation-id: corr-nightly-hold-1842
+    at tests/inventory.test.ts:184:9
+Caused by: Error [ERR_CLOCK_SKEW]: reservation clock exceeds captured time by 1200ms
+    at src/reservations/clock.ts:73:11
+
+FAIL suite=orders case=cancelled-line-total request=req-order-226
+AssertionError [ERR_ORDER_TOTAL]: expected 119.95 to be 149.95
+Expected: 119.95
+Received: 149.95
+request-id: req-order-226
+correlation-id: corr-nightly-order-226
+    at tests/orders.test.ts:226:7
+    at src/orders/calculate-total.ts:91:13
+
+... output truncated ...
+Missing captured failure blocks: delivery cutoff and returned quantity reconciliation.
+Test Files  2 failed | 4 passed (6)
+Tests  2 failed | 60 passed (62)
+Start at 08:00:00
+Duration 21.42s (transform 1.14s, setup 9.03s, collect 2.61s, tests 8.64s)

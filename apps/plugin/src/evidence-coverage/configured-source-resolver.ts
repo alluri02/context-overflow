@@ -42,7 +42,7 @@ function intakeCandidates(intake: IntakeOutput, reference: string): string[] {
   return [...new Map(intake.sources.flatMap((source) => {
     const path = intakeSourcePath(source);
     return basename(path.replaceAll("\\", "/")).toLowerCase() === target
-      ? [[pathKey(path), path] as const]
+      ? [[JSON.stringify([pathKey(path), source.artifact.hash]), path] as const]
       : [];
   })).values()];
 }

@@ -1,0 +1,4 @@
+    at src/reservations/clock.ts:73:11
+    at resolveReservationWindow (src/reservations/reservation-service.ts:132:7)
+    at expireReservation (src/reservations/reservation-service.ts:198:9)
+    at runNightlyReservationChecks (src/ci/nightly-runner.ts:74:3)

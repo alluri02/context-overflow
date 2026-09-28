@@ -139,6 +139,28 @@ test("a supplied file is recognized by basename regardless of directory spelling
   assert.equal(report.requirements.find((requirement) => requirement.id === "implicated-source")?.status, "present");
 });
 
+test("dependency files and files on passing lines are not named as missing", () => {
+  const content = [
+    " ✓ tests/cart.test.ts (4 tests) 812ms",
+    "ok 3 - tests/tax.test.ts",
+    "    at render (node_modules/react-dom/cjs/react-dom.js:120:5)",
+    "  File \"/usr/lib/python3/site-packages/django/core/base.py\", line 55",
+    "    at applyDiscounts (src/pricing/discount.ts:21:13)",
+  ].join("\n");
+  const at = (text: string) => content.indexOf(text);
+  const report = score({
+    sources: [{ id: "log", name: "ci.log", content }],
+    evidence: [
+      spanOf("log", "tests/cart.test.ts", at("tests/cart.test.ts"), "path"),
+      spanOf("log", "tests/tax.test.ts", at("tests/tax.test.ts"), "path"),
+      spanOf("log", "node_modules/react-dom/cjs/react-dom.js", at("node_modules/"), "path"),
+      spanOf("log", "/usr/lib/python3/site-packages/django/core/base.py", at("/usr/lib"), "path"),
+      spanOf("log", "src/pricing/discount.ts", at("src/pricing"), "path"),
+    ],
+  });
+  assert.deepEqual(report.namedButAbsent.map(({ reference }) => reference), ["src/pricing/discount.ts"]);
+});
+
 test("integrity and readiness blockers force an insufficient verdict and a gather decision", () => {
   for (const broken of [
     { integrity: "failed" as const, readiness: { status: "ready" as const } },

@@ -1,0 +1,438 @@
+Investigate this CI run. Explain each independent broken behavior and which observed values
+distinguish it from the others. Suggest the next source locations to inspect before making changes.
+The fixture services ran in-process; example.net destinations are configuration values, not live dependencies.
+
+command: node --test --test-reporter=.\test\reporters\ci-v8.mjs test
+exit code: 1
+environment: node=v22.12.0; platform=win32; CI=true; TZ=UTC; run_id=build-node-5932
+[agent] job=build-node-5932 machine=runner-west-02 cores=8 memoryMiB=16384
+[checkout] directory=C:\ci\work\order-platform revision=synthetic-revision-5932
+[cache] restored workspace dependencies from the local package store
+[config] database=orders_fixture transport=in-process clock=2026-09-14T07:30:00.000Z
+[config] fixture endpoint=https://fixtures.example.net/orders peer=192.0.2.24
+[bootstrap] schema migration=017_receipt_revision appliedRows=0 transaction=boot-017
+[bootstrap] schema migration=018_outbox_lease_epoch appliedRows=0 transaction=boot-018
+[bootstrap] schema migration=019_stock_partition appliedRows=0 transaction=boot-019
+Node.js v22.12.0
+# reporter: ci-v8 (raw exception headers, assertion values, and cause stacks)
+# setup file=test\inventory.test.mjs
+[setup] module=inventory worker=pool-1 database=orders_inventory_build-node-5932
+[setup] module=inventory fixtures=128 tenant=tenant-north partition=1
+[setup] module=inventory transaction=fixture-100 inserted=128 elapsed_ms=12
+[setup] module=inventory clock=2026-09-14T07:30:00.000Z scheduler=manual
+[setup] module=inventory transport=in-process destination=https://inventory.example.net/api peer=198.51.100.20
+[setup] module=inventory configuration=isolated connectionLimit=4 requestBudgetMs=700
+[setup] module=inventory readyRows=128 migrationRevision=19 isolation=serializable
+ok 1 - test\inventory.test.mjs > inventory balances > accepts stock at the replenishment watermark (2ms)
+ok 2 - test\inventory.test.mjs > inventory balances > keeps safety units outside the available balance (5ms)
+ok 3 - test\inventory.test.mjs > inventory balances > merges duplicate SKU lines before locking counters (8ms)
+ok 4 - test\inventory.test.mjs > inventory balances > rejects a negative replenishment quantity (11ms)
+ok 5 - test\inventory.test.mjs > inventory balances > retains stock versions across warehouse transfers (14ms)
+ok 6 - test\inventory.test.mjs > inventory balances > returns an empty page for a warehouse without SKUs (17ms)
+ok 7 - test\inventory.test.mjs > inventory balances > isolates identical SKU names in separate tenants (20ms)
+ok 8 - test\inventory.test.mjs > inventory balances > sorts the lock list before writing stock rows (23ms)
+ok 9 - test\inventory.test.mjs > inventory balances > ignores an already applied receipt revision (26ms)
+ok 10 - test\inventory.test.mjs > inventory balances > reconciles held units after a reservation release (29ms)
+[cleanup] module=inventory transaction=fixture-100 rolledBack=128 pendingWrites=0
+[cleanup] module=inventory closedConnections=4 remainingLeases=0
+[cleanup] module=inventory deletedRows=128 remainingRows=0 elapsed_ms=4
+[cleanup] module=inventory releasedWorker=pool-1 ownedTimers=0 ownedListeners=0
+# setup file=test\catalog.test.mjs
+[setup] module=catalog worker=pool-2 database=orders_catalog_build-node-5932
+[setup] module=catalog fixtures=84 tenant=tenant-south partition=2
+[setup] module=catalog transaction=fixture-101 inserted=84 elapsed_ms=15
+[setup] module=catalog clock=2026-09-14T07:31:00.000Z scheduler=manual
+[setup] module=catalog transport=in-process destination=https://catalog.example.net/api peer=198.51.100.21
+[setup] module=catalog configuration=isolated connectionLimit=5 requestBudgetMs=725
+[setup] module=catalog readyRows=84 migrationRevision=19 isolation=serializable
+ok 11 - test\catalog.test.mjs > catalog projections > preserves variant ordering on a catalog refresh (9ms)
+ok 12 - test\catalog.test.mjs > catalog projections > normalizes surrounding whitespace in supplier codes (12ms)
+ok 13 - test\catalog.test.mjs > catalog projections > retains an archived product in historical orders (15ms)
+ok 14 - test\catalog.test.mjs > catalog projections > rejects duplicate option names within one variant (18ms)
+ok 15 - test\catalog.test.mjs > catalog projections > returns no matches for an unknown product family (21ms)
+ok 16 - test\catalog.test.mjs > catalog projections > keeps locale fallback separate from stored labels (24ms)
+ok 17 - test\catalog.test.mjs > catalog projections > deduplicates identical product-image references (27ms)
+ok 18 - test\catalog.test.mjs > catalog projections > retains decimal precision in package dimensions (30ms)
+ok 19 - test\catalog.test.mjs > catalog projections > applies a revision only after its parent revision (2ms)
+ok 20 - test\catalog.test.mjs > catalog projections > maps a missing optional barcode to an empty field (5ms)
+[cleanup] module=catalog transaction=fixture-101 rolledBack=84 pendingWrites=0
+[cleanup] module=catalog closedConnections=5 remainingLeases=0
+[cleanup] module=catalog deletedRows=84 remainingRows=0 elapsed_ms=5
+[cleanup] module=catalog releasedWorker=pool-2 ownedTimers=0 ownedListeners=0
+# setup file=test\pricing.test.mjs
+[setup] module=pricing worker=pool-3 database=orders_pricing_build-node-5932
+[setup] module=pricing fixtures=96 tenant=tenant-north partition=3
+[setup] module=pricing transaction=fixture-102 inserted=96 elapsed_ms=18
+[setup] module=pricing clock=2026-09-14T07:32:00.000Z scheduler=manual
+[setup] module=pricing transport=in-process destination=https://pricing.example.net/api peer=198.51.100.22
+[setup] module=pricing configuration=isolated connectionLimit=6 requestBudgetMs=750
+[setup] module=pricing readyRows=96 migrationRevision=19 isolation=serializable
+ok 21 - test\pricing.test.mjs > price calculations > rounds a line discount in integer minor units (16ms)
+ok 22 - test\pricing.test.mjs > price calculations > applies tax after an order-level promotion (19ms)
+ok 23 - test\pricing.test.mjs > price calculations > ignores promotions outside their validity window (22ms)
+ok 24 - test\pricing.test.mjs > price calculations > caps a coupon at the eligible subtotal (25ms)
+ok 25 - test\pricing.test.mjs > price calculations > preserves the original currency on a price quote (28ms)
+ok 26 - test\pricing.test.mjs > price calculations > rejects a quote containing mixed currencies (31ms)
+ok 27 - test\pricing.test.mjs > price calculations > handles a free item without dividing by zero (3ms)
+ok 28 - test\pricing.test.mjs > price calculations > uses the effective price at the order timestamp (6ms)
+ok 29 - test\pricing.test.mjs > price calculations > keeps shipping discounts separate from item tax (9ms)
+ok 30 - test\pricing.test.mjs > price calculations > returns stable totals after line-order changes (12ms)
+[cleanup] module=pricing transaction=fixture-102 rolledBack=96 pendingWrites=0
+[cleanup] module=pricing closedConnections=6 remainingLeases=0
+[cleanup] module=pricing deletedRows=96 remainingRows=0 elapsed_ms=6
+[cleanup] module=pricing releasedWorker=pool-3 ownedTimers=0 ownedListeners=0
+# setup file=test\reservations.test.mjs
+[setup] module=reservations worker=pool-4 database=orders_reservations_build-node-5932
+[setup] module=reservations fixtures=72 tenant=tenant-south partition=4
+[setup] module=reservations transaction=fixture-103 inserted=72 elapsed_ms=21
+[setup] module=reservations clock=2026-09-14T07:33:00.000Z scheduler=manual
+[setup] module=reservations transport=in-process destination=https://reservations.example.net/api peer=198.51.100.23
+[setup] module=reservations configuration=isolated connectionLimit=4 requestBudgetMs=775
+[setup] module=reservations readyRows=72 migrationRevision=19 isolation=serializable
+ok 31 - test\reservations.test.mjs > reservation holds > returns the original receipt for an identical request (23ms)
+ok 32 - test\reservations.test.mjs > reservation holds > rejects a reused request id with different items (26ms)
+ok 33 - test\reservations.test.mjs > reservation holds > expires a held reservation at the exact deadline (29ms)
+ok 34 - test\reservations.test.mjs > reservation holds > leaves a confirmed reservation unchanged during expiry (32ms)
+ok 35 - test\reservations.test.mjs > reservation holds > restores held stock after an explicit cancellation (4ms)
+ok 36 - test\reservations.test.mjs > reservation holds > rolls back all rows when one SKU is unavailable (7ms)
+ok 37 - test\reservations.test.mjs > reservation holds > writes one outbox event per committed transition (10ms)
+ok 38 - test\reservations.test.mjs > reservation holds > honors cancellation between expiration batches (13ms)
+ok 39 - test\reservations.test.mjs > reservation holds > orders receipts by creation time and identifier (16ms)
+ok 40 - test\reservations.test.mjs > reservation holds > includes held units in reconciliation totals (19ms)
+[cleanup] module=reservations transaction=fixture-103 rolledBack=72 pendingWrites=0
+[cleanup] module=reservations closedConnections=4 remainingLeases=0
+[cleanup] module=reservations deletedRows=72 remainingRows=0 elapsed_ms=7
+[cleanup] module=reservations releasedWorker=pool-4 ownedTimers=0 ownedListeners=0
+# setup file=test\payments.test.mjs
+[setup] module=payments worker=pool-1 database=orders_payments_build-node-5932
+[setup] module=payments fixtures=63 tenant=tenant-north partition=5
+[setup] module=payments transaction=fixture-104 inserted=63 elapsed_ms=24
+[setup] module=payments clock=2026-09-14T07:34:00.000Z scheduler=manual
+[setup] module=payments transport=in-process destination=https://payments.example.net/api peer=198.51.100.24
+[setup] module=payments configuration=isolated connectionLimit=5 requestBudgetMs=800
+[setup] module=payments readyRows=63 migrationRevision=19 isolation=serializable
+ok 41 - test\payments.test.mjs > payment capture > creates a capture only for an authorized amount (30ms)
+ok 42 - test\payments.test.mjs > payment capture > allows a partial capture below the authorization (2ms)
+ok 43 - test\payments.test.mjs > payment capture > rejects a capture above the remaining amount (5ms)
+ok 44 - test\payments.test.mjs > payment capture > returns a prior receipt after an identical replay (8ms)
+ok 45 - test\payments.test.mjs > payment capture > keeps payment state unchanged after a declined capture (11ms)
+ok 46 - test\payments.test.mjs > payment capture > records the processor reference before acknowledging (14ms)
+ok 47 - test\payments.test.mjs > payment capture > maps an unknown processor result to pending review (17ms)
+ok 48 - test\payments.test.mjs > payment capture > releases unused authorization after the final capture (20ms)
+ok 49 - test\payments.test.mjs > payment capture > correlates a refund to the original capture (23ms)
+ok 50 - test\payments.test.mjs > payment capture > separates transport retries from business declines (26ms)
+[cleanup] module=payments transaction=fixture-104 rolledBack=63 pendingWrites=0
+[cleanup] module=payments closedConnections=5 remainingLeases=0
+[cleanup] module=payments deletedRows=63 remainingRows=0 elapsed_ms=8
+[cleanup] module=payments releasedWorker=pool-1 ownedTimers=0 ownedListeners=0
+# setup file=test\receipts.test.mjs
+[setup] module=receipts worker=pool-2 database=orders_receipts_build-node-5932
+[setup] module=receipts fixtures=54 tenant=tenant-south partition=6
+[setup] module=receipts transaction=fixture-105 inserted=54 elapsed_ms=27
+[setup] module=receipts clock=2026-09-14T07:35:00.000Z scheduler=manual
+[setup] module=receipts transport=in-process destination=https://receipts.example.net/api peer=198.51.100.25
+[setup] module=receipts configuration=isolated connectionLimit=6 requestBudgetMs=825
+[setup] module=receipts readyRows=54 migrationRevision=19 isolation=serializable
+ok 51 - test\receipts.test.mjs > receipt persistence > rejects an empty processor reference (6ms)
+ok 52 - test\receipts.test.mjs > receipt persistence > preserves the observed receipt timestamp (9ms)
+ok 53 - test\receipts.test.mjs > receipt persistence > keeps the raw currency alongside normalized amounts (12ms)
+ok 54 - test\receipts.test.mjs > receipt persistence > round-trips a receipt with no optional memo (15ms)
+ok 55 - test\receipts.test.mjs > receipt persistence > detects a conflicting revision before overwriting (18ms)
+ok 56 - test\receipts.test.mjs > receipt persistence > keeps supplier and tenant partitions independent (21ms)
+ok 57 - test\receipts.test.mjs > receipt persistence > returns a stable continuation cursor (24ms)
+ok 58 - test\receipts.test.mjs > receipt persistence > removes expired pending entries in bounded batches (27ms)
+ok 59 - test\receipts.test.mjs > receipt persistence > retains accepted entries when a cleanup batch aborts (30ms)
+ok 60 - test\receipts.test.mjs > receipt persistence > indexes both posting id and bank reference (2ms)
+[cleanup] module=receipts transaction=fixture-105 rolledBack=54 pendingWrites=0
+[cleanup] module=receipts closedConnections=6 remainingLeases=0
+[cleanup] module=receipts deletedRows=54 remainingRows=0 elapsed_ms=9
+[cleanup] module=receipts releasedWorker=pool-2 ownedTimers=0 ownedListeners=0
+# setup file=test\shipping.test.mjs
+[setup] module=shipping worker=pool-3 database=orders_shipping_build-node-5932
+[setup] module=shipping fixtures=110 tenant=tenant-north partition=7
+[setup] module=shipping transaction=fixture-106 inserted=110 elapsed_ms=30
+[setup] module=shipping clock=2026-09-14T07:36:00.000Z scheduler=manual
+[setup] module=shipping transport=in-process destination=https://shipping.example.net/api peer=198.51.100.26
+[setup] module=shipping configuration=isolated connectionLimit=4 requestBudgetMs=850
+[setup] module=shipping readyRows=110 migrationRevision=19 isolation=serializable
+ok 61 - test\shipping.test.mjs > shipment routing > prefers an available carrier for the destination zone (13ms)
+ok 62 - test\shipping.test.mjs > shipment routing > rejects packages above a service weight limit (16ms)
+ok 63 - test\shipping.test.mjs > shipment routing > retains the promised date when changing a carrier (19ms)
+ok 64 - test\shipping.test.mjs > shipment routing > calculates dimensional weight before rate selection (22ms)
+ok 65 - test\shipping.test.mjs > shipment routing > excludes a service on its local holiday (25ms)
+ok 66 - test\shipping.test.mjs > shipment routing > returns a bounded fallback for an unknown zone (28ms)
+ok 67 - test\shipping.test.mjs > shipment routing > keeps address units attached to the street line (31ms)
+ok 68 - test\shipping.test.mjs > shipment routing > maps a returned shipment to its outbound reference (3ms)
+ok 69 - test\shipping.test.mjs > shipment routing > honors a parcel-level delivery instruction (6ms)
+ok 70 - test\shipping.test.mjs > shipment routing > orders labels by package sequence (9ms)
+[cleanup] module=shipping transaction=fixture-106 rolledBack=110 pendingWrites=0
+[cleanup] module=shipping closedConnections=4 remainingLeases=0
+[cleanup] module=shipping deletedRows=110 remainingRows=0 elapsed_ms=10
+[cleanup] module=shipping releasedWorker=pool-3 ownedTimers=0 ownedListeners=0
+# setup file=test\dispatch.test.mjs
+[setup] module=dispatch worker=pool-4 database=orders_dispatch_build-node-5932
+[setup] module=dispatch fixtures=48 tenant=tenant-south partition=8
+[setup] module=dispatch transaction=fixture-107 inserted=48 elapsed_ms=33
+[setup] module=dispatch clock=2026-09-14T07:37:00.000Z scheduler=manual
+[setup] module=dispatch transport=in-process destination=https://dispatch.example.net/api peer=198.51.100.27
+[setup] module=dispatch configuration=isolated connectionLimit=5 requestBudgetMs=875
+[setup] module=dispatch readyRows=48 migrationRevision=19 isolation=serializable
+ok 71 - test\dispatch.test.mjs > dispatch windows > keeps an order before the local cutoff (20ms)
+ok 72 - test\dispatch.test.mjs > dispatch windows > moves an order after cutoff to the next workday (23ms)
+ok 73 - test\dispatch.test.mjs > dispatch windows > uses the warehouse timezone for the promise date (26ms)
+ok 74 - test\dispatch.test.mjs > dispatch windows > excludes weekends from transit-day arithmetic (29ms)
+ok 75 - test\dispatch.test.mjs > dispatch windows > retains a configured same-day service window (32ms)
+ok 76 - test\dispatch.test.mjs > dispatch windows > handles a leap-day departure without losing a day (4ms)
+ok 77 - test\dispatch.test.mjs > dispatch windows > applies the next effective carrier calendar (7ms)
+ok 78 - test\dispatch.test.mjs > dispatch windows > preserves a manually confirmed promise (10ms)
+ok 79 - test\dispatch.test.mjs > dispatch windows > rejects a closing time before an opening time (13ms)
+ok 80 - test\dispatch.test.mjs > dispatch windows > chooses the earliest available pickup slot (16ms)
+[cleanup] module=dispatch transaction=fixture-107 rolledBack=48 pendingWrites=0
+[cleanup] module=dispatch closedConnections=5 remainingLeases=0
+[cleanup] module=dispatch deletedRows=48 remainingRows=0 elapsed_ms=11
+[cleanup] module=dispatch releasedWorker=pool-4 ownedTimers=0 ownedListeners=0
+# setup file=test\webhooks.test.mjs
+[setup] module=webhooks worker=pool-1 database=orders_webhooks_build-node-5932
+[setup] module=webhooks fixtures=76 tenant=tenant-north partition=9
+[setup] module=webhooks transaction=fixture-108 inserted=76 elapsed_ms=36
+[setup] module=webhooks clock=2026-09-14T07:38:00.000Z scheduler=manual
+[setup] module=webhooks transport=in-process destination=https://webhooks.example.net/api peer=198.51.100.28
+[setup] module=webhooks configuration=isolated connectionLimit=6 requestBudgetMs=900
+[setup] module=webhooks readyRows=76 migrationRevision=19 isolation=serializable
+ok 81 - test\webhooks.test.mjs > webhook delivery > stores the event before acknowledging acceptance (27ms)
+ok 82 - test\webhooks.test.mjs > webhook delivery > routes an event by its tenant partition (30ms)
+ok 83 - test\webhooks.test.mjs > webhook delivery > ignores an already delivered event revision (2ms)
+ok 84 - test\webhooks.test.mjs > webhook delivery > retains the event id after a transport retry (5ms)
+ok 85 - test\webhooks.test.mjs > webhook delivery > rejects a payload above the configured byte limit (8ms)
+ok 86 - test\webhooks.test.mjs > webhook delivery > keeps delivery attempts below the configured ceiling (11ms)
+ok 87 - test\webhooks.test.mjs > webhook delivery > uses the registered endpoint for the event type (14ms)
+ok 88 - test\webhooks.test.mjs > webhook delivery > preserves an unknown optional event field (17ms)
+ok 89 - test\webhooks.test.mjs > webhook delivery > reschedules a throttled destination after its delay (20ms)
+ok 90 - test\webhooks.test.mjs > webhook delivery > retains the last acknowledged sequence per destination (23ms)
+[cleanup] module=webhooks transaction=fixture-108 rolledBack=76 pendingWrites=0
+[cleanup] module=webhooks closedConnections=6 remainingLeases=0
+[cleanup] module=webhooks deletedRows=76 remainingRows=0 elapsed_ms=12
+[cleanup] module=webhooks releasedWorker=pool-1 ownedTimers=0 ownedListeners=0
+# setup file=test\checkpoints.test.mjs
+[setup] module=checkpoints worker=pool-2 database=orders_checkpoints_build-node-5932
+[setup] module=checkpoints fixtures=88 tenant=tenant-south partition=10
+[setup] module=checkpoints transaction=fixture-109 inserted=88 elapsed_ms=39
+[setup] module=checkpoints clock=2026-09-14T07:39:00.000Z scheduler=manual
+[setup] module=checkpoints transport=in-process destination=https://checkpoints.example.net/api peer=198.51.100.29
+[setup] module=checkpoints configuration=isolated connectionLimit=4 requestBudgetMs=925
+[setup] module=checkpoints readyRows=88 migrationRevision=19 isolation=serializable
+ok 91 - test\checkpoints.test.mjs > consumer checkpoints > starts at the first event without a checkpoint (3ms)
+ok 92 - test\checkpoints.test.mjs > consumer checkpoints > resumes immediately after a committed offset (6ms)
+ok 93 - test\checkpoints.test.mjs > consumer checkpoints > stores offsets independently for each partition (9ms)
+ok 94 - test\checkpoints.test.mjs > consumer checkpoints > keeps the lease owner alongside the offset (12ms)
+ok 95 - test\checkpoints.test.mjs > consumer checkpoints > rejects a checkpoint written by a previous lease owner (15ms)
+ok 96 - test\checkpoints.test.mjs > consumer checkpoints > persists the last contiguous event in a batch (18ms)
+ok 97 - test\checkpoints.test.mjs > consumer checkpoints > waits for a pending write before graceful shutdown (21ms)
+ok 98 - test\checkpoints.test.mjs > consumer checkpoints > retains a checkpoint after an empty poll (24ms)
+ok 99 - test\checkpoints.test.mjs > consumer checkpoints > advances monotonically under repeated acknowledgements (27ms)
+ok 100 - test\checkpoints.test.mjs > consumer checkpoints > returns a new lease epoch after reassignment (30ms)
+
+AssertionError [ERR_CHECKPOINT_FENCE]: test=checkpoint-resume-1842 request=req-consumer-1842 lease=lease-west-08
+Expected: { "partition": 3, "nextOffset": 1842, "leaseEpoch": 8 }
+Actual: { "partition": 3, "nextOffset": 1839, "leaseEpoch": 7 }
+test-file: test\checkpoints.test.mjs
+correlation-id: corr-node-checkpoint-1842
+    at assertResumeCursor (test\checkpoints.test.mjs:136:12)
+    at restoreLease (src\workers\checkpoint-store.mjs:208:17)
+    at async consumePartition (src\workers\partition-consumer.mjs:319:9)
+Caused by: Error [ERR_LEASE_EPOCH]: checkpoint owner=worker-west-03 expectedEpoch=8 observedEpoch=7
+    at compareLeaseEpoch (src\workers\lease-repository.mjs:88:13)
+    at persistCheckpoint (src\workers\checkpoint-store.mjs:175:21)
+
+# duration: 58.4ms file=test\checkpoints.test.mjs
+[cleanup] module=checkpoints transaction=fixture-109 rolledBack=88 pendingWrites=0
+[cleanup] module=checkpoints closedConnections=4 remainingLeases=0
+[cleanup] module=checkpoints deletedRows=88 remainingRows=0 elapsed_ms=13
+[cleanup] module=checkpoints releasedWorker=pool-2 ownedTimers=0 ownedListeners=0
+# setup file=test\archives.test.mjs
+[setup] module=archives worker=pool-3 database=orders_archives_build-node-5932
+[setup] module=archives fixtures=42 tenant=tenant-north partition=11
+[setup] module=archives transaction=fixture-110 inserted=42 elapsed_ms=42
+[setup] module=archives clock=2026-09-14T07:40:00.000Z scheduler=manual
+[setup] module=archives transport=in-process destination=https://archives.example.net/api peer=198.51.100.30
+[setup] module=archives configuration=isolated connectionLimit=5 requestBudgetMs=950
+[setup] module=archives readyRows=42 migrationRevision=19 isolation=serializable
+ok 101 - test\archives.test.mjs > archive manifests > writes one manifest entry for each closed batch (10ms)
+ok 102 - test\archives.test.mjs > archive manifests > retains content type alongside the payload length (13ms)
+ok 103 - test\archives.test.mjs > archive manifests > orders segment names by their numeric sequence (16ms)
+ok 104 - test\archives.test.mjs > archive manifests > rejects overlapping byte ranges in a manifest (19ms)
+ok 105 - test\archives.test.mjs > archive manifests > keeps the original digest when a segment is copied (22ms)
+ok 106 - test\archives.test.mjs > archive manifests > reopens a manifest without mutating archived rows (25ms)
+ok 107 - test\archives.test.mjs > archive manifests > uses UTF-8 lengths for non-ASCII supplier names (28ms)
+ok 108 - test\archives.test.mjs > archive manifests > ignores an unfinished upload during enumeration (31ms)
+ok 109 - test\archives.test.mjs > archive manifests > checks the archive revision before appending (3ms)
+ok 110 - test\archives.test.mjs > archive manifests > reconciles the manifest total with segment counts (6ms)
+
+TypeError [ERR_ARCHIVE_SCHEMA]: test=archive-reopen-290 request=req-archive-290 segment=segment-0290
+Expected: { "schemaVersion": 4, "contentType": "application/x-ndjson", "recordCount": 250 }
+Actual: { "schemaVersion": 3, "contentType": "application/json", "recordCount": 249 }
+test-file: test\archives.test.mjs
+correlation-id: corr-node-archive-290
+    at assertManifestContract (test\archives.test.mjs:194:14)
+    at reopenArchive (src\archive\manifest-reader.mjs:104:19)
+    at async reconcileSegments (src\archive\reconcile.mjs:238:11)
+Caused by: Error [ERR_MANIFEST_REVISION]: archive=archive-north-17 expectedRevision=44 observedRevision=43
+    at readManifestRevision (src\archive\manifest-store.mjs:73:9)
+    at selectCommittedManifest (src\archive\manifest-reader.mjs:68:23)
+
+# duration: 75.4ms file=test\archives.test.mjs
+[cleanup] module=archives transaction=fixture-110 rolledBack=42 pendingWrites=0
+[cleanup] module=archives closedConnections=5 remainingLeases=0
+[cleanup] module=archives deletedRows=42 remainingRows=0 elapsed_ms=14
+[cleanup] module=archives releasedWorker=pool-3 ownedTimers=0 ownedListeners=0
+# setup file=test\order-events.test.mjs
+[setup] module=order-events worker=pool-4 database=orders_order-events_build-node-5932
+[setup] module=order-events fixtures=132 tenant=tenant-south partition=12
+[setup] module=order-events transaction=fixture-111 inserted=132 elapsed_ms=45
+[setup] module=order-events clock=2026-09-14T07:41:00.000Z scheduler=manual
+[setup] module=order-events transport=in-process destination=https://order-events.example.net/api peer=198.51.100.31
+[setup] module=order-events configuration=isolated connectionLimit=6 requestBudgetMs=975
+[setup] module=order-events readyRows=132 migrationRevision=19 isolation=serializable
+ok 111 - test\order-events.test.mjs > order event projections > creates a projection from an order-created event (17ms)
+ok 112 - test\order-events.test.mjs > order event projections > ignores an event at the already applied sequence (20ms)
+ok 113 - test\order-events.test.mjs > order event projections > buffers a later sequence until its predecessor arrives (23ms)
+ok 114 - test\order-events.test.mjs > order event projections > preserves the original order creation timestamp (26ms)
+ok 115 - test\order-events.test.mjs > order event projections > retains cancelled items in the audit projection (29ms)
+ok 116 - test\order-events.test.mjs > order event projections > publishes a projection only after its transaction commits (32ms)
+ok 117 - test\order-events.test.mjs > order event projections > keeps fulfillment state independent of payment state (4ms)
+ok 118 - test\order-events.test.mjs > order event projections > rebuilds totals after an item quantity changes (7ms)
+ok 119 - test\order-events.test.mjs > order event projections > routes identical order ids into separate tenant keys (10ms)
+ok 120 - test\order-events.test.mjs > order event projections > resumes a replay from its last committed sequence (13ms)
+
+AssertionError [ERR_EVENT_ORDER]: test=projection-sequence-610 request=req-project-610 order=order-610
+Expected: [ "picked:sequence-88", "packed:sequence-89", "shipped:sequence-90" ]
+Actual: [ "packed:sequence-89", "picked:sequence-88", "shipped:sequence-90" ]
+test-file: test\order-events.test.mjs
+correlation-id: corr-node-order-610
+    at assertProjectionOrder (test\order-events.test.mjs:276:10)
+    at rebuildProjection (src\orders\projection-replay.mjs:183:15)
+    at async applyPartitionBatch (src\orders\partition-applier.mjs:327:7)
+Caused by: Error [ERR_SEQUENCE_GAP]: partition=orders-05 sequence=89 predecessor=88 was still pending
+    at advanceProjection (src\orders\projection-repository.mjs:112:17)
+    at flushBufferedEvents (src\orders\projection-replay.mjs:146:25)
+
+# duration: 92.4ms file=test\order-events.test.mjs
+[cleanup] module=order-events transaction=fixture-111 rolledBack=132 pendingWrites=0
+[cleanup] module=order-events closedConnections=6 remainingLeases=0
+[cleanup] module=order-events deletedRows=132 remainingRows=0 elapsed_ms=15
+[cleanup] module=order-events releasedWorker=pool-4 ownedTimers=0 ownedListeners=0
+# setup file=test\search.test.mjs
+[setup] module=search worker=pool-1 database=orders_search_build-node-5932
+[setup] module=search fixtures=67 tenant=tenant-north partition=13
+[setup] module=search transaction=fixture-112 inserted=67 elapsed_ms=48
+[setup] module=search clock=2026-09-14T07:42:00.000Z scheduler=manual
+[setup] module=search transport=in-process destination=https://search.example.net/api peer=198.51.100.32
+[setup] module=search configuration=isolated connectionLimit=4 requestBudgetMs=1000
+[setup] module=search readyRows=67 migrationRevision=19 isolation=serializable
+ok 121 - test\search.test.mjs > order search > returns orders visible to the requested tenant (24ms)
+ok 122 - test\search.test.mjs > order search > normalizes a customer reference before lookup (27ms)
+ok 123 - test\search.test.mjs > order search > paginates stably when two orders share a timestamp (30ms)
+ok 124 - test\search.test.mjs > order search > bounds a query to the configured result ceiling (2ms)
+ok 125 - test\search.test.mjs > order search > retains an exact match ahead of prefix matches (5ms)
+ok 126 - test\search.test.mjs > order search > handles a query containing a literal percent sign (8ms)
+ok 127 - test\search.test.mjs > order search > closes the cursor when the caller cancels (11ms)
+ok 128 - test\search.test.mjs > order search > excludes archived orders unless explicitly requested (14ms)
+ok 129 - test\search.test.mjs > order search > returns only the requested projection fields (17ms)
+ok 130 - test\search.test.mjs > order search > keeps the next-page cursor independent of labels (20ms)
+[cleanup] module=search transaction=fixture-112 rolledBack=67 pendingWrites=0
+[cleanup] module=search closedConnections=4 remainingLeases=0
+[cleanup] module=search deletedRows=67 remainingRows=0 elapsed_ms=16
+[cleanup] module=search releasedWorker=pool-1 ownedTimers=0 ownedListeners=0
+# setup file=test\cancellation.test.mjs
+[setup] module=cancellation worker=pool-2 database=orders_cancellation_build-node-5932
+[setup] module=cancellation fixtures=38 tenant=tenant-south partition=14
+[setup] module=cancellation transaction=fixture-113 inserted=38 elapsed_ms=51
+[setup] module=cancellation clock=2026-09-14T07:43:00.000Z scheduler=manual
+[setup] module=cancellation transport=in-process destination=https://cancellation.example.net/api peer=198.51.100.33
+[setup] module=cancellation configuration=isolated connectionLimit=5 requestBudgetMs=1025
+[setup] module=cancellation readyRows=38 migrationRevision=19 isolation=serializable
+ok 131 - test\cancellation.test.mjs > cancellation propagation > aborts a pending poll when the worker stops (31ms)
+ok 132 - test\cancellation.test.mjs > cancellation propagation > detaches a listener after a request completes (3ms)
+ok 133 - test\cancellation.test.mjs > cancellation propagation > passes the original abort reason to the caller (6ms)
+ok 134 - test\cancellation.test.mjs > cancellation propagation > does not start a batch with an already aborted signal (9ms)
+ok 135 - test\cancellation.test.mjs > cancellation propagation > cleans up the request timer after a response (12ms)
+ok 136 - test\cancellation.test.mjs > cancellation propagation > releases a pooled connection after cancellation (15ms)
+ok 137 - test\cancellation.test.mjs > cancellation propagation > lets an acknowledged write finish during drain (18ms)
+ok 138 - test\cancellation.test.mjs > cancellation propagation > stops scheduling retries after the deadline (21ms)
+ok 139 - test\cancellation.test.mjs > cancellation propagation > keeps separate controllers for concurrent requests (24ms)
+ok 140 - test\cancellation.test.mjs > cancellation propagation > returns the drain result only after handlers settle (27ms)
+
+AssertionError [ERR_ABORT_DRAIN]: test=drain-handles-920 request=req-query-920 cursor=cursor-920
+Expected: { "openCursors": 0, "pendingTimers": 0, "state": "closed" }
+Actual: { "openCursors": 1, "pendingTimers": 1, "state": "draining" }
+test-file: test\cancellation.test.mjs
+correlation-id: corr-node-drain-920
+    at assertNoOwnedHandles (test\cancellation.test.mjs:219:16)
+    at drainQueryScope (src\search\query-scope.mjs:157:13)
+    at async stopSearchWorker (src\search\search-worker.mjs:281:9)
+Caused by: Error [ERR_CURSOR_DISPOSE]: cursor=cursor-920 close acknowledgement did not arrive within 250ms
+    at disposeCursor (src\search\cursor-pool.mjs:94:7)
+    at releaseQueryResources (src\search\query-scope.mjs:124:21)
+
+# duration: 109.4ms file=test\cancellation.test.mjs
+[cleanup] module=cancellation transaction=fixture-113 rolledBack=38 pendingWrites=0
+[cleanup] module=cancellation closedConnections=5 remainingLeases=0
+[cleanup] module=cancellation deletedRows=38 remainingRows=0 elapsed_ms=17
+[cleanup] module=cancellation releasedWorker=pool-2 ownedTimers=0 ownedListeners=0
+# setup file=test\settlement.test.mjs
+[setup] module=settlement worker=pool-3 database=orders_settlement_build-node-5932
+[setup] module=settlement fixtures=58 tenant=tenant-north partition=15
+[setup] module=settlement transaction=fixture-114 inserted=58 elapsed_ms=54
+[setup] module=settlement clock=2026-09-14T07:44:00.000Z scheduler=manual
+[setup] module=settlement transport=in-process destination=https://settlement.example.net/api peer=198.51.100.34
+[setup] module=settlement configuration=isolated connectionLimit=6 requestBudgetMs=1050
+[setup] module=settlement readyRows=58 migrationRevision=19 isolation=serializable
+ok 141 - test\settlement.test.mjs > settlement allocation > distributes residual minor units deterministically (7ms)
+ok 142 - test\settlement.test.mjs > settlement allocation > caps each invoice at its open balance (10ms)
+ok 143 - test\settlement.test.mjs > settlement allocation > leaves disputed invoices outside an allocation (13ms)
+ok 144 - test\settlement.test.mjs > settlement allocation > returns the unused budget after settling all balances (16ms)
+ok 145 - test\settlement.test.mjs > settlement allocation > rejects duplicate invoice identifiers in one batch (19ms)
+ok 146 - test\settlement.test.mjs > settlement allocation > preserves exact totals at the safe integer boundary (22ms)
+ok 147 - test\settlement.test.mjs > settlement allocation > balances payable and cash-clearing postings (25ms)
+ok 148 - test\settlement.test.mjs > settlement allocation > keeps bank receipts scoped to their posting (28ms)
+ok 149 - test\settlement.test.mjs > settlement allocation > exports receipt amounts using currency fraction digits (31ms)
+ok 150 - test\settlement.test.mjs > settlement allocation > retains the latest nonconflicting invoice revision (3ms)
+[cleanup] module=settlement transaction=fixture-114 rolledBack=58 pendingWrites=0
+[cleanup] module=settlement closedConnections=6 remainingLeases=0
+[cleanup] module=settlement deletedRows=58 remainingRows=0 elapsed_ms=18
+[cleanup] module=settlement releasedWorker=pool-3 ownedTimers=0 ownedListeners=0
+# setup file=test\outbox.test.mjs
+[setup] module=outbox worker=pool-4 database=orders_outbox_build-node-5932
+[setup] module=outbox fixtures=104 tenant=tenant-south partition=16
+[setup] module=outbox transaction=fixture-115 inserted=104 elapsed_ms=57
+[setup] module=outbox clock=2026-09-14T07:45:00.000Z scheduler=manual
+[setup] module=outbox transport=in-process destination=https://outbox.example.net/api peer=198.51.100.35
+[setup] module=outbox configuration=isolated connectionLimit=4 requestBudgetMs=1075
+[setup] module=outbox readyRows=104 migrationRevision=19 isolation=serializable
+ok 151 - test\outbox.test.mjs > outbox publishing > publishes only events from committed transactions (14ms)
+ok 152 - test\outbox.test.mjs > outbox publishing > leases a bounded batch in creation order (17ms)
+ok 153 - test\outbox.test.mjs > outbox publishing > retains an event until its acknowledgement arrives (20ms)
+ok 154 - test\outbox.test.mjs > outbox publishing > reclaims an expired publisher lease (23ms)
+ok 155 - test\outbox.test.mjs > outbox publishing > ignores acknowledgements from a superseded lease (26ms)
+ok 156 - test\outbox.test.mjs > outbox publishing > keeps a stable event id during redelivery (29ms)
+ok 157 - test\outbox.test.mjs > outbox publishing > moves exhausted events to a review queue (32ms)
+ok 158 - test\outbox.test.mjs > outbox publishing > counts pending events without loading their payloads (4ms)
+ok 159 - test\outbox.test.mjs > outbox publishing > clears lease metadata after successful delivery (7ms)
+ok 160 - test\outbox.test.mjs > outbox publishing > drains the active batch before closing the store (10ms)
+[cleanup] module=outbox transaction=fixture-115 rolledBack=104 pendingWrites=0
+[cleanup] module=outbox closedConnections=4 remainingLeases=0
+[cleanup] module=outbox deletedRows=104 remainingRows=0 elapsed_ms=19
+[cleanup] module=outbox releasedWorker=pool-4 ownedTimers=0 ownedListeners=0
+[artifact] junit report=C:\ci\artifacts\build-node-5932\results.xml cases=164
+[artifact] coverage report=C:\ci\artifacts\build-node-5932\coverage.json measuredModules=48
+[shutdown] fixture broker drained pendingMessages=0 consumers=0
+[shutdown] database pool closed leasedConnections=0
+[shutdown] local clock restored registeredSchedules=0
+# tests 164
+# suites 16
+# pass 160
+# fail 4
+# cancelled 0
+# skipped 0
+# duration_ms 9128.4
+[agent] job=build-node-5932 finished exit=1 publishedArtifacts=2

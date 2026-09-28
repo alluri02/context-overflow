@@ -162,3 +162,14 @@ test("intent requests must be well-formed, nonblank and within the inclusive UTF
   // @ts-expect-error Unsupported intent is invalid at both the type and runtime boundaries.
   assert.throws(() => classifyIntent(null, "execute"), ContractError);
 });
+
+test("browser console and dev-server output is recognized as log and stack-trace evidence", () => {
+  const types = (text: string) => classifyArtifact(text).candidates.map(({ type }) => type);
+  assert.deepEqual(types("[webpack-dev-server] App updated. Recompiling...\n[HMR] Waiting for update signal from WDS..."), ["log"]);
+  assert.deepEqual(types("[next] compiled client and server successfully in 1.2s"), ["log"]);
+  assert.deepEqual(types("Warning: Cannot update a component while rendering a different component."), ["log"]);
+  assert.deepEqual(types("Uncaught (in promise) TypeError: Failed to fetch"), ["stack-trace"]);
+  assert.deepEqual(types("Uncaught DOMException: Failed to execute 'querySelector'"), ["stack-trace"]);
+  // Ordinary bracketed notes and prose warnings stay unclassified.
+  assert.deepEqual(types("[note] remember to rebase\nwarning: lowercase prose is not a console warning"), []);
+});

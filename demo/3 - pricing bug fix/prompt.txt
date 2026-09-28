@@ -1,0 +1,126 @@
+Fix the stacked coupon bug in the pricing service: the member rate and each coupon must apply only their own rate, in order, on the already discounted price. Keep the public applyDiscounts signature unchanged; the pricing tests must pass.
+
+CI job checkout-web / unit-tests (run 9127) failed:
+$ npm ci
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it.
+added 412 packages, and audited 413 packages in 11s
+$ npm run test:shared -- --reporter=tap-flat
+TAP version 13
+1..48
+ok 1 - money > rounds half cents up
+ok 2 - money > rounds half cents down for negatives
+ok 3 - money > formats two decimals
+ok 4 - money > formats zero
+ok 5 - money > formats large totals
+ok 6 - money > parses integer amounts
+ok 7 - money > keeps cents exact for small sums
+ok 8 - tax > applies sales tax
+ok 9 - tax > applies zero tax
+ok 10 - tax > rounds tax to the nearest cent
+ok 11 - tax > exempts gift cards
+ok 12 - tax > applies regional tax table
+ok 13 - tax > keeps tax non-negative
+ok 14 - cart lines > adds a line
+ok 15 - cart lines > merges duplicate skus
+ok 16 - cart lines > removes a line
+ok 17 - cart lines > clamps quantity to stock
+ok 18 - cart lines > keeps insertion order
+ok 19 - cart lines > recalculates subtotal
+ok 20 - cart lines > rejects negative quantity
+ok 21 - cart lines > rejects unknown sku
+ok 22 - cart shipping > free shipping above threshold
+ok 23 - cart shipping > flat rate below threshold
+ok 24 - cart shipping > express surcharge
+ok 25 - cart shipping > oversize surcharge
+ok 26 - cart shipping > pickup has no shipping
+ok 27 - cart shipping > international rate table
+ok 28 - checkout flow > creates an order
+ok 29 - checkout flow > reserves stock
+ok 30 - checkout flow > releases stock on cancel
+ok 31 - checkout flow > retries payment once
+ok 32 - checkout flow > emits order created event
+ok 33 - checkout flow > idempotent submit
+ok 34 - checkout flow > records audit entry
+ok 35 - checkout flow > rejects empty cart
+ok 36 - receipts > renders receipt header
+ok 37 - receipts > renders each line
+ok 38 - receipts > renders discount row
+ok 39 - receipts > renders tax row
+ok 40 - receipts > renders total
+ok 41 - receipts > localizes currency symbol
+ok 42 - loyalty > earns points per dollar
+ok 43 - loyalty > redeems points
+ok 44 - loyalty > expires points after a year
+ok 45 - loyalty > tier upgrade at threshold
+ok 46 - loyalty > tier downgrade at renewal
+ok 47 - loyalty > points balance never negative
+ok 48 - loyalty > birthday bonus once per year
+# pass 48
+# fail 0
+$ npm run test:pricing
+> pricing-service@1.4.0 test:pricing
+> vitest run tests/pricing
+
+ FAIL  tests/pricing/discount.test.ts > stacked coupon applies only its own rate
+AssertionError: expected 7650 to be 8550 // Object.is equality
+Expected: 8550
+Received: 7650
+    at applyDiscounts (src/pricing/discount.ts:21:13)
+    at tests/pricing/discount.test.ts:11:24
+
+ FAIL  tests/pricing/discount.test.ts > member rate with two coupons compounds in order
+AssertionError: expected 6120 to be 7695 // Object.is equality
+Expected: 7695
+Received: 6120
+    at applyDiscounts (src/pricing/discount.ts:21:13)
+    at tests/pricing/discount.test.ts:20:24
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  2 failed | 3 passed (5)
+Error: Process completed with exit code 1.
+
+Here is the current implementation:
+src/pricing/discount.ts
+```ts
+import type { Money } from "./money";
+
+export interface Coupon {
+  readonly code: string;
+  readonly percentOff: number;
+}
+
+export interface DiscountInput {
+  readonly subtotal: Money;
+  readonly memberRate: number;
+  readonly coupons: readonly Coupon[];
+}
+
+// Applies the member rate, then each coupon, and never discounts below zero.
+export function applyDiscounts(input: DiscountInput): Money {
+  let cents = input.subtotal.cents;
+  const memberRate = input.memberRate;
+  cents = Math.round(cents * (1 - memberRate));
+  for (const coupon of input.coupons) {
+    const rate = memberRate + coupon.percentOff / 100;
+    cents = Math.round(cents * (1 - rate));
+  }
+  return { cents: Math.max(0, cents) };
+}
+
+export function discountLabel(coupon: Coupon): string {
+  return `${coupon.code} (${coupon.percentOff}% off)`;
+}
+```

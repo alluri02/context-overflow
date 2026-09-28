@@ -1,0 +1,137 @@
+Diagnose why the nightly worker integration job failed and name the root cause, citing the log lines that prove it. The job spans multiple services (scheduler, lease store and Redis), and I'm not sure if it's the scheduler or the Redis lease store.
+
+Started by timer
+[Pipeline] Start of Pipeline
+Running on build-agent-07 in /home/ci/workspace/nightly-worker
+[Pipeline] stage (integration)
++ docker compose up -d redis
+ Container nightly-redis  Started
++ npm run test:integration
+> worker@3.2.0 test:integration
+> vitest run services/worker/integration
+
+[redis] Background saving started by pid 97
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+[worker-3] waiting for lease lock on queue=nightly-billing
+[worker-3] lock held by worker-1, retrying in 500ms
+[worker-3] lease lock still busy
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+INFO: heartbeat ok
+ ✓ services/worker/integration/claim.test.ts (4 tests) 812ms
+ ✓ services/worker/integration/release.test.ts (6 tests) 604ms
+ ✓ services/worker/integration/queue-order.test.ts (9 tests) 1120ms
+ ✓ services/worker/integration/retry-policy.test.ts (7 tests) 933ms
+ ✓ services/worker/integration/dead-letter.test.ts (5 tests) 702ms
+ ✓ services/worker/integration/metrics.test.ts (8 tests) 415ms
+ ✓ services/worker/integration/shutdown.test.ts (6 tests) 1301ms
+ ✓ services/worker/integration/backpressure.test.ts (9 tests) 1577ms
+ ✓ services/worker/integration/idempotency.test.ts (7 tests) 690ms
+
+ FAIL  services/worker/integration/lease-renewal.test.ts > renews the lease before expiry
+LeaseLostError [ERR_LEASE_LOST]: lease for job 8841 was lost before renewal
+    at LeaseManager.renew (services/worker/src/queue/lease.ts:36:21)
+    at Scheduler.tick (services/worker/src/queue/scheduler.ts:28:31)
+    ... 6 more lines truncated by the log viewer ...
+
+ Test Files  1 failed | 9 passed (10)
+      Tests  1 failed | 61 passed (62)
+Finished: FAILURE (exit code 1)

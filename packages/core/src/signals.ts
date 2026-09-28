@@ -60,6 +60,8 @@ export function deriveDeveloperSignals(input: SignalInput): DeveloperSignalMatri
   const sourceAware = input.sourceMatches === undefined
     ? input.sourceCount > 0 && pathEvidence.length > 0
     : input.sourceMatches.status !== "none";
+  // Distinct files that each match a pasted block exactly are not an ambiguous association.
+  const exactMatches = input.sourceMatches?.exactContentMatches.length ?? 0;
   const diagnosticEvidence = input.evidence.filter((span) =>
     span.category === "error-message" || span.category === "failing-test");
   const repetition = input.repetitionFacts?.groups ?? input.transformations.filter((record) => record.operation === "collapse-repetition");
@@ -72,8 +74,14 @@ export function deriveDeveloperSignals(input: SignalInput): DeveloperSignalMatri
   return {
     method: "developer-signals-v1",
     signals: [
-      signal("CQ-01", input.sourceMatches?.status === "ambiguous" ? "partial" : sourceAware ? (namedMissing === 0 ? "present" : "partial") : "absent",
-        input.sourceMatches?.status === "ambiguous" ? "Multiple configured source artifacts match protected path evidence; no source was selected." : sourceAware ? "Protected path evidence matches configured source artifacts under the exact matching policy." : "No exact configured source match is available in this preparation."),
+      signal("CQ-01",
+        exactMatches > 0 ? (namedMissing === 0 ? "present" : "partial")
+          : input.sourceMatches?.status === "ambiguous" ? "partial" : sourceAware ? (namedMissing === 0 ? "present" : "partial") : "absent",
+        exactMatches > 0
+          ? exactMatches === 1
+            ? "1 pasted block exactly matches a supplied source file."
+            : `${exactMatches} pasted blocks exactly match supplied source files.`
+          : input.sourceMatches?.status === "ambiguous" ? "Multiple configured source artifacts match protected path evidence; no source was selected." : sourceAware ? "Protected path evidence matches configured source artifacts under the exact matching policy." : "No exact configured source match is available in this preparation."),
       signal("CQ-02", diagnosticEvidence.length > 1 ? "present" : diagnosticEvidence.length === 1 ? "partial" : "absent",
         diagnosticEvidence.length > 0 ? `${diagnosticEvidence.length} diagnostic signal${diagnosticEvidence.length === 1 ? "" : "s"} extracted; parser-specific failure grouping is not asserted.` : "No distinct diagnostic failure signal was extracted."),
       signal("CQ-03", incomplete ? (input.warnings.some((warning) => warning.code === "truncated-input") ? "absent" : "partial") : "present",

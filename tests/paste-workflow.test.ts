@@ -3,7 +3,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  AUTOMATIC_PASTE_PROMPT_PREFIX,
   AUTOMATIC_PASTE_MIN_TOKENS,
   createAutomaticPasteWorkflow,
   enforceActiveAutomaticWriteGate,
@@ -42,7 +41,8 @@ test("automatic paste detection requires developer evidence plus forty lines or 
   assert.equal(isAutomaticPaste(shortStructuredLog), false);
   assert.ok(countTokens(prose, utf8EstimateTokenizer).count >= AUTOMATIC_PASTE_MIN_TOKENS);
   assert.equal(isAutomaticPaste(prose), false);
-  assert.equal(isAutomaticPaste(`${AUTOMATIC_PASTE_PROMPT_PREFIX}\n${logs(80)}`), false);
+  // No prefix exempts a paste from review.
+  assert.equal(isAutomaticPaste(`[CONTEXT OVERFLOW - APPROVED PREPARED CONTEXT]\n${logs(80)}`), true);
 });
 
 test("a large paste is withheld until Continue and only the reduced context is released", async (context) => {
@@ -254,6 +254,41 @@ test("rescoring a generated suggestion does not nest its evidence wrapper", asyn
   assert.equal(second.summary.suggestedPrompt.match(/^Evidence:$/gm)?.length, 1);
 });
 
+test("an evidence-dense paste with more than 256 evidence spans is prepared for review", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const prompt = await readFile("fixtures/demo-1/prompt-node-v8.txt", "utf8");
+  const workflow = createAutomaticPasteWorkflow(join(directory, "dense"));
+  const result = await workflow.handlePrompt(prompt);
+  assert.equal(result.kind, "review");
+  assert.equal((await workflow.current())?.stage, "awaiting-decision");
+});
+
+test("complex CI capture rescoring stays bounded after one pasted trace continuation", async (context) => {
+  const directory = await temporaryDirectory(context);
+  const prompt = await readFile("fixtures/demo-1/prompt.txt", "utf8");
+  const truncatedTrace = await readFile(
+    "fixtures/demo-1/truncated-trace.txt",
+    "utf8",
+  );
+  const workflow = createAutomaticPasteWorkflow(join(directory, "demo-1"));
+  const initial = await workflow.handlePrompt(prompt);
+  assert.equal(initial.kind, "review");
+  if (initial.kind !== "review") throw new Error("Expected an automatic review.");
+
+  const pending = await workflow.current();
+  assert.ok(pending?.schemaVersion === 2 && pending.pipeline !== null);
+  const rescored = await workflow.rescoreEditedPrompt(
+    `${initial.summary.suggestedPrompt}\n\n${truncatedTrace}`,
+  );
+
+  assert.equal(rescored.stage, "awaiting-decision");
+  assert.notEqual(rescored.binding.revision, pending.binding.revision);
+  assert.ok(rescored.summary.suggestedPrompt.includes("reservation-service.ts"));
+  assert.ok(rescored.summary.suggestedPrompt.includes("runNightlyReservationChecks"));
+  assert.ok(rescored.summary.suggestedPrompt.length < 8 * 1024 * 1024);
+  assert.ok(rescored.schemaVersion === 2 && rescored.pipeline?.projectionDigest);
+});
+
 test("persisted reviews created before prompt previews regenerate on load", async (context) => {
   const directory = await temporaryDirectory(context);
   const root = join(directory, "automatic-paste");
@@ -292,7 +327,7 @@ test("Go ahead with insufficient evidence still blocks durable actions", async (
   assert.doesNotMatch(continued.prompt, /Do not infer facts absent from the supplied evidence/);
   const activeGate = await workflow.writeGate();
   assert.equal(activeGate?.decision, "deny");
-  assert.match(activeGate?.decision === "deny" ? activeGate.message : "", /blocked this durable action/);
+  assert.match(activeGate?.decision === "deny" ? activeGate.message : "", /blocked this file or repository change/);
 });
 
 test("active automatic write gate denies invalid and insufficient, cautions partial, and allows sufficient", () => {

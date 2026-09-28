@@ -168,6 +168,31 @@ test("primary source resolution prefers one supplied context file without worksp
   assert.equal(resolution.sourcePath, sourcePath);
 });
 
+test("primary source resolution rejects conflicting uploads with the same display name", async () => {
+  const intake = await ingest({
+    request: "Fix this failure.",
+    sources: [
+      { kind: "text", id: "first", content: "export const version = 1;\n" },
+      { kind: "text", id: "second", content: "export const version = 2;\n" },
+    ],
+  });
+  const named = {
+    ...intake,
+    sources: intake.sources.map((source) => ({
+      ...source,
+      artifact: { ...source.artifact, name: "src/app.ts" },
+    })),
+  };
+  const resolution = await createConfiguredSourceResolver(named).resolve({
+    failureId: "failure:1",
+    sourceId: "log",
+    messages: ["Error: failed at src/app.ts:12"],
+    frames: [],
+    diagnosticEvidenceIds: ["evidence:log:0:30:error-message"],
+  }, new AbortController().signal);
+  assert.equal(resolution, null);
+});
+
 test("primary source resolution fails when supplied context has ambiguous basenames", async (context) => {
   const directory = await temporaryDirectory(context);
   await mkdir(join(directory, "first"));

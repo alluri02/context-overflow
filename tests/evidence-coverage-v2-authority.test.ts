@@ -64,7 +64,8 @@ test("action-specific gates preserve main read/write semantics", async (context)
 });
 
 test("partial delivery keeps the exact main projection and records warning separately", async (context) => {
-  const prepared = await prepareGoldenPipeline(context, "unit-test-noise");
+  // Without the test file its stack names, the causal evidence stays partial.
+  const prepared = await prepareGoldenPipeline(context, "unit-test-noise", { omitSourceIds: ["unit-test"] });
   const source = prepared.preparation.root.intake.sources
     .find(({ artifact }) => artifact.id === "unit-implementation")?.artifact;
   assert.ok(source);

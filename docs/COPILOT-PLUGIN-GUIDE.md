@@ -178,19 +178,36 @@ are local but are not encrypted or redacted.
 5. Choose **Go ahead with original prompt**, **Use edited prompt and rescore**, or
    **Go ahead with edited prompt**.
 
-Type `@` or choose **Add evidence** to insert a local file or terminal capture
-into the edited prompt. Rescoring opens a fresh local evidence review; going
-ahead with the edited prompt sends exactly the text currently shown in the
-editor. The local canonical receipt still retains source provenance and
-reversible omissions.
+Type `@` or choose **Add evidence** to add more context to the edited prompt:
+
+- **Attach files** works like Copilot's "+". Pick several files from the
+  session's workspace folder at once (dependency and VCS folders are skipped),
+  or choose **Upload from this computer…** for files elsewhere; uploads are
+  copied into the session folder, as "+" does. Every file becomes an attachment
+  chip. Source and config files are attached unchanged; logs, test output and
+  other text are attached as their reduced copy. Attached files count as
+  supplied evidence, including for the named-file check, once you rescore.
+- **Add terminal output** inserts a pasted terminal capture inline.
+
+Rescoring opens a fresh local evidence review; going ahead sends exactly the
+text currently shown in the editor together with the attachments scored by the
+latest rescore. Change the attachments and the panel asks you to rescore first.
+The local canonical receipt still retains source provenance and reversible
+omissions.
 The reduced prompt stays focused on the supplied evidence; missing evidence is
-shown in the canvas and enforced by the local gate. Durable tools remain denied
-while the canvas awaits a decision; closing a pending canvas cancels the paste
-without sending it.
+shown in the canvas and enforced by the local gate. While the canvas awaits a
+decision, the turn Copilot starts for the intercepted prompt is stopped, prompts
+typed in chat are held rather than forwarded, and every tool call is denied.
+Only the exact prompt sent from the panel is released; later pastes are reviewed
+again. Closing a pending canvas cancels the paste without sending it.
 
 Ordinary prose and unrecognized text continue normally. If a large paste is
 converted by Copilot into a `pasted-text-<uuid>.txt` attachment, Context Overflow
-reads only that session-owned UTF-8 attachment.
+reads only that session-owned UTF-8 attachment. The reference may sit anywhere on
+a line, and text typed around it becomes the task; a reference in an unrecognized
+shape is withheld rather than passed through. If you also attached a source file
+with "+" and pasted its content, CQ-01 replaces the pasted copy with the file name
+and line range, so the model reads the attached file instead of a duplicate.
 
 ## Use configured sources
 

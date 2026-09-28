@@ -1,0 +1,7 @@
+    at ProductList (src/components/ProductList.jsx:14:17)
+    at renderWithHooks (node_modules/.vite/deps/chunk-REACTDOM.js:11548:26)
+    at mountIndeterminateComponent (node_modules/.vite/deps/chunk-REACTDOM.js:14926:21)
+    at beginWork (node_modules/.vite/deps/chunk-REACTDOM.js:15914:22)
+The above error occurred in the <ProductList> component:
+    at ProductList (src/components/ProductList.jsx:4:39)
+    at App (src/App.jsx:6:3)

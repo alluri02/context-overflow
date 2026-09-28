@@ -1,15 +1,17 @@
 import type { EvidenceCoverageFactProvider } from "../provider-registry.js";
-import { provenanceForRecords, record } from "./support.js";
+import { elidedStackFrameIds, provenanceForRecords, record } from "./support.js";
 
 export const eventSequenceFactProvider = Object.freeze({
   id: "event_sequence",
   derive(context) {
     let orderedEventCount = 0;
+    const elided = elidedStackFrameIds(context);
     const failures = context.failureSet.failures.map((material) => {
       const failureEvidence = new Set(material.failure.evidenceIds);
       const records = context.evidenceAccess.records
         .filter(({ occurrence, status }) =>
           failureEvidence.has(occurrence.evidenceId)
+          && !elided.has(occurrence.evidenceId)
           && (status === "visible" || status === "verified-retrievable"))
         .sort((left, right) =>
           left.occurrence.range.utf16.start - right.occurrence.range.utf16.start);

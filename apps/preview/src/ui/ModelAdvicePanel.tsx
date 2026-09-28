@@ -208,10 +208,15 @@ function BoundModelAdvicePanel({ binding, originalTokens }: { binding: ReviewBin
       <h4>Reasons</h4>
       {advice.result.reasons.length === 0 ? <p>No reasons available.</p>
         : <ul>{advice.result.reasons.map((reason, index) => <li key={index}>{display(reason)}</li>)}</ul>}
+      {advice.currentModelCostPerMillionTokens !== null
+        && originalTokens > advice.result.inputTokens.count
+        && <p className="model-cost">AI inference cost reduced by <strong>${((originalTokens - advice.result.inputTokens.count) * advice.currentModelCostPerMillionTokens / 1_000_000).toFixed(4)}</strong> per send by context reduction, at the current model's estimated rate.</p>}
       {advice.result.action === "recommend-model"
         && advice.result.recommendedModelId !== null
         && advice.currentModelCostPerMillionTokens !== null
-        && <p className="model-cost">AI inference cost reduced by <strong>${(Math.max(0, originalTokens - advice.result.inputTokens.count) * advice.currentModelCostPerMillionTokens / 1_000_000).toFixed(4)}</strong></p>}
+        && advice.recommendedModelCostPerMillionTokens !== null
+        && advice.recommendedModelCostPerMillionTokens !== advice.currentModelCostPerMillionTokens
+        && <p className="model-cost">Switching models {advice.recommendedModelCostPerMillionTokens > advice.currentModelCostPerMillionTokens ? "increases" : "reduces"} estimated input cost by <strong>${Math.abs(advice.result.inputTokens.count * (advice.recommendedModelCostPerMillionTokens - advice.currentModelCostPerMillionTokens) / 1_000_000).toFixed(4)}</strong> per send.</p>}
     </>}
     <div className="button-group">
       <button type="button" className="button primary" disabled={busy || advice === null || !canAccept(advice)} onClick={() => { void perform("accept"); }}>Accept model suggestion</button>

@@ -1,8 +1,9 @@
 import { CapabilityPolicySchema, type CapabilityPolicy } from "./capability-policy.js";
 
 /**
- * Port of the user-owned source's curated-default-1 entries, ranks, notes,
- * and context limits. This is an opinionated, versioned editorial judgement
+ * Port of the user-owned source's curated-default-1 entries, notes and context limits,
+ * re-ranked in curated-default-2 so OpenAI models lead every category they belong to.
+ * This is an opinionated, versioned editorial judgement
  * by the source project's maintainers, not a measurement, vendor claim, or
  * vendor guarantee. Category membership is task fit, not model quality.
  * No latency or vendor-quoted price claim is encoded or measured here.
@@ -13,7 +14,7 @@ import { CapabilityPolicySchema, type CapabilityPolicy } from "./capability-poli
  * Availability must still be supplied by the caller; this is not a catalog.
  */
 export const defaultCapabilityPolicy: CapabilityPolicy = CapabilityPolicySchema.parse({
-  version: "curated-default-1",
+  version: "curated-default-2",
   entries: [
     {
       modelId: "claude-haiku-4.5", categories: ["fast"], metadataConfidence: "reliable",
@@ -22,12 +23,12 @@ export const defaultCapabilityPolicy: CapabilityPolicy = CapabilityPolicySchema.
     },
     {
       modelId: "gpt-5.4-mini", categories: ["fast", "tool-suitable"], metadataConfidence: "reliable",
-      preferenceRank: 15, contextWindowTokens: 128000, costPerMillionTokens: 0.5,
-      note: "Small GPT tier that also handles structured, mechanical transforms; ranked ahead of claude-haiku-4.5 within `fast` as the organization's preferred first-party OpenAI model, without disturbing gpt-5.3-codex's separate `tool-suitable` preference.",
+      preferenceRank: 11, contextWindowTokens: 128000, costPerMillionTokens: 0.5,
+      note: "Small GPT tier that also handles structured, mechanical transforms; the preferred `fast` model as the organization's first-party OpenAI choice, while gpt-5.3-codex keeps the `tool-suitable` lead.",
     },
     {
       modelId: "gpt-5-mini", categories: ["fast"], metadataConfidence: "reliable",
-      preferenceRank: 30, contextWindowTokens: 32000, costPerMillionTokens: 0.5,
+      preferenceRank: 12, contextWindowTokens: 32000, costPerMillionTokens: 0.5,
       note: "Small GPT tier for bounded routine work.",
     },
     {
@@ -54,7 +55,7 @@ export const defaultCapabilityPolicy: CapabilityPolicy = CapabilityPolicySchema.
     },
     {
       modelId: "gpt-5.6-luna", categories: ["fast"], metadataConfidence: "reliable",
-      preferenceRank: 90, contextWindowTokens: 128000, costPerMillionTokens: 0.7,
+      preferenceRank: 14, contextWindowTokens: 128000, costPerMillionTokens: 0.7,
       note: "Also usable as the optional bounded semantic adviser.",
     },
     {
@@ -78,7 +79,7 @@ export const defaultCapabilityPolicy: CapabilityPolicy = CapabilityPolicySchema.
     },
     {
       modelId: "gpt-5.6-sol", categories: ["deeper-reasoning"], metadataConfidence: "reliable",
-      preferenceRank: 40, contextWindowTokens: 256000, costPerMillionTokens: 10,
+      preferenceRank: 12, contextWindowTokens: 256000, costPerMillionTokens: 10,
     },
     {
       modelId: "claude-opus-4.7", categories: ["deeper-reasoning"], metadataConfidence: "reliable",
@@ -90,7 +91,7 @@ export const defaultCapabilityPolicy: CapabilityPolicy = CapabilityPolicySchema.
     },
     {
       modelId: "gpt-5.5", categories: ["deeper-reasoning"], metadataConfidence: "reliable",
-      preferenceRank: 70, contextWindowTokens: 128000, costPerMillionTokens: 8,
+      preferenceRank: 14, contextWindowTokens: 128000, costPerMillionTokens: 8,
     },
     {
       modelId: "grok-4.6", categories: ["deeper-reasoning"], metadataConfidence: "reliable",

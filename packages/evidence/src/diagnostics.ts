@@ -142,8 +142,10 @@ function parseSourceFacts(
       && ["error-message", "exception-type", "failing-test", "stack-frame"].includes(span.category))
     .sort((left, right) => left.range.utf16.start - right.range.utf16.start);
   const boundaries = diagnostic.filter((span) => span.category === "failing-test");
+  // "The above error occurred in ..." (React and similar) annotates the preceding error.
+  const continuation = (content: string) => /^\s*The above error\b/i.test(content);
   const rootMessages = diagnostic.filter((span) => span.category === "error-message"
-    && !/^\s*Caused by:/i.test(span.content) && !isAssertionDetail(span.content));
+    && !/^\s*Caused by:/i.test(span.content) && !isAssertionDetail(span.content) && !continuation(span.content));
   const fallback = boundaries.length > 0
     ? boundaries
     : rootMessages.length > 0
@@ -153,7 +155,7 @@ function parseSourceFacts(
     ? diagnostic.find((span) => span.category === "error-message" && isAssertionDetail(span.content))
     : undefined;
   const roots = assertionRoot === undefined ? fallback : [assertionRoot];
-  const failures: DiagnosticFailure[] = roots.map((boundary, index) => {
+  const drafts: DiagnosticFailure[] = roots.map((boundary, index) => {
     const next = roots[index + 1];
     const end = next?.range.utf16.start ?? Number.MAX_SAFE_INTEGER;
     const related = spansBetween(diagnostic, boundary.range.utf16.start, end, sourceId);
@@ -169,6 +171,14 @@ function parseSourceFacts(
       causalSignals: causalSignals(failureSpans),
     };
   });
+  // A console often prints an error's one-line summary before its expanded stack. A copy with
+  // no frames whose message recurs with frames is the same failure, not a second one.
+  const withFrames = new Set(drafts.filter(({ frames }) => frames.length > 0)
+    .flatMap(({ messages }) => messages.map((message) => message.trim())));
+  const failures = drafts
+    .filter(({ frames, messages }) => frames.length > 0 || messages.length === 0
+      || !messages.every((message) => withFrames.has(message.trim())))
+    .map((failure, index) => ({ ...failure, id: `failure:${index + 1}` }));
   const reported = countFromText(text);
   const complete = !warnings.some((warning) => warning.code === "truncated-stack-trace")
     && !/(?:output|stack|trace)\s+(?:truncated|omitted)|\.\.\.\s*\d+\s+more/i.test(text);
@@ -194,11 +204,22 @@ function parseSourceFacts(
   };
 }
 
+const DIAGNOSTIC_ARTIFACT_TYPES: ReadonlySet<string> = new Set(["test-output", "build-output", "stack-trace", "log"]);
+
+// A source file or diff attached as evidence records code, not a run. Statements in it such
+// as `throw new Error(...)` are not observed failures, so it contributes none.
+function isCodeOnlyArtifact(classification: EvidenceLedger["intake"]["sources"][number]["classification"]): boolean {
+  const types = classification.candidates.map(({ type }) => type);
+  return types.length > 0
+    && types.every((type) => type === "source" || type === "diff")
+    && !types.some((type) => DIAGNOSTIC_ARTIFACT_TYPES.has(type));
+}
+
 export function parseDiagnosticFacts(ledger: EvidenceLedger): DiagnosticFacts {
-  const sourceFacts = ledger.intake.sources.map(({ artifact }) => parseSourceFacts(
+  const sourceFacts = ledger.intake.sources.map(({ artifact, classification }) => parseSourceFacts(
     artifact.id,
     artifact.content,
-    ledger.evidence,
+    isCodeOnlyArtifact(classification) ? [] : ledger.evidence,
     ledger.warnings.filter((warning) => warning.source.artifactId === artifact.id),
   ));
   const targets = [...new Set(sourceFacts.map((facts) => facts.target))];
